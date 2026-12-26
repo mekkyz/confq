@@ -230,6 +230,10 @@ fn run(call: &Call) -> Result<Answer> {
         }
     }
     notes.iter().for_each(|(name, note)| say_notes(name, [note]));
+    if format == Format::Json && checked.is_empty() {
+        // the errors take the place of an empty list
+        Failure::all(std::mem::take(&mut failures))?;
+    }
     if excerpts.is_empty() {
         print_bytes(format.write(&checked).as_bytes())?;
     } else {

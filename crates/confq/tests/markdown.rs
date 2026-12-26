@@ -263,8 +263,9 @@ fn a_page_changes_like_its_yaml_alone() {
         for _ in 0..numbers.below(6) {
             page += numbers.pick(LINES);
         }
-        // the file as a whole is no YAML
-        page += numbers.pick(&["{{< end >}}: [\n", "\ta: b: c"]);
+        if numbers.is_one_in(2) {
+            page += numbers.pick(&["{{< end >}}: [\n", "\ta: b: c"]);
+        }
         let newline = if numbers.is_one_in(5) { "\r\n" } else { "\n" };
         let mark = if numbers.is_one_in(5) { "\u{FEFF}" } else { "" };
         let above = mark.to_string() + &format!("---\n{yaml}").replace('\n', newline);
