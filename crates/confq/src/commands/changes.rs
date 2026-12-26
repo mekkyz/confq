@@ -966,11 +966,11 @@ pub(super) fn check_value(
             }
             Ok(())
         }
-        Err(_) if options.creates_path => Ok(()),
-        Err(problem) => {
+        Err(problem) if problem.is_missing() && !options.creates_path => {
             let checked = check_new_key(call, source, tree, (document, path), wanted);
             checked.map_err(|failure| failure.because(&problem))
         }
+        Err(_) => Ok(()),
     }
 }
 
