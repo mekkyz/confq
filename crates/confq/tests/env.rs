@@ -705,7 +705,7 @@ fn a_name_that_is_hidden_in_an_open_quote_too_is_not_changed() {
         assert_eq!(place.read(".env"), OPEN, "{change:?}");
     }
     place.run(&["set", ".env", "D", "2"]).says(0, &[".env:5  D  changed"]);
-    let note = "note: .env: line 1: the name is there once more in a value that is probably closed by the wrong quote";
+    let note = "note: .env: line 1: the name is there once more in a value, and it is not clear where the quote of that value is closed";
     place.run(&["get", ".env", "PORT"]).expect(0, "1\n", &[note]);
 }
 

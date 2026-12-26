@@ -1585,6 +1585,28 @@ fn empty_lines_below_a_last_comment_stay() {
     assert_eq!(text, "# c\n|+\n  x\n\n");
 }
 
+/// A part has only one kind.
+#[test]
+fn a_line_that_is_not_changed_keeps_its_line_break() {
+    let percent = "%YAML 1.2\n---\na: 1\r\nb: 2\r\nc: 3\r\n";
+    for (text, content, expected) in [
+        (percent, "%YAML 1.2\n---\na: 1\nb: 2\nc: 3\n...\n", percent.to_string()),
+        (
+            percent,
+            "%YAML 1.2\n---\na: 1\nb: 5\nc: 3\n...\n",
+            percent.replace("b: 2", "b: 5"),
+        ),
+        (
+            "a: 1\nb: 2\r\nc: 3\nd: 4\r\ne: 5\n",
+            "a: 9\nb: 2\nc: 3\nd: 4\ne: 5\n",
+            "a: 9\nb: 2\r\nc: 3\nd: 4\r\ne: 5\n".to_string(),
+        ),
+    ] {
+        let after = put_twice(text, SplitBy::Document, "document-1.yml", content);
+        assert_eq!(after, expected, "{content:?} in {text:?}");
+    }
+}
+
 #[test]
 fn a_comment_below_three_dots_stays_above_a_new_document() {
     for (text, new, expected) in [

@@ -348,7 +348,7 @@ impl<'text> Reading<'text> {
             if !second.has(entry) {
                 entry.doubt.get_or_insert("it is not clear where its quote is closed");
             } else if hidden.contains(entry.key) {
-                let twin = "the name is there once more in a value that is probably closed by the wrong quote";
+                let twin = "the name is there once more in a value, and it is not clear where the quote of that value is closed";
                 entry.doubt.get_or_insert(twin);
             }
         }

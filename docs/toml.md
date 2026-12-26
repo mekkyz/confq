@@ -415,7 +415,7 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
 - A new key of such a table `a` goes behind its last part. A new key of the table around it goes to the end too, but below the line of `x`
   if the last line would have to change for it and the line of `x` would not.
 - If `set` gives such a table `a` new contents without its last key, the first new key takes the place of this key, so the comments above
-  and beside it stay. `{}` or a single value for all of `a` takes the place of its last part.
+  and beside it stay. In brackets, `{}` for all of `a` takes the place of its last part.
 - confq reads TOML 1.1. A program that only knows 1.0 can refuse a file that confq accepts.
 - `log` and `diff` write a key such as `"cfg(unix)"` with its quotes. All commands take a path with or without them.
 - In `log`, an item such as `"attrs==24.1"` is known by its number, and not by the name in front of the `=` as in YAML.

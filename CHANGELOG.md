@@ -21,6 +21,7 @@ What changed for users of confq, the newest version first.
 - In a TOML table such as `{ a.b = 1, x = 2, a.c = 3 }`, `get` shows `a`, and `delete` takes `a`, `x` or a part of `a` out.
 - A comment below a line `...` stays with its document if `combine --into` adds another document. A second run with the same documents
   changes nothing more.
+- In a file with several kinds of line breaks, `combine --into` keeps the ones of all lines that did not change.
 - `split` takes a document apart that is only a text after `|` or `>` at the start of the line and has a comment below its `...`.
 
 ## 1.7.1, 2026-12-26

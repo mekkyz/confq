@@ -360,11 +360,16 @@ fn best_way(places: &Places, changed: &[ChangedPart], index: usize) -> Result<Ve
             Ok((text, edits)) => {
                 let tree = parse_plain(&text);
                 let after = Places::new(&tree);
+                // the part has one kind of line break, and the lines that stay keep their own
                 let cut = part.cut_from(&after);
-                if cut.as_ref() == Some(&part.wanted) || writes_document && !part.is_layout_only {
+                let is_cut = |wanted: &String| {
+                    let cut = cut.as_ref();
+                    cut.is_some_and(|cut| cut == wanted || adapted_breaks(cut, places.newline) == *wanted)
+                };
+                if is_cut(&part.wanted) || writes_document && !part.is_layout_only {
                     return Ok(edits);
                 }
-                if nearly.is_none() && cut.is_some() && cut == part.without_empty_lines {
+                if nearly.is_none() && part.without_empty_lines.as_ref().is_some_and(is_cut) {
                     nearly = Some(edits.clone());
                 }
                 if whole.is_none() && cut.is_some_and(|cut| part.has_all_of(&cut)) {
