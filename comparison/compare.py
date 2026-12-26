@@ -1547,8 +1547,9 @@ def blocks(results):
     about_files = f"{kind}, {about['date']}, {about['machine']}: {about['files']} files, {single} with one document in this table and "
     about_files += f"{about['files'] - single} with several further below."
     if about["left out"]:
-        number = f"{len(about['left out'])} of the {about['all files']} files"
-        about_files += f" {number} are left out, because they are templates or have no value that fits."
+        one = len(about["left out"]) == 1
+        reason = "is left out, because it is a template or has" if one else "are left out, because they are templates or have"
+        about_files += f" {len(about['left out'])} of the {about['all files']} files {reason} no value that fits."
     over_lines = len({row["file"] for row in rows if row["task"] == LONG_TEXT and row["lines of the text"] > 1})
     about_texts = f"{block} files with a block text and {long} with a long text, each with one document. "
     about_texts += f"{over_lines} of the long texts stand on several lines.\n"
