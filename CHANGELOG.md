@@ -14,7 +14,8 @@ What changed for users of confq, the newest version first.
 ### Changed
 
 - In a Markdown file, confq reads only [the YAML at the top](docs/markdown.md), also if the page below could be read as YAML. If you name
-  a page without it, or if the second line `---` is missing, this is an error for every command except `lint`.
+  a page without it, or if the second line `---` is missing, this is an error for every command except `lint` and `merge`.
+  `log`, `split`, `check`, `combine --into` and the key `h` of the view stop at every Markdown file, because they need a whole YAML file.
 - The report for SARIF calls the program `confq`.
 - If a command is killed in the middle, the files that it leaves behind are named [`.confq-unfinished`](docs/files.md#if-a-run-is-stopped)
   and `.confq-….old`.

@@ -173,6 +173,10 @@ fn the_tab_key_offers_the_keys_at_the_top() {
         let output = place.tab(&["get", name, word]).output;
         assert_eq!(output.lines().collect::<Vec<_>>().join("\t"), expected);
     }
+    for (name, page) in [("no_top.md", "title: a\n"), ("no_end.md", "---\ntitle: a\n")] {
+        place.write(name, page);
+        assert_eq!(place.tab(&["get", name, "t"]).output, "", "{name}");
+    }
 }
 
 #[test]
@@ -379,6 +383,12 @@ fn lint_repairs_only_the_yaml_at_the_top() {
     );
     assert!(!ran.messages.contains("hunter2"), "{}", ran.messages);
     assert_eq!(place.read("a.md"), wrong.replace("[a, b", "[a, b]"));
+    // the check after the repair would end with this error
+    let page = "---\na: 1 # confq: ignore nonsense\nb: [1\n---\n";
+    place.write("comment.md", page);
+    let ran = place.run(&["lint", "comment.md", "--repair"]);
+    ran.expect(2, "", &["comment.md: line 2: there is no rule \"nonsense\""]);
+    assert_eq!(place.read("comment.md"), page);
     let only_top = "only the YAML at the top of a Markdown file can be repaired, nothing was written\n";
     for (name, code, message) in [
         ("README.md", 0, only_top),
