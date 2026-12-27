@@ -1,0 +1,100 @@
+{
+  "name": "confq",
+  "displayName": "confq",
+  "description": "See mistakes in YAML, and values that programs read differently, while you type",
+  "version": "0.1.0",
+  "publisher": "mekkyz",
+  "private": true,
+  "license": "MIT",
+  "homepage": "https://confq.dev/docs/editors/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mekkyz/confq.git",
+    "directory": "editors/vscode"
+  },
+  "bugs": "https://github.com/mekkyz/confq/issues",
+  "categories": ["Linters"],
+  "keywords": ["yaml", "kubernetes", "compose", "helm", "github actions"],
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "type": "module",
+  "main": "dist/extension.cjs",
+  "activationEvents": [
+    "onLanguage:yaml",
+    "onLanguage:dockercompose",
+    "onLanguage:github-actions-workflow",
+    "onLanguage:helm",
+    "onLanguage:json",
+    "onLanguage:jsonc",
+    "onLanguage:toml"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "The program confq can only read files on a disk."
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "confq.restart",
+        "title": "Restart",
+        "category": "confq"
+      }
+    ],
+    "configuration": {
+      "title": "confq",
+      "properties": {
+        "confq.path": {
+          "type": "string",
+          "default": "confq",
+          "scope": "machine",
+          "markdownDescription": "The program. A name is looked for in the folders of `PATH`, and a whole path such as `/home/ada/.local/bin/confq` works too. A project cannot set it."
+        },
+        "confq.ignore": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "scope": "window",
+          "markdownDescription": "[Rules](https://confq.dev/docs/lint/) to leave out, such as `boolean-word` or `unknown-key`."
+        },
+        "confq.languages": {
+          "type": "array",
+          "default": ["yaml", "dockercompose", "github-actions-workflow", "helm"],
+          "items": {
+            "type": "string",
+            "enum": ["yaml", "dockercompose", "github-actions-workflow", "helm", "json", "jsonc", "toml"]
+          },
+          "uniqueItems": true,
+          "scope": "window",
+          "description": "The languages of VS Code that confq looks at."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc && node build.js",
+    "test": "node --test tests/*.test.js",
+    "test:editor": "npm run build && node tests/editor/start.js",
+    "package": "npm run build && vsce package --no-dependencies --out dist/confq.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.39",
+    "@types/vscode": "1.91.0",
+    "@vscode/test-electron": "4.0.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3",
+    "vscode-languageclient": "12.0.0"
+  },
+  "overrides": {
+    "minimatch": "11.0.28"
+  }
+}

@@ -40,6 +40,7 @@ fn pages() -> BTreeMap<String, String> {
             "packaging/README.md",
             "playground/README.md",
             "website/README.md",
+            "editors/vscode/README.md",
             SKILL,
             // it names the version too
             "pyproject.toml",

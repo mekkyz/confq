@@ -3,9 +3,9 @@
 With `confq lsp`, your editor marks a key such as `prots`, a value such as `no` and a missing quote while you type, and offers the repair. It
 also completes the keys of Kubernetes, Kustomize, Compose, GitHub, GitLab and Helm. Your files stay on your computer, and confq never goes online.
 
-There are settings for [Neovim](#neovim), [Helix](#helix), [Zed](#zed), [Emacs](#emacs), [Sublime Text](#sublime-text) and [Kate](#kate).
-[Other editors](#other-editors) work too if you can name a language server for them. VS Code and the editors of JetBrains need an extension
-for that, and there is none yet.
+There are settings for [Neovim](#neovim), [Helix](#helix), [Zed](#zed), [Emacs](#emacs), [Sublime Text](#sublime-text) and [Kate](#kate), and
+an extension for [VS Code](#vs-code) that you build yourself. [Other editors](#other-editors) work too if you can name a language server for
+them. The editors of JetBrains need an extension for that, and there is none yet.
 
 ## In two minutes
 
@@ -181,6 +181,31 @@ The first `command` is for older versions such as 23.08, the second one for newe
 `yaml-language-server` then, and Kate asks once if it may start the program. Rest the mouse on a marked word to read the finding, or open
 `Diagnostics` at the bottom. Kate does not say that it can apply offers, so there are none.
 
+## VS Code
+
+The extension is in no marketplace yet, so build it once from [its folder](../editors/vscode/README.md) with git and Node.js 22.18 or newer:
+
+<!-- not run: loads from the internet -->
+```sh
+git clone https://github.com/mekkyz/confq
+cd confq/editors/vscode
+npm ci --ignore-scripts
+npm run package
+code --install-extension dist/confq.vsix
+```
+
+It needs no settings if VS Code finds the program. The findings are in "Problems", `F8` goes to the next one, `Ctrl-.` shows what you can
+choose, and `F2` renames a key. To look at other files than YAML too, add their languages to `confq.languages`:
+
+```json
+{
+  "confq.languages": ["yaml", "dockercompose", "github-actions-workflow", "helm", "json", "jsonc", "toml"]
+}
+```
+
+`confq.ignore` [leaves out rules](#leave-out-rules), and `confq.path` names the program. A project cannot set the path, because it could be a
+program of somebody else.
+
 ## Other editors
 
 An editor needs the command `confq lsp`, which talks over standard input and output, and the language `yaml`. For `package.json` and similar
@@ -197,7 +222,7 @@ files, add `json` and `jsonc`. `confq lsp` needs no settings.
 ## What was tried
 
 The settings and the keys on this page were tried on Linux: Neovim 0.11.0 and 0.13.0, Helix 25.07.1, Zed 1.33.0, Emacs 29.1, 29.3 and 31.1,
-Sublime Text 4215, and Kate 23.08 and 26.12.
+Sublime Text 4215, and Kate 23.08 and 26.12. A test starts the extension in VS Code 1.91.1 and in the newest version.
 
 **Not tried yet:**
 

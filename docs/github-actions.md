@@ -32,7 +32,7 @@ jobs:
 - Without `files`, the action only installs confq for the next steps, for example to [update an image version](image-versions.md).
 
 For GitLab, there is [a page of its own](gitlab.md). On another build server, install confq and run the same check. It ends with exit code 1
-if it finds something. With `--format junit --output report.xml` it also writes a report that Jenkins and others can show. Here it is without:
+if it finds something:
 
 <!-- file: compose.yml -->
 ```yaml
@@ -50,6 +50,8 @@ compose.yml:4:26: Programs with YAML 1.1 read no as false, others read it as tex
 1 finding in 1 of 2 files
 exit code 1
 ```
+
+With `--format junit --output report.xml`, the findings go into a file that Jenkins, Azure Pipelines and others can show as tests.
 
 `confq validate .` also finds keys and values that Kubernetes, Compose or GitHub do not know
 ([more](commands/confq-validate.md)). For what it does not check, there are [other tools](problems.md#what-confq-does-not-check). If every
