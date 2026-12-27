@@ -3,7 +3,7 @@
 use super::data::Data;
 use super::edit::{comma_behind, entries_in_brackets, start_with_comments};
 use super::hcl::{comments_end, shown_block, without_margin};
-use super::{Origin, parse_hcl, parse_toml};
+use super::{Origin, Statement, parse_hcl, parse_toml};
 use crate::TokenKind;
 use crate::cut::Shown;
 use crate::lines::{first_break, is_blank_line, is_first_on_line, line_start_of_text, next_line, slice};
@@ -134,7 +134,7 @@ fn lines(tree: &Tree, value: NodeId) -> String {
     let (mut above, mut is_below) = (0, false);
     // the end of the statement before, if it belongs to the value too
     let mut end = None;
-    for statement in tree.statements() {
+    for statement in statements_around(tree, value) {
         let line_after = next_line(text, statement.span.end as usize);
         let is_part = tree.is_within(statement.node, value);
         let is_own_header = statement.is_header && !is_list && statement.node == value;
@@ -174,6 +174,22 @@ fn lines(tree: &Tree, value: NodeId) -> String {
     } else {
         shown + "\n"
     }
+}
+
+/// The statements from the header above a value to its last one, so that a file with thousands of tables is not read for each of them.
+fn statements_around<'tree>(tree: &'tree Tree, value: NodeId) -> &'tree [Statement] {
+    let all = tree.statements();
+    let spans = || tree.below(value).map(|id| tree.node(id).span);
+    let start = spans().map(|span| span.start).min().unwrap_or_default();
+    let end = spans().map(|span| span.end).max().unwrap_or(u32::MAX);
+    let last = all.partition_point(|statement| statement.span.start <= end);
+    let next = all.partition_point(|statement| statement.span.start <= start);
+    let above = all.get(..next).unwrap_or_default();
+    let first = above
+        .iter()
+        .rposition(|statement| statement.is_header)
+        .unwrap_or_default();
+    all.get(first..last).unwrap_or_default()
 }
 
 /// The keys of a table such as `a` in `{ a.b = 1, x = 2, a.c = 3 }`, each on a line of its own. `None` outside of brackets.

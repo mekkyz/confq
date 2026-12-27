@@ -816,3 +816,15 @@ fn a_new_text_in_quotes_is_the_text_in_them() {
     place.run(&["set", "a.tf", "locals.a", "\"y\"", "--text"]).says(0, &[]);
     assert!(place.read("a.tf").contains("  a = \"\\\"y\\\"\"\n"));
 }
+
+/// 8000 tables took 5 seconds, and each more than the one before.
+#[test]
+fn many_tables_go_quickly() {
+    let table = |number: usize| format!("[[p]]\nname = \"n{number}\"\n\n");
+    let text = format!("a = 1\n\n{}", (0..9_000).map(table).collect::<String>());
+    let place = Workplace::new(&[("a.toml", &text)]);
+    let start = std::time::Instant::now();
+    place.run(&["delete", "a.toml", "p[*]"]).says(0, &["removed"]);
+    assert_eq!(place.read("a.toml"), "a = 1\n");
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
