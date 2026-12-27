@@ -4,6 +4,7 @@
 //! other one did that and more.
 
 use super::edits::{DEEPEST, Entry, Version, starts_below};
+use super::open::Open;
 use crate::tree::{Kind, NodeId, Style};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -12,10 +13,11 @@ use std::ops::Range;
 pub(super) fn base_with_same(versions: [&Version; 3]) -> Option<String> {
     let mut roots = [None; 3];
     for (root, version) in roots.iter_mut().zip(versions) {
-        let [document] = version.tree.documents() else {
-            return None;
+        *root = match version.tree.documents() {
+            [] => None,
+            [document] => document.root,
+            _ => return None,
         };
-        *root = document.root;
     }
     let [base, ours, theirs] = versions;
     let is_nothing =
@@ -304,6 +306,56 @@ fn chunks<'text>(version: &Version<'text>, value: NodeId, lines: Range<usize>, f
         head: read(lines.start..*starts.first()?)?,
         items: items.collect::<Option<_>>()?,
     })
+}
+
+/// The lines of a list with the new items of ours and then the ones of theirs at each place. `None` if one side did more than to add
+/// items.
+pub(super) fn items_of_both<'text>(versions: [&Version<'text>; 3], open: &Open) -> Option<Vec<&'text str>> {
+    let mut lists = [None, None, None];
+    for (((list, version), lines), place) in lists.iter_mut().zip(versions).zip(&open.lines).zip(&open.places) {
+        let Some(lines) = lines.clone() else {
+            // a new list has no old items
+            *list = Some(Chunks::default());
+            continue;
+        };
+        let path = version.tree.locate(0, place).ok()?;
+        let value = version.tree.find(0, &path).ok()?.value;
+        let is_list = version.tree.node(value).kind == Kind::List;
+        let own = version.lines.get(lines.clone())?;
+        let comments = own.iter().take_while(|line| line.trim_start().starts_with('#')).count();
+        let first = lines.start + comments + 1;
+        *list = chunks(version, value, lines, first).filter(|_| is_list);
+    }
+    let [Some(old), Some(ours), Some(theirs)] = lists else {
+        return None;
+    };
+    if open.is_comment || ours.head != theirs.head {
+        return None;
+    }
+    let (ours_new, theirs_new) = (gaps(&old.items, &ours.items)?, gaps(&old.items, &theirs.items)?);
+    let mut lines = ours.head;
+    let mut old = old.items.iter();
+    for (ours, theirs) in ours_new.into_iter().zip(theirs_new) {
+        let others = theirs.iter().filter(|item| !ours.contains(item));
+        lines.extend(ours.iter().chain(others).chain(old.next()).flatten());
+    }
+    Some(lines)
+}
+
+/// The new items in front of each old one and behind the last one. `None` if an old one is gone.
+fn gaps<'items, 'text>(
+    old: &[Vec<&'text str>],
+    new: &'items [Vec<&'text str>],
+) -> Option<Vec<&'items [Vec<&'text str>]>> {
+    let mut found = Vec::new();
+    let mut rest = new;
+    for item in old {
+        let (before, behind) = rest.split_at_checked(rest.iter().position(|other| other == item)?)?;
+        found.push(before);
+        rest = behind.get(1..)?;
+    }
+    found.push(rest);
+    Some(found)
 }
 
 /// The side that has everything that the other one did, 0 for ours and 1 for theirs.

@@ -37,6 +37,13 @@ fn changes_of_neighbours_are_both_taken() {
     for (base, ours, theirs, result) in [
         ("a: 1\nb: 1\n", "a: 2\nb: 1\n", "a: 1\nb: 2\n", "a: 2\nb: 2\n"),
         ("a: 1\n", "a: 1\nb: 1\n", "a: 1\nc: 1\n", "a: 1\nb: 1\nc: 1\n"),
+        // both sides added the file
+        (
+            "",
+            "# x\na: 1\nb: 1\nm:\n  p: 1\n",
+            "# x\na: 1\nc: 1\nm:\n  q: 1\n",
+            "# x\na: 1\nb: 1\nc: 1\nm:\n  p: 1\n  q: 1\n",
+        ),
         ("a: 1\r\nb: 1\r\n", "a: 1\r\n", "a: 2\r\nb: 1\r\n", "a: 2\r\n"),
         (
             "\u{FEFF}a: 1\nb: 1",
@@ -1591,7 +1598,12 @@ fn a_refusal_names_the_version_and_its_reason() {
             "a: 3\n",
             "the base has a mistake in line 1",
         ),
-        ("", "a: 1\nb: 1\n", "a: 1\nc: 1\n", "the base has no data"),
+        (
+            "",
+            "a: 1\n",
+            "b: 1\n",
+            "both sides added the file with different entries",
+        ),
         (
             "a: 1\nb: 1\n",
             "a: 2\nb: 1\nb: 1\n",

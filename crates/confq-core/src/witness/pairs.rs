@@ -58,9 +58,16 @@ fn walk(data: [&mut Data; 4]) {
             }
         }
     };
+    let is_piece = names[1] != names[0] && names[2] != names[0] && names[1] != names[2];
     let [Some(base), Some(ours), Some(theirs), Some(other)] = data.map(Data::list_mut) else {
         return;
     };
+    if is_piece {
+        for known in [base.1, ours.1, theirs.1, other.1] {
+            *known = Known::Piece;
+        }
+        return;
+    }
     let [base_names, our_names, their_names, other_names] = &names;
     for (name, item) in base_names.iter().zip(base.0) {
         let same = |names: &[ItemName]| names.iter().position(|other| other == name);
@@ -75,7 +82,7 @@ fn walk(data: [&mut Data; 4]) {
         }
     }
     for (known, names) in [base.1, ours.1, theirs.1, other.1].into_iter().zip(names) {
-        *known = Known(Some(names));
+        *known = Known::Names(names);
     }
 }
 

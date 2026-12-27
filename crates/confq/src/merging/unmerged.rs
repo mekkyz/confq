@@ -5,7 +5,31 @@ use super::{Choices, Reading, Version, join_lines, merge_with_choices};
 use confq_core::{Problem, Result};
 use std::path::Path;
 
-/// The versions that git still knows: the base, ours and theirs.
+/// The files with a conflict in the whole repository, as they are called from this folder.
+pub(crate) fn unmerged_files() -> Result<Vec<String>> {
+    let git = Git::new()?;
+    let ask = |what: &str| -> Result<String> {
+        let answer = git.ask(&["rev-parse", what])?.unwrap_or_default();
+        Ok(String::from_utf8_lossy(&answer)
+            .trim_end_matches(['\n', '\r'])
+            .to_string())
+    };
+    let (up, here) = (ask("--show-cdup")?, ask("--show-prefix")?);
+    let top = if up.is_empty() { "." } else { up.as_str() };
+    let found = git.ask_list(&["-C", top, "ls-files", "--unmerged", "-z"])?;
+    let mut files: Vec<String> = Vec::new();
+    for name in found.iter().filter_map(|line| Some(line.split_once('\t')?.1)) {
+        let name = name
+            .strip_prefix(&here)
+            .map_or_else(|| format!("{up}{name}"), String::from);
+        if files.last() != Some(&name) {
+            files.push(name);
+        }
+    }
+    Ok(files)
+}
+
+/// The versions that git still knows: the base, ours and theirs. The base is empty if both sides added the file.
 pub(crate) fn unmerged_versions(file: &str) -> Result<[Version; 3]> {
     let git = Git::new()?;
     let path = Path::new(file);
@@ -36,11 +60,19 @@ pub(crate) fn unmerged_versions(file: &str) -> Result<[Version; 3]> {
             let (_, object, number) = (words.next()?, words.next()?, words.next()?);
             (number == wanted).then_some((object, name))
         });
-        let (object, name) = known.next_back().ok_or_else(|| {
-            let message = match wanted {
-                "1" => format!("both sides added {file}, so there is no version before that"),
-                "2" => format!("{file} is gone in ours"),
-                _ => format!("{file} is gone in theirs"),
+        let found = known.next_back();
+        if found.is_none() && wanted == "1" {
+            return Ok(Version {
+                content: Vec::new(),
+                file: None,
+                label: label.into(),
+            });
+        }
+        let (object, name) = found.ok_or_else(|| {
+            let message = if wanted == "2" {
+                format!("{file} is gone in ours")
+            } else {
+                format!("{file} is gone in theirs")
             };
             Problem::new(
                 "no-version",

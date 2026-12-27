@@ -27,11 +27,11 @@ impl Choices {
     pub(crate) fn add(&mut self, path: &str, side: Side) -> Result<()> {
         let address: Address = path.parse()?;
         if self.0.iter().any(|(known, by)| *known == address && *by != side) {
-            let message = format!("{path} has both sides, so it is not clear which one counts");
+            let message = format!("{path} is there with two flags, so it is not clear which one counts");
             return Err(Problem::new(
                 "wrong-use",
                 message,
-                "take one of --ours and --theirs out",
+                "take one of --ours, --theirs and --both out",
             ));
         }
         self.0.push((address, side));

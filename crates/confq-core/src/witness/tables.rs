@@ -1,7 +1,7 @@
 //! A text as two tables: each address with its data, and each address with its lines.
 
 use super::Doubt;
-use super::data::{Data, DataReader, DoubleKey, ItemName, Key, Title, is_merge_key, key, no_word, titles};
+use super::data::{Data, DataReader, DoubleKey, ItemName, Key, Known, Title, is_merge_key, key, no_word, titles};
 use super::read::{Content, LineKind, Node, Source};
 use crate::address::Address;
 use crate::path::{Step, Typed};
@@ -318,7 +318,9 @@ impl<'a> Writer<'a, '_> {
                 Ok(true)
             }
             (Content::List(numbers), Data::List { items, known, .. })
-                if node.is_block && data.is_open() && (known.0.is_some() || self.are_open_maps(numbers)) =>
+                if node.is_block
+                    && data.is_open()
+                    && (matches!(known, Known::Names(_)) || self.are_open_maps(numbers)) =>
             {
                 let names = data.item_names().unwrap_or_default();
                 for ((name, data), number) in names.iter().zip(items).zip(numbers) {

@@ -7,7 +7,8 @@ use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
 use crate::input::{STANDARD_INPUT, language_of, read, refuse_other_file};
 use crate::merging::{
-    Choices, Outcome, Reading, Solved, State, Version, merge_with_choices, shown_place, state_of, unmerged_versions,
+    Choices, Outcome, Reading, Solved, State, Version, merge_with_choices, shown_place, state_of, unmerged_files,
+    unmerged_versions,
 };
 use crate::output::{one_line, plural, print_bytes, print_text, say, say_note, say_tip};
 use crate::writing::{past, write_named};
@@ -19,7 +20,11 @@ use std::path::Path;
 
 pub(super) fn choices(call: &Call) -> Result<Choices> {
     let mut choices = Choices::default();
-    for (name, side) in [("take-ours", Side::Ours), ("take-theirs", Side::Theirs)] {
+    for (name, side) in [
+        ("take-ours", Side::Ours),
+        ("take-theirs", Side::Theirs),
+        ("take-both", Side::Both),
+    ] {
         for path in call.values(name) {
             choices.add(&path, side)?;
         }
@@ -38,19 +43,49 @@ pub(super) fn run_unmerged(call: &Call, file: &str) -> Result<Answer> {
     let now = read(call, file)?;
     let versions = unmerged_versions(file)?;
     let state = state_of(&versions, &now, Reading::of(file))?;
-    let ready = || say_tip(format!("look at it, then: git add {}", shell_word(file)));
     if state == State::Repaired && choices.is_empty() && !has_json {
-        say(format!(
-            "{}: no mark of a conflict is left in it",
-            one_line(file, usize::MAX)
-        ));
-        ready();
+        say_repaired(file);
         return Ok(Answer::Fine);
     }
-    let solved = merge_with_choices(&versions, None, Reading::of(file), &choices)?;
     let output = call.value("output").filter(|output| output != STANDARD_INPUT);
+    let solved = solve(file, (&versions, &now), state, &choices, output.as_deref(), is_trial)?;
+    let listing = Listing::new(file, &versions, language_of(file).json(), &solved);
+    listing.say_notes();
     let is_done = solved.merged.outcome.is_fine();
-    if let Some(output) = output.as_ref().filter(|output| Path::new(output).exists()) {
+    if has_json {
+        print_text(&listing.as_json(is_done && !is_trial, is_trial))?;
+    } else if is_done && is_trial {
+        print_bytes(&solved.merged.content)?;
+    } else {
+        print_text(&listing.as_text(is_trial))?;
+    }
+    Ok(answer(&solved.merged))
+}
+
+fn say_ready(file: &str) {
+    say_tip(format!("look at it, then: git add {}", shell_word(file)));
+}
+
+fn say_repaired(file: &str) {
+    say(format!(
+        "{}: no mark of a conflict is left in it",
+        one_line(file, usize::MAX)
+    ));
+    say_ready(file);
+}
+
+/// Merges the versions of a file, says what came out, and writes it if nothing is open.
+fn solve(
+    file: &str,
+    (versions, now): (&[Version; 3], &[u8]),
+    state: State,
+    choices: &Choices,
+    output: Option<&str>,
+    is_trial: bool,
+) -> Result<Solved> {
+    let solved = merge_with_choices(versions, None, Reading::of(file), choices)?;
+    let is_done = solved.merged.outcome.is_fine();
+    if let Some(output) = output.filter(|output| Path::new(output).exists()) {
         return Err(
             Failure::new(format!("{output} exists, so it stays as it is")).tip("-o takes the name of a new file")
         );
@@ -63,36 +98,98 @@ pub(super) fn run_unmerged(call: &Call, file: &str) -> Result<Answer> {
         );
         return Err(Failure::new(message).tip(tip));
     }
-    let merged = &solved.merged;
     say(format!(
         "{}: {}",
         one_line(file, usize::MAX),
-        told_open(&solved, &choices)
+        told_open(&solved, choices)
     ));
-    let is_written = is_done && !is_trial;
-    if is_written {
-        let before = output.is_none().then_some(now.as_slice());
+    if is_done && !is_trial {
+        let before = output.is_none().then_some(now);
         let options = Options {
             force: before.is_some(),
             ..Options::default()
         };
-        let target = output.as_deref().unwrap_or(file);
-        let action = write_named(target, &merged.content, before, &options)?;
+        let target = output.unwrap_or(file);
+        let action = write_named(target, &solved.merged.content, before, &options)?;
         say(format!("{} {}", past(action), one_line(target, usize::MAX)));
         if output.is_none() {
-            ready();
+            say_ready(file);
         }
     }
-    let listing = Listing::new(file, &versions, language_of(file).json(), &solved);
-    listing.say_notes();
+    Ok(solved)
+}
+
+/// `confq merge` alone: every file with a conflict that it can read. What stops one of them does not stop the others.
+pub(super) fn run_all(call: &Call) -> Result<Answer> {
+    let has_json = wants_json(call)?;
+    let is_trial = call.has("dry-run");
+    if let Some(flag) = ["take-ours", "take-theirs", "take-both", "output"]
+        .into_iter()
+        .find(|flag| call.is_given(flag))
+    {
+        let flag = match flag {
+            "output" => "-o".to_string(),
+            other => other.replace("take-", "--"),
+        };
+        return Err(Failure::wrong_use(format!("{flag} needs the name of the file")));
+    }
+    let files = unmerged_files()?;
+    if files.is_empty() {
+        say("git has no conflict in this repository");
+    }
+    let mut objects = Vec::new();
+    let mut left = 0;
+    for file in &files {
+        match solve_one(call, file, is_trial, !has_json) {
+            Ok((is_done, object)) => {
+                left += usize::from(!is_done);
+                objects.push(object);
+            }
+            Err(failure) => {
+                left += 1;
+                let messages = failure.messages.iter().map(|message| message.text.as_str());
+                let reason = messages.collect::<Vec<_>>().join(", ");
+                objects.push(format!(
+                    "{{\"file\": {}, \"written\": false, \"open\": [], \"reason\": {}, \"changes\": []}}",
+                    json::string(file),
+                    json::string(&reason)
+                ));
+                failure.show(&call.command());
+            }
+        }
+    }
+    if files.len() > 1 {
+        let done = plural(files.len() - left, "file");
+        let will = if is_trial { "would be solved" } else { "solved" };
+        say(match left {
+            0 => format!("{done} {will}"),
+            left => format!("{done} {will}, {} left", plural(left, "file")),
+        });
+    }
     if has_json {
-        print_text(&listing.as_json(is_written, is_trial))?;
-    } else if is_done && is_trial {
-        print_bytes(&merged.content)?;
-    } else {
+        print_text(&format!("{{\n  \"files\": {}\n}}\n", list(&objects)))?;
+    }
+    Ok(if left == 0 { Answer::Fine } else { Answer::Different })
+}
+
+/// True if nothing is left to do in the file, and what a script gets about it.
+fn solve_one(call: &Call, file: &str, is_trial: bool, with_text: bool) -> Result<(bool, String)> {
+    refuse_other_file(file)?;
+    let versions = unmerged_versions(file)?;
+    let now = read(call, file)?;
+    let state = state_of(&versions, &now, Reading::of(file))?;
+    if state == State::Repaired {
+        say_repaired(file);
+        let object = "\"written\": false, \"open\": [], \"reason\": null, \"changes\": []";
+        return Ok((true, format!("{{\"file\": {}, {object}}}", json::string(file))));
+    }
+    let solved = solve(file, (&versions, &now), state, &Choices::default(), None, is_trial)?;
+    let listing = Listing::new(file, &versions, language_of(file).json(), &solved);
+    if with_text {
         print_text(&listing.as_text(is_trial))?;
     }
-    Ok(answer(merged))
+    let is_done = solved.merged.outcome.is_fine();
+    Ok((is_done, listing.as_object(is_done && !is_trial, is_trial)))
 }
 
 fn told_open(solved: &Solved, choices: &Choices) -> String {
@@ -152,7 +249,7 @@ impl<'a> Listing<'a> {
                 one_line(place, usize::MAX)
             ));
         }
-        for (open, side) in &self.solved.chosen {
+        for (open, side) in self.solved.chosen.iter().filter(|(_, side)| *side != Side::Both) {
             let lost = self.lost_items(open, *side);
             let (own, other) = match side {
                 Side::Ours => ("ours", "theirs"),
@@ -221,7 +318,12 @@ impl<'a> Listing<'a> {
                 Some(part) => format!("line {} of {name}", part.line),
                 None => format!("gone in {name}"),
             });
-            text += &format!("{}: {}\n", shown_place(open), told.collect::<Vec<_>>().join(", "));
+            let both = if open.can_take_both {
+                ", --both takes the new items of both"
+            } else {
+                ""
+            };
+            text += &format!("{}: {}{both}\n", shown_place(open), told.collect::<Vec<_>>().join(", "));
             for (name, part) in sides().filter(|_| with_values) {
                 let Some(part) = part else { continue };
                 for (number, line) in (part.first..).zip(&part.lines).take(MOST) {
@@ -235,8 +337,30 @@ impl<'a> Listing<'a> {
         text
     }
 
-    /// The lines are only for a trial, because a password could be in them, and the log of a build server can be public.
+    /// In one line, for one of several files.
+    fn as_object(&self, is_written: bool, with_values: bool) -> String {
+        let [open, reason, changes] = self.fields(with_values);
+        format!(
+            "{{\"file\": {}, \"written\": {is_written}, \"open\": [{}], \"reason\": {}, \"changes\": [{}]}}",
+            json::string(self.file),
+            open.join(", "),
+            reason.join(""),
+            changes.join(", ")
+        )
+    }
+
     pub(super) fn as_json(&self, is_written: bool, with_values: bool) -> String {
+        let [open, reason, changes] = self.fields(with_values);
+        format!(
+            "{{\n  \"written\": {is_written},\n  \"open\": {},\n  \"reason\": {},\n  \"changes\": {}\n}}\n",
+            list(&open),
+            reason.join(""),
+            list(&changes)
+        )
+    }
+
+    /// The lines are only for a trial, because a password could be in them, and the log of a build server can be public.
+    fn fields(&self, with_values: bool) -> [Vec<String>; 3] {
         let open = self.solved.open.iter().map(|open| {
             let what = if open.is_comment { "comment" } else { "value" };
             let mut fields = vec![
@@ -260,6 +384,7 @@ impl<'a> Listing<'a> {
                 });
                 fields.push(format!("\"{name}\": {}", part.unwrap_or_else(|| "null".into())));
             }
+            fields.push(format!("\"can_take_both\": {}", open.can_take_both));
             format!("{{{}}}", fields.join(", "))
         });
         let reason = match &self.solved.merged.outcome {
@@ -280,12 +405,8 @@ impl<'a> Listing<'a> {
             };
             format!("{{\"place\": {}, \"by\": \"{by}\"}}", json::string(&change.place))
         });
-        format!(
-            "{{\n  \"written\": {is_written},\n  \"open\": {},\n  \"reason\": {},\n  \"changes\": {}\n}}\n",
-            list(&open.collect::<Vec<_>>()),
-            reason.map_or_else(|| "null".into(), |reason| json::string(reason)),
-            list(&changes.collect::<Vec<_>>())
-        )
+        let reason = reason.map_or_else(|| "null".into(), |reason| json::string(reason));
+        [open.collect(), vec![reason], changes.collect()]
     }
 }
 

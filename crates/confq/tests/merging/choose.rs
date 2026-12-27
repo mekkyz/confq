@@ -83,7 +83,7 @@ fn a_program_gets_the_places_as_json() {
     let ran = run(&[]);
     ran.says(1, &[]);
     let second = "{\"file\": \"web.yml\", \"path\": \"web.replicas\", \"what\": \"value\", \"base\": {\"line\": 3, \"type\": \"int\"}, \
-                  \"ours\": {\"line\": 3, \"type\": \"int\"}, \"theirs\": null}";
+                  \"ours\": {\"line\": 3, \"type\": \"int\"}, \"theirs\": null, \"can_take_both\": false}";
     assert!(ran.output.contains(second), "{}", ran.output);
     assert!(
         ran.output.contains("\"path\": \"web.port\", \"what\": \"comment\""),
@@ -141,7 +141,7 @@ fn a_choice_that_means_nothing_is_wrong_use() {
             &["--ours", "web", "--theirs", "web.prot"],
             "there is nothing to choose at web.prot",
         ),
-        (&["--ours", "web", "--theirs", "web"], "web has both sides"),
+        (&["--ours", "web", "--theirs", "web"], "web is there with two flags"),
         (
             &["--ours", "web", "-o", "web.yml"],
             "web.yml exists, so it stays as it is",
@@ -328,4 +328,115 @@ fn no_message_shows_a_value() {
         let ran = place.0.run(&["merge", &files[0], &files[1], &files[2]]);
         assert!(!ran.messages.contains("hunt"), "{ours}\n{}", ran.messages);
     }
+}
+
+const LISTS: &str = "web:\n  ports:\n    - \"80\"\n  env: # all\n    - name: A\n      value: 1\n  tag: 1\n";
+
+/// Ours and theirs add an item to each list, and theirs also changes the tag.
+fn with_lists() -> Place {
+    let with = |port: &str, name: &str| {
+        let port = format!("    - \"80\"\n    - \"{port}\"\n");
+        let name = format!("value: 1\n    - name: {name}\n");
+        LISTS.replace("    - \"80\"\n", &port).replace("value: 1\n", &name)
+    };
+    Place::new(&[
+        ("base.yml", LISTS),
+        ("ours.yml", &with("81", "B")),
+        ("theirs.yml", &with("82", "C").replace("tag: 1", "tag: 2")),
+    ])
+}
+
+#[test]
+fn a_list_can_take_the_new_items_of_both() {
+    let place = with_lists();
+    let run = |more: &[&str]| {
+        place
+            .0
+            .run(&[&["merge", "base.yml", "ours.yml", "theirs.yml"], more].concat())
+    };
+    let merged = "web:\n  ports:\n    - \"80\"\n    - \"81\"\n    - \"82\"\n  env: # all\n    - name: A\n      value: 1\n    - name: B\n    - name: C\n  tag: 2\n";
+    run(&["--both", ""]).expect(
+        0,
+        merged,
+        &["solved with your choice: web.ports (both), web.env (both)"],
+    );
+    let json = run(&["--format", "json"]).output;
+    assert_eq!(json.matches("\"can_take_both\": true").count(), 2, "{json}");
+    let ours = merged.replace("    - \"82\"\n", "");
+    let told = "with ours for the list web.ports, 1 item of theirs is not in the file: line 4";
+    run(&["--both", "web", "--ours", "web.ports"]).expect(0, &ours, &[told]);
+}
+
+#[test]
+fn both_sides_are_only_taken_if_nothing_else_changed_in_the_list() {
+    for theirs in [
+        // an old item is another one, or gone
+        "l:\n  - a2\n  - b\n  - d\n",
+        "l:\n  - b\n  - d\n",
+        // the same name for two different items
+        "l:\n  - a\n  - b\n  - name: c\n    v: 2\n",
+        // the comment of the list
+        "l: # x\n  - a\n  - b\n  - d\n",
+    ] {
+        let ours = "l:\n  - a\n  - b\n  - name: c\n    v: 1\n";
+        let place = Place::new(&[
+            ("base.yml", "l:\n  - a\n  - b\n"),
+            ("ours.yml", ours),
+            ("theirs.yml", theirs),
+        ]);
+        let ran = place
+            .0
+            .run(&["merge", "base.yml", "ours.yml", "theirs.yml", "--both", "l"]);
+        ran.says(
+            1,
+            &["both sides can only be taken for a list where each one only added items"],
+        );
+    }
+    let place = Place::new(&[("base.yml", "a: 1\n"), ("ours.yml", "a: 2\n"), ("theirs.yml", "a: 3\n")]);
+    let ran = place
+        .0
+        .run(&["merge", "base.yml", "ours.yml", "theirs.yml", "--both", "a"]);
+    ran.says(1, &["and a is not like that"]);
+}
+
+#[test]
+fn a_choice_that_nobody_needs_is_no_mistake() {
+    let base = "steps:\n  - uses: a@v1\n  - uses: b@v1\nz: 1\n";
+    let place = Place::new(&[
+        ("base.yml", base),
+        ("ours.yml", &base.replace("a@v1", "a@v2")),
+        ("theirs.yml", &base.replace("b@v1", "b@v2")),
+    ]);
+    let run = |path: &str| {
+        place
+            .0
+            .run(&["merge", "base.yml", "ours.yml", "theirs.yml", "--ours", path])
+    };
+    let merged = base.replace("@v1", "@v2");
+    let told = "nothing was to choose at steps, because the changes of both sides are in the file";
+    run("steps").expect(0, &merged, &[told]);
+    run("z").expect(2, "", &["there is nothing to choose at z"]);
+}
+
+/// An item can have another number in ours than in the base.
+#[test]
+fn an_item_is_shown_where_it_is_in_each_version() {
+    let place = Place::new(&[
+        ("base.yml", "steps:\n  - uses: a@v1\n  - run: make\n"),
+        ("ours.yml", "steps:\n  - uses: new@v1\n  - uses: a@v2\n  - run: make\n"),
+        ("theirs.yml", "steps:\n  - uses: a@v3\n  - run: make\n"),
+    ]);
+    let run = |more: &[&str]| {
+        place
+            .0
+            .run(&[&["merge", "base.yml", "ours.yml", "theirs.yml"], more].concat())
+    };
+    let json = run(&["--format", "json"]).output;
+    let lines = "\"base\": {\"line\": 2, \"type\": \"str\"}, \"ours\": {\"line\": 3, \"type\": \"str\"}, \"theirs\": {\"line\": 2, \"type\": \"str\"}";
+    assert!(
+        json.contains("\"path\": \"steps[0].uses\"") && json.contains(lines),
+        "{json}"
+    );
+    let merged = "steps:\n  - uses: new@v1\n  - uses: a@v3\n  - run: make\n";
+    run(&["--theirs", "steps[0]"]).expect(0, merged, &["steps[0].uses (theirs)"]);
 }
