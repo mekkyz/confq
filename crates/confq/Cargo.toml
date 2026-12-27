@@ -29,10 +29,19 @@ ratatui-core = { version = "0.1.2", default-features = false }
 crossterm = { version = "0.29.0", default-features = false, features = ["bracketed-paste", "events", "windows"] }
 # how many columns a letter needs; ratatui-core brings it along anyway
 unicode-width = { version = "0.2.3", default-features = false }
+# reads and runs an expression of query and update, which have the syntax of jq
+jaq-core = { version = "3.1.2", default-features = false }
+# the small functions of jq; patterns, dates and formats are our own, so that eight more crates are not needed
+jaq-std = { version = "3.0.4", default-features = false }
+# the values of an expression, with numbers that keep their digits
+jaq-json = { version = "2.0.3", default-features = false }
+# the patterns of an expression; confq-core brings it along anyway
+regex-lite = { version = "0.1.9", default-features = false, features = ["std", "string"] }
 
 [target."cfg(unix)".dependencies]
-# opens files relative to an open folder, so nobody can put a link in between; the standard library cannot do that yet
-rustix = { version = "1.1.6", default-features = false, features = ["std", "event", "fs"] }
+# opens files relative to an open folder, so nobody can put a link in between, and limits the memory of an expression; the standard library
+# cannot do that yet
+rustix = { version = "1.1.6", default-features = false, features = ["std", "event", "fs", "process"] }
 # gives the terminal back when somebody closes it or stops the program; crossterm brings an older version along
 signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
 

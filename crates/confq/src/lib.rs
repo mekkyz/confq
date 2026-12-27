@@ -7,6 +7,7 @@ mod command_line;
 mod commands;
 mod conditions;
 mod editor;
+mod expression;
 mod failure;
 mod fence;
 pub mod files;

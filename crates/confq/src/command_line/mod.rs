@@ -10,6 +10,7 @@ mod shells;
 pub(crate) use call::{Call, HIDDEN_VALUE, command_in, corrected, example, shell_word, suggested};
 
 use crate::commands::{self, ALL, Entry, library, look, tool};
+use crate::expression::worker;
 use crate::failure::{Answer, Failure, Result};
 use crate::language;
 use crate::output::{has_printed, print_bytes};
@@ -65,6 +66,7 @@ fn start(arguments: Vec<String>) -> Result<Answer> {
         "-h" | "--help" => help::show(&[]),
         "-V" | "--version" => start(vec!["version".into()]),
         "--tool" => tool::answer(arguments.get(1..).unwrap_or_default()),
+        "--evaluate" => worker::answer(arguments.get(1..).unwrap_or_default()),
         "--library" => library::answer(arguments.get(1..).unwrap_or_default()),
         _ => look::file(arguments),
     }
