@@ -102,7 +102,8 @@ Python and Node that the pages name and with newer ones. If the pages name other
 
 ## Make the built-in schemas again
 
-`confq validate` has the schemas of Kubernetes, Kustomize, Compose, GitHub, GitLab and Helm inside. The versions stand at the top of the script. For a
+`confq validate` has the schemas of Kubernetes, Kustomize, Compose, GitHub, GitLab, Helm, Cargo and
+`pyproject.toml` inside. The versions stand at the top of the script. For a
 new version of Kubernetes, or of Kustomize, change them there and in the name in `built_in.rs`:
 
 <!-- not run: needs the internet -->
@@ -110,10 +111,13 @@ new version of Kubernetes, or of Kustomize, change them there and in the name in
 python3 packaging/schemas.py
 ```
 
-It also writes what an editor says about the keys, into the files with `-words.txt` at the end.
+It also writes what an editor says about the keys, into the files with `-words.txt` at the end. Only TOML has none.
 
-The files of Kubernetes, Kustomize, Compose and the JSON Schema Store (Helm and Dependabot) have the Apache License 2.0, those of GitHub Actions and
-GitLab the MIT License. Both texts and the names of the projects are in `LICENSE` and `NOTICE` in
+A tool in `pyproject.toml` can be added to `TOOLS` in the script if its schema has one of the licences in [deny.toml](../deny.toml). Compare
+many real files afterwards, because the schemas of the store do not know every form that a tool takes.
+
+The files of Kubernetes, Kustomize, Compose and the JSON Schema Store (Helm, Dependabot, Cargo and `pyproject.toml`) have the Apache License 2.0, those of GitHub Actions and
+GitLab the MIT License, and so have some tools in `pyproject.json`. Both texts and the names of the projects are in `LICENSE` and `NOTICE` in
 [crates/confq/schemas](../crates/confq/schemas), and every package with the program brings both files.
 
 ## The licences of the crates

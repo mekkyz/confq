@@ -11,6 +11,8 @@ import json
 import pathlib
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 
 FOLDER = pathlib.Path(__file__).resolve().parent.parent / "crates/confq/schemas"
@@ -43,14 +45,21 @@ SPECIAL = {
     "io.k8s.apimachinery.pkg.api.resource.Quantity": {"type": ["string", "number"]},
 }
 # what only confq reads
-OWN = ("x-for-go", "x-grows", "x-null-is-nothing", "x-other-names", "x-words")
+OWN = ("x-for-go", "x-grows", "x-null-is-nothing", "x-only-words", "x-other-names", "x-words")
 KEPT = ("type", "required", "properties", "additionalProperties", "items", "$ref")
 
 
 @functools.cache
 def read(address):
-    with urllib.request.urlopen(address, timeout=60) as answer:
-        return answer.read().decode("utf-8-sig")
+    for wait in (5, 20, 60, 0):
+        try:
+            with urllib.request.urlopen(address, timeout=60) as answer:
+                return answer.read().decode("utf-8-sig")
+        except urllib.error.HTTPError as error:
+            # too many requests
+            if error.code != 429 or not wait:
+                raise
+            time.sleep(wait)
 
 
 def download(address):
@@ -441,6 +450,121 @@ def dependabot_with_words():
     return with_needed_in(schema | {"x-grows": True})
 
 
+# each has a licence that deny.toml allows, or its schema was written for the store
+TOOLS = """black coverage hatch isort maturin mypy pdm poetry pyright pytest ruff scikit-build setuptools setuptools_scm uv""".split()
+
+
+def with_open_words(schema):
+    """The words of these programs grow with each version, so only a typing mistake counts. A list of rules has no words at all."""
+    if isinstance(schema, list):
+        return [with_open_words(entry) for entry in schema]
+    if not isinstance(schema, dict):
+        return schema
+    kept = {}
+    for key, value in schema.items():
+        if key in ("enum", "const"):
+            words = value if key == "enum" else [value]
+            texts = [word for word in words if isinstance(word, str)]
+            kinds = {bool: "boolean", int: "integer", float: "number", str: "string", type(None): "null"}
+            if len(texts) < 200:
+                kept["x-words"] = texts
+            kept["type"] = sorted({kinds[type(word)] for word in words})
+        elif key in NAMED:
+            kept[key] = {name: with_open_words(entry) for name, entry in value.items()}
+        else:
+            kept.setdefault(key, value if key == "required" else with_open_words(value))
+    if isinstance(kept.get("type"), list):
+        # TOML has no null
+        kept["type"] = [kind for kind in kept["type"] if kind != "null"]
+    return {key: value for key, value in kept.items() if value != [] or key != "x-words"}
+
+
+def moved(schema, place):
+    """With addresses for a schema that is a part of another one."""
+    if isinstance(schema, list):
+        return [moved(entry, place) for entry in schema]
+    if not isinstance(schema, dict):
+        return schema
+    address = schema.get("$ref")
+    if isinstance(address, str):
+        # what is in other files is not compared
+        return {"$ref": place + address.removeprefix("#").replace("/$defs/", "/definitions/")} if address.startswith("#") else {}
+    return {"definitions" if key == "$defs" else key: moved(value, place) for key, value in schema.items()}
+
+
+def from_store(name, place="#"):
+    return with_open_words(without_limits(without_words(moved(download(STORE + name + ".json"), place))))
+
+
+def name_of(form):
+    return form.get("$ref", "").rsplit("/", 1)[-1]
+
+
+def opposite(key):
+    for start, other in (("disallow_", "allow_"), ("allow_", "disallow_"), ("no_", ""), ("show_", "hide_"), ("hide_", "show_")):
+        if key.startswith(start):
+            return other + key.removeprefix(start)
+    return "no_" + key
+
+
+def without_type_of(schema, key):
+    """Any value fits below this key."""
+    if isinstance(schema, list):
+        return [without_type_of(entry, key) for entry in schema]
+    if not isinstance(schema, dict):
+        return schema
+    return {name: {} if name == key else without_type_of(value, key) for name, value in schema.items()}
+
+
+def cargo():
+    """Cargo only warns about a key that it does not know, and takes both `dev-dependencies` and `dev_dependencies`."""
+    return with_needed_in(from_store("cargo") | {"x-grows": True})
+
+
+def pyproject():
+    """Every program can have a table in `tool`, and only some of them are known here."""
+    schema = from_store("pyproject")
+    # a key is missing if there is neither a version nor a dynamic one, but the store asks for both ways
+    schema["properties"]["project"].pop("anyOf", None)
+    names = download(STORE + "pyproject.json")["properties"]["tool"]["properties"]
+    definitions = {name: from_store(names[name]["$ref"].removesuffix(".json"), f"#/definitions/{name}") for name in TOOLS}
+    for part in parts(list(definitions.values())):
+        part.pop("required", None)
+        # the forms of a dependency of Poetry can have each other's keys
+        maps = [form for form in part.get("anyOf", []) if "properties" in definitions["poetry"]["definitions"].get(name_of(form), {})]
+        if len(maps) > 1:
+            forms = [definitions["poetry"]["definitions"][name_of(form)] for form in maps]
+            part["anyOf"] = [form for form in part["anyOf"] if form not in maps] + [one_map(forms)]
+    # mypy also knows the opposite of a switch
+    for part in parts(definitions["mypy"]):
+        keys = part.get("properties", {})
+        for key, value in list(keys.items()):
+            if value.get("type") == "boolean" or "$ref" in value:
+                keys.setdefault(opposite(key), value)
+    # and reads a switch in quotes
+    for part in parts(definitions["mypy"]):
+        if part.get("type") == "boolean":
+            part["type"] = ["boolean", "string"]
+    # Black makes a text of each single value, and reads - and _ alike
+    keys = definitions["black"]["properties"]
+    for value in keys.values():
+        if value.get("type") in ("boolean", "integer", "string"):
+            value["type"] = ["boolean", "integer", "number", "string"]
+    keys |= {key.replace("-", "_"): value for key, value in keys.items()}
+    # what the store does not know: another form, and the keys of plugins
+    definitions["setuptools_scm"]["properties"]["git_describe_command"] = {"type": ["array", "string"]}
+    definitions["hatch"]["definitions"] = without_type_of(definitions["hatch"]["definitions"], "sources")
+    definitions["pdm"]["properties"]["build"]["additionalProperties"] = {}
+    schema["properties"]["project"]["properties"]["license-files"] = {"type": ["array", "object"]}
+    tools = {name: {"$ref": f"#/definitions/{name}"} for name in TOOLS}
+    schema["definitions"] |= definitions
+    # many programs that build a package ignore other keys, so only a typing mistake counts
+    for part in (schema, schema["properties"]["project"]):
+        part |= {"additionalProperties": {}, "x-other-names": []}
+    schema["properties"]["tool"] = {"type": "object", "properties": tools}
+    return with_needed_in(schema | {"x-grows": True})
+
+
 def types_of_go(addresses):
     """The structs of Go files, each with its keys and the schemas for them, and the structs that are a part of it."""
     structs, name, comment = {}, None, []
@@ -551,12 +675,45 @@ def kubernetes():
         if name not in needed:
             needed.add(name)
             open_names.extend(references(definitions[name]))
+    add_only_words(definitions)
     first, last = (version.removeprefix("v").removesuffix(".0") for version in (KUBERNETES[0], KUBERNETES[-1]))
     return {
         "title": f"Kubernetes {first} to {last}",
         "kinds": dict(sorted(kinds.items())),
         "definitions": {name: definitions[name] for name in sorted(needed)},
     }
+
+
+# a controller or a newer version can write other words there
+OPEN_WORDS = ("hostPhase", "intent", "phase", "qosClass", "reason", "state", "status")
+OPEN_PLACES = ("AuthorizationOptions", "Condition", "ConditionsAwareDecision", "Responder", "Result", "Status")
+
+
+def words_in_code(version):
+    """The place, the key and the words of each value that the code of Kubernetes calls an enum."""
+    place = key = None
+    for line in read(CODE.format(version)).splitlines():
+        if start := re.match(r"func schema_(?:k8sio_api|pkg_apis|k8sio_apimachinery_pkg_apis)_(\w+)\(", line):
+            place = start[1].replace("_", ".")
+        elif start := re.match(r'\t{5}"([^"]+)": \{$', line):
+            key = start[1]
+        elif words := re.match(r"\t+Enum: +\[\]interface\{\}\{(.*)\},$", line):
+            yield place, key, [word for word in re.findall(r'"([^"]*)"', words[1]) if word]
+
+
+def add_only_words(definitions):
+    """The API server refuses every other word. A word counts if one of the versions knows it."""
+    found = {}
+    for version in KUBERNETES:
+        for place, key, words in words_in_code(version):
+            if key not in OPEN_WORDS and not place.endswith(OPEN_PLACES):
+                known = found.setdefault((place, key), [])
+                known.extend(word for word in words if word not in known)
+    for (place, key), words in found.items():
+        value = definitions.get(place, {}).get("properties", {}).get(key, {})
+        value = value.get("items", value)
+        if value.get("type") == "string":
+            value["x-only-words"] = sorted(words)
 
 
 def lines(schema):
@@ -601,16 +758,10 @@ def words_of_kubernetes(schema):
                     # they mean the same in every object
                     if key not in ("apiVersion", "kind") and value.get("description"):
                         keys[key] = (shortened(value["description"]), [], True)
-    place = key = None
-    for line in read(CODE.format(KUBERNETES[-1])).splitlines():
-        if start := re.match(r"func schema_(?:k8sio_api|pkg_apis|k8sio_apimachinery_pkg_apis)_(\w+)\(", line):
-            place = "/definitions/" + start[1].replace("_", ".")
-        elif start := re.match(r'\t{5}"([^"]+)": \{$', line):
-            key = start[1]
-        elif words := re.match(r"\t+Enum: +\[\]interface\{\}\{(.*)\},$", line):
-            words = [word for word in re.findall(r'"([^"]*)"', words[1]) if word]
-            if key in found.get(place, {}):
-                found[place][key] = (found[place][key][0], words, found[place][key][2])
+    for name, key, words in words_in_code(KUBERNETES[-1]):
+        keys = found.get("/definitions/" + name, {})
+        if key in keys:
+            keys[key] = (keys[key][0], words, keys[key][2])
     return found
 
 
@@ -707,9 +858,12 @@ def main():
         "helm-chart": with_own_words(chart_with_words()),
         "kustomization": with_own_words(kustomize_with_words()),
         "github-dependabot": with_own_words(dependabot_with_words()),
+        # no editor asks about the keys of TOML
+        "cargo": (cargo(), None),
+        "pyproject": (pyproject(), None),
     }
     files = {f"{name}.json": lines(schema) for name, (schema, _) in schemas.items()}
-    files |= {f"{name}-words.txt": words(find(schema)) for name, (schema, find) in schemas.items()}
+    files |= {f"{name}-words.txt": words(find(schema)) for name, (schema, find) in schemas.items() if find}
     for name, text in files.items():
         place = FOLDER / name
         if is_check and place.read_text() != text:
