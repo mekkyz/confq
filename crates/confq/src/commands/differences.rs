@@ -1,8 +1,8 @@
 //! What is different between the data of a document before and after an expression.
 
 use crate::expression::Data;
-use confq_core::{Path, Step};
-use std::collections::HashMap;
+use confq_core::{Path, Step, json};
+use std::collections::{HashMap, HashSet};
 
 /// One change that leads from the old data to the new one.
 #[derive(Clone, PartialEq, Debug)]
@@ -42,6 +42,21 @@ pub(super) fn differences(old: &Data, new: &Data) -> Vec<Difference> {
     let mut found = Vec::new();
     compare(old, new, (&Path::default(), &Path::default()), &mut found);
     found
+}
+
+/// The same for equal data. The digits of a number count, and the order of a map does not.
+pub(super) fn as_known(data: &Data) -> String {
+    match data {
+        Data::Number(digits) if is_zero(digits) => "0".into(),
+        Data::List(items) => format!("[{}]", items.iter().map(as_known).collect::<Vec<_>>().join(",")),
+        Data::Map(entries) => {
+            let entry = |(name, value): &(String, Data)| format!("{}:{}", json::string(name), as_known(value));
+            let mut entries: Vec<String> = entries.iter().map(entry).collect();
+            entries.sort_unstable();
+            format!("{{{}}}", entries.join(","))
+        }
+        _ => data.to_json(),
+    }
 }
 
 /// A number with other digits is another one here, so that 1.10 becomes 1.1 if somebody asks for it.
@@ -116,7 +131,7 @@ fn compare_lists(old: &[Data], new: &[Data], (place, after): (&Path, &Path), fou
         .iter()
         .enumerate()
         .any(|(number, (old, _))| old.is_none() && last_old.is_some_and(|last| number < last));
-    if is_new_in_middle {
+    if is_new_in_middle || goes_and_comes(old, new, &pairs) {
         found.push(Difference {
             place: place.clone(),
             after: Some(after.clone()),
@@ -146,6 +161,28 @@ fn compare_lists(old: &[Data], new: &[Data], (place, after): (&Path, &Path), fou
             (None, None) => {}
         }
     }
+}
+
+/// True if an item goes and the same one, or one with its name, comes at the end.
+fn goes_and_comes(old: &[Data], new: &[Data], pairs: &[Pair]) -> bool {
+    let come = pairs.iter().filter(|(old, _)| old.is_none());
+    let mut come = come.filter_map(|(_, number)| new.get((*number)?)).peekable();
+    if come.peek().is_none() {
+        return false;
+    }
+    let come: HashSet<String> = come.flat_map(names).collect();
+    let mut go = pairs.iter().filter(|(_, new)| new.is_none());
+    go.any(|(number, _)| {
+        let item = number.and_then(|number| old.get(number));
+        item.is_some_and(|item| names(item).iter().any(|name| come.contains(name)))
+    })
+}
+
+/// The data of an item, and its name if it has one.
+fn names(item: &Data) -> Vec<String> {
+    let name = |key: &&str| Some(format!("{key} {}", as_known(item.get(key)?)));
+    let name = ["name", "id", "key"].iter().find_map(name);
+    [as_known(item)].into_iter().chain(name).collect()
 }
 
 /// True for the same numbers at other places.
@@ -347,6 +384,16 @@ mod tests {
             ("[1, 2]", "[1, 2, 3, 4]", vec!["add [+] -> [2] 3", "add [+] -> [3] 4"]),
             ("[1, 2, 3]", "[3, 1, 2]", vec!["order  ->  [3,1,2]"]),
             ("[1, 2]", "[0, 1, 2]", vec!["order  ->  [0,1,2]"]),
+            (
+                r#"["a", {"b": 1, "c": 2}, "d"]"#,
+                r#"["d", "x", {"c": 2, "b": 1}]"#,
+                vec![r#"order  ->  ["d","x",{"c":2,"b":1}]"#],
+            ),
+            (
+                r#"["a", "b", "c"]"#,
+                r#"["b", "c", "a"]"#,
+                vec![r#"order  ->  ["b","c","a"]"#],
+            ),
             (
                 r#"[{"name": "a", "v": 1}, {"name": "b", "v": 1}, {"name": "c", "v": 1}]"#,
                 r#"[{"name": "b", "v": 2}, {"name": "c", "v": 1}]"#,

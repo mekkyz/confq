@@ -9,6 +9,7 @@
 mod workplace;
 
 use workplace::Workplace;
+use workplace::json::{Json, read_json};
 
 const SHOP: &str = "\
 # shop
@@ -322,17 +323,71 @@ fn anchors_aliases_and_merge_keys_stay() {
 }
 
 #[test]
+fn items_in_another_order_take_their_comments_along() {
+    let users = "  # the first one\n  - name: bob # b\n    age: 17\n  - name: ann\n    age: 30\n";
+    let sorted = "  - name: ann\n    age: 30\n  # the first one\n  - name: bob # b\n    age: 17\n";
+    check(
+        "shop.yml",
+        SHOP,
+        ".users |= [{name: \"eve\"}] + .",
+        &[("users:\n", "users:\n  - name: eve\n")],
+    );
+    for (expression, new) in [
+        (".users |= sort_by(.name)", sorted.to_string()),
+        (".users |= .[1:] + .[:1]", sorted.to_string()),
+        (
+            ".users |= (sort_by(.name) | .[0].age = 31 | .[1].x = 1.10)",
+            sorted.replace("30", "31").replace("17\n", "17\n    x: 1.10\n"),
+        ),
+    ] {
+        check("shop.yml", SHOP, expression, &[(users, &new)]);
+    }
+    let list = "l: &l\n  - !Ref a # A\n  - &b 1.10 # B\n  # day\n  - 2026-01-02\n  - *b\nm: *l\n";
+    check(
+        "a.yml",
+        list,
+        ".l |= [.[2], .[0], .[1], .[3]]",
+        &[
+            ("  # day\n  - 2026-01-02\n", ""),
+            ("  - !Ref a", "  # day\n  - 2026-01-02\n  - !Ref a"),
+        ],
+    );
+    check(
+        "a.json",
+        "{\n  \"a\": [\n    1, // one\n    2 // two\n  ]\n}\n",
+        ".a |= reverse",
+        &[("1, // one\n    2 // two", "2, // two\n    1 // one")],
+    );
+    let place = Workplace::new(&[("a.yml", list), ("a.toml", "l = [\n  1, # A\n  2, # B\n]\n")]);
+    for (name, expression, message) in [
+        ("a.toml", ".l |= reverse", "l would have its items in another order"),
+        // nobody knows where the tag of an item belongs that is another one
+        (
+            "a.yml",
+            ".l |= [\"x\", \"c\", .[1], .[2], .[3]]",
+            "l has the tag !Ref in it",
+        ),
+        (
+            "a.yml",
+            ".l |= [.[0], .[0], .[1], .[2], .[3]]",
+            "l has the tag !Ref in it",
+        ),
+        (
+            "a.yml",
+            ".l |= [.[1], .[0], .[2], .[2], .[3]]",
+            "2026-01-02 is a date or a number in this file",
+        ),
+    ] {
+        let before = place.read(name);
+        place.run(&["update", name, expression]).expect(2, "", &[message]);
+        assert_eq!(place.read(name), before, "{expression}");
+    }
+}
+
+#[test]
 fn a_change_that_would_lose_comments_stops() {
     let place = place();
     for (expression, messages) in [
-        (
-            ".users |= sort_by(.name)",
-            ["users would have its items in another order", "'confq sort'"],
-        ),
-        (
-            ".users |= [{name: \"eve\"}] + .",
-            ["users would have its items in another order", "'confq patch'"],
-        ),
         (
             ".people = .users | del(.users)",
             ["users would become people and lose the comments", "'confq rename'"],
@@ -345,10 +400,6 @@ fn a_change_that_would_lose_comments_stops() {
         place.run(&["update", "shop.yml", expression]).expect(2, "", &messages);
         assert_eq!(place.read("shop.yml"), SHOP, "{expression}");
     }
-    place.write("list.yml", "- a # A\n- b # B\n");
-    place
-        .run(&["update", "list.yml", ". |= reverse"])
-        .expect(2, "", &["another order"]);
     // without comments there is nothing to lose
     check(
         "list.yml",
@@ -460,7 +511,7 @@ fn several_documents_and_files_change_together_or_not_at_all() {
         place.read("k8s/objects.yml"),
         OBJECTS.replace(
             "Service\nmetadata: {name: web}\n",
-            "Service\nmetadata: {name: web}\nspec:\n  type: NodePort\n"
+            "Service\nmetadata: {name: web}\nspec: {type: NodePort}\n"
         )
     );
 }
@@ -618,6 +669,58 @@ fn thousands_of_changes_are_quick() {
     );
     let seconds = start.elapsed().as_secs();
     assert!(seconds < 60, "{seconds} seconds");
+}
+
+/// Each change in the list has to be one that the text shows on its line.
+#[test]
+fn the_list_of_changes_is_what_was_written() {
+    let text = "l:\n  # one\n  - name: a1\n    v: 1.10\n  - name: b1 # two\n    v: 20\n  - name: c1\n    v: 30\nm: {x: 41, y: 42}\nn: [51, 52, 53]\no:\n  - p1\n  - p2 # p\n  - p3\n";
+    let place = Workplace::new(&[]);
+    let mut count = 0;
+    for expression in [
+        ".l[].v += 7",
+        ".l |= map(select(.v < 5 or .v > 25) | .v += 7)",
+        ".l |= (reverse | .[1].v = 77)",
+        ".l |= .[1:] + [{name: \"d1\", v: 99}]",
+        ".l |= [{name: \"d1\"}] + . | .m.z = 43 | del(.m.x)",
+        ".n |= map(select(. != 52)) | .o |= .[1:] + [\"p4\"]",
+        ".n[1] = 59 | .n += [60, 61] | .o[1] = \"q2\"",
+        ".o |= sort_by(. != \"p3\") | .m = [71]",
+        ".l[1].name = \"b2\" | .l[0].v = 1.1",
+        ".o = {a: 81} | .l[2] = 82",
+    ] {
+        place.write("a.yml", text);
+        let ran = place.run(&["update", "a.yml", expression, "--format", "json", "-n"]);
+        assert_eq!(ran.code, 0, "{expression}: {}", ran.messages);
+        let report = read_json(&ran.output);
+        place.run(&["update", "a.yml", expression]).says(0, &[]);
+        let after = place.read("a.yml");
+        for change in report.get("changes").list() {
+            let Json::Map(fields) = change else {
+                panic!("{change:?}")
+            };
+            for (field, line, text) in [("old", "old_line", text), ("new", "new_line", after.as_str())] {
+                let Some((_, value)) = fields.iter().find(|(name, _)| name == field) else {
+                    continue;
+                };
+                let number: usize = change.get(line).number().parse().unwrap();
+                let first = value.text().lines().next().unwrap_or_default();
+                // a map or a list starts below its key, and a comment can be between them
+                let mut shown = text.lines().skip(number - 1).take(3);
+                let is_there = shown.any(|line| line.contains(first));
+                assert!(is_there, "{expression}: {first} is not on line {number}\n{text}");
+                count += 1;
+            }
+        }
+        // nothing else has changed
+        let wanted = place.run(&["query", "a.yml", ".", "--format", "json"]).output;
+        place.write("a.yml", text);
+        assert_eq!(
+            place.run(&["query", "a.yml", expression, "--format", "json"]).output,
+            wanted
+        );
+    }
+    assert!(count > 25, "only {count} values were compared");
 }
 
 /// What `query` says about the old file has to be in the new one, and `query` never writes.

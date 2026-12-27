@@ -546,10 +546,10 @@ mod tests {
             (draft.first, draft.old_lines, draft.new_lines.as_slice()),
             (2, 0, ["  - z".to_string()].as_slice())
         );
-        let draft = draft_of("a:\n    - 1\n  # c\nb: 2\n", "a[+]", "y");
+        let draft = draft_of("a:\n    - 1\n  # c\nb: 2\n", "a[+]", "z");
         assert_eq!(
             (draft.old_lines, draft.new_lines.as_slice()),
-            (0, ["    - y".to_string()].as_slice())
+            (0, ["    - z".to_string()].as_slice())
         );
     }
 
@@ -563,7 +563,7 @@ mod tests {
             (
                 "number",
                 "010",
-                "Programs with YAML 1.1 read 010 as 8, others read it as 10.",
+                "Programs with YAML 1.1 read this as an octal number, others as a decimal one.",
                 true,
             ),
             ("number", "~", "empty", false),

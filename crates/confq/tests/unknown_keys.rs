@@ -203,7 +203,7 @@ fn every_new_key_counts_also_in_a_map_and_above_the_value() {
             "k8s.yml",
             &["spec.template.spec.containers[+]", "{name: b, imgae: x}", "--yaml"]
         ),
-        ["k8s.yml: line 15: Deployment does not know spec.template.spec.containers[1].imgae, did you mean image",]
+        ["k8s.yml: line 16: Deployment does not know spec.template.spec.containers[1].imgae, did you mean image",]
     );
     assert_eq!(
         set("k8s.yml", &["spec.template.replicas", "3"]),

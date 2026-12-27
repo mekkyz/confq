@@ -198,8 +198,9 @@ In a folder, all files change or none, and a new key needs `--create`, so that n
   stops, because the anchor has it.
 - **Tags** such as `!Ref` are not in the data. The tag stays in front of a new text. Where it would get lost, as for a number or in a copy,
   confq stops.
-- **Comments** stay at their entries. If a list would get another order, or an entry another name, confq stops if there are comments that
-  would be lost, and names [`sort`](commands/confq-sort.md), [`rename`](commands/confq-rename.md) or [`move`](commands/confq-move.md).
+- **Comments** stay at their entries. If a list in YAML or JSON gets another order, each item takes its comments, its tag and its anchor
+  along. Where comments would be lost, as for an entry with another name or for such a list in TOML, confq stops and names
+  [`sort`](commands/confq-sort.md), [`rename`](commands/confq-rename.md) or [`move`](commands/confq-move.md).
 - **A new key that looks like a typing mistake** needs `--create`, as for `set`.
 - **Templates** with `{{ }}` cannot be asked, because only the program that fills them knows their data. In a folder, they are left out.
 

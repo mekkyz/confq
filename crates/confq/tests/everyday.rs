@@ -165,7 +165,7 @@ fn if_missing_adds_nothing_twice() {
         "s.yml",
         SHOP,
         &both,
-        &SHOP.replace("image: b:1\n", "image: b:1\n  - {name: x}\n"),
+        &SHOP.replace("image: b:1\n", "image: b:1\n  - name: x\n"),
     );
     let restart = ["set", "containers[*].tag", "1", "--if-missing"];
     let text = "containers:\n  - {a: 1}\n  - {a: 2, tag: 5}\n";
@@ -557,7 +557,7 @@ fn create_adds_an_item_with_its_name() {
         "--create",
         "--if-missing",
     ];
-    becomes("s.yml", SHOP, &whole, &end("  - {name: new, image: c}\n"));
+    becomes("s.yml", SHOP, &whole, &end("  - name: new\n    image: c\n"));
     // a list of texts gets no map
     stops(
         "p.yml",
