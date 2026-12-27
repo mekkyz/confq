@@ -126,6 +126,9 @@ if sys.version_info[:2] != (3, 12) or (platform.system(), platform.machine()) !=
 sys.path.insert(0, str(unpack("PyYAML")))
 import yaml  # noqa: E402
 
+# changes.py asks for compare, and that is this file, also when it was started as a program
+sys.modules.setdefault("compare", sys.modules[__name__])
+
 PYTHON_PROGRAMS = {
     "python-yq": (["python-yq", "PyYAML", "tomlkit", "xmltodict", "argcomplete"], "from yq import cli; cli()"),
     "yq-keep": (["yq-keep"], f"import os; os.environ['YQ'] = {str(OUTPUT / 'programs/yq')!r}; from yq_keep.cli import main; sys.exit(main())"),
@@ -1559,6 +1562,10 @@ def blocks(results):
     found = {"change": f"{change_table(rows)}\n{about_files}\n", "texts": f"{text_table(rows)}\n{about_texts}"}
     if any(row["task"] == "json" for row in rows):
         found["json"] = json_block(rows)
+    if results.get("changes"):
+        import changes
+
+        found |= changes.blocks(results["changes"], quiet)
     return {**found, "more": "\n".join(more)}
 
 
@@ -1671,12 +1678,19 @@ def main():
         rows = [row for found in pool.map(examine, [*chosen, *texts, *with_comments]) for row in found]
         print(f"{len(chosen) + len(with_comments)} files are compared after {time.monotonic() - started:.0f} s", flush=True)
 
+        import changes
+
+        with_places = [case for case in chosen if case.documents == 1]
+        changed = changes.run(with_places, seed, pool, options.complete)
+        print(f"the other changes are compared after {time.monotonic() - started:.0f} s", flush=True)
+
         speed, results_of, others = [], {}, [used_by_others()]
         small, middle, very_large = (50, 10, 3) if options.complete else (10, 5, 0)
         timed = [(in_order[len(in_order) // 2], small), (in_order[-1], middle), *((case, very_large) for case in large)]
         for case, repeats in timed:
             found, results_of[case.name] = measure(case, repeats, 120)
             speed += found
+        changed += changes.many_task(20, 120) if options.complete else changes.many_task(3, 20)
         others.append(used_by_others())
         # only now, so that nothing else runs while the time is taken; many tools write the same bytes
         checks = {(case.name, data): pool.submit(check, case, data) for case, _ in timed for data in set(results_of[case.name].values())}
@@ -1696,7 +1710,7 @@ def main():
         "versions": versions,
     }
     about |= {"python": platform.python_version(), "seconds": round(time.monotonic() - started)}
-    results = {"run": about, "rows": rows, "speed": speed}
+    results = {"run": about, "rows": rows, "changes": changed, "speed": speed}
     (OUTPUT / "results.json").write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n")
     (OUTPUT / "table.md").write_text("\n".join(blocks(results).values()))
     shutil.rmtree(OUTPUT / "work")

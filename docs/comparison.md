@@ -156,6 +156,104 @@ dasel -i json --root '$this["include"][0] = "index.d.ts-new"' < tsconfig.json > 
 - **fig and stury** read a `.json` file as JSON without comments, so they need `--lang jsonc` and `--from jsonc`. If there is a comma
   behind the last entry, fig needs `--lang json5`. edikt and confq see it themselves.
 
+## Add, delete and rename
+
+One change of each kind in the same YAML files with one document, at a place that the checksum picks. A cell counts the files in which the
+data is right and nothing else changed: no other line, no comment lost, and no comment of the deleted entry left behind.
+
+<!-- numbers: entries, written by comparison/compare.py -->
+The complete run with confq 1.8 fills this table.
+<!-- end of numbers -->
+
+- **Comments of an entry**: the ones beside it and inside of it, and the ones directly above it in the same column. This rule is ours, and
+  confq follows it too. Entries where a person
+  could argue about it are left out: a comment above the first entry or above several ones without a blank line between them, and one directly
+  below. Blank lines beside a deleted entry may go or stay.
+- **confq** puts a blank line in front of a new key at the top if the other keys there have one. This counts as another line here, and most of
+  the other tools do not do it.
+- **fig, stury, yaml-rt and yqr** take the comments of a deleted entry along too. yqr has no way to put an item in front, so it adds the item
+  at the end and moves it, which are two calls.
+- **edikt and yerba** leave a comment above a deleted entry where it is. We found no command of edikt for a new name, so this is a copy and
+  a deletion here. The entry moves to the end then, without its comments.
+- **yq-keep** can write other lines of a text behind `>` new if the change is beside it.
+- **yerba** has no way to write a key with a dot. A star fits it, but only if no other key fits too.
+
+## Many values in one call
+
+1000 images in a file with 1000 services, comments and blank lines, all changed with one command:
+
+<!-- numbers: many, written by comparison/compare.py -->
+The complete run with confq 1.8 fills this table.
+<!-- end of numbers -->
+
+confq is not the fastest here. fig has no command for many places, so it gets a second file with the 1000 values and merges it. yqr changes one
+value in each call.
+
+## Several files, one of them broken
+
+Three files get the same change. Then the one in the middle is no valid YAML:
+
+<!-- numbers: folder, written by comparison/compare.py -->
+The complete run with confq 1.8 fills this table.
+<!-- end of numbers -->
+
+With confq and stury, nothing changes then. yaml-rt, yq-keep and `edikt --batch` change the good files
+and name the broken one. That can be what you want too. `yq -i` with several files writes all of them into the first one, so yq gets one call
+for each file here, and so do fig and yqr.
+
+## A mistyped path
+
+What happens to `services.wbe.image` and `services.web.imgae` in a file that has only `services.web.image`:
+
+<!-- numbers: typo, written by comparison/compare.py -->
+The complete run with confq 1.8 fills this table.
+<!-- end of numbers -->
+
+A new key is what the language of jq and yq says, and it is right if you want a new key. For a script that should only change what is there,
+take `edikt --no-vivify`, `fig replace`, `yaml-rt replace`, yerba or confq. confq adds a last key without a question if it does not look like
+a typo of one that is there.
+
+## Values in .env
+
+Each new value is read by bash (`. ./.env`) and by [python-dotenv](https://pypi.org/project/python-dotenv/). It is right if both see the new
+value, and the old ones everywhere else:
+
+<!-- numbers: env, written by comparison/compare.py -->
+The complete run with confq 1.8 fills this table.
+<!-- end of numbers -->
+
+- **edikt** takes the quotes and a comment behind the value as a part of the value, and its page says so. So it gets the new value with quotes
+  here, and a comment is gone unless you write it again.
+- **fig** writes the value without quotes, so it gets some with `--raw` if the value needs them.
+- **stury** chooses the quotes itself, but leaves them out for a value with `'` in it. bash cannot read the file then.
+- **yq** has no reader for `.env`. It reads the file as Java properties here, and those have other rules.
+- yaml-rt, yerba, yqr, yq-keep and yq (Python) do not know `.env`.
+
+## Numbers that nobody asked for
+
+`port` changes, and beside it stand a number with 20 digits and a version without quotes:
+
+<!-- numbers: exact, written by comparison/compare.py -->
+The complete run with confq 1.8 fills this table.
+<!-- end of numbers -->
+
+A tool that writes the whole file again can change numbers that nobody asked for. Here yq does that in JSON, and yq (Python) in YAML. dasel and
+yq-keep refuse the file because of the long number.
+
+## Links, permissions and two changes at once
+
+The file is a symbolic link, or it has the mode 640 and belongs to somebody else. Then two commands start at the same time and change two
+different values in one file:
+
+<!-- numbers: file, written by comparison/compare.py -->
+The complete run with confq 1.8 fills this table.
+<!-- end of numbers -->
+
+- **confq** does not lose a change, but if the other command was faster, it stops with an error and you have to run it again.
+- **stury and yaml-rt** refuse a link, and the page of stury says so.
+- **yq** puts a file in the place of the link, and its page says so.
+- **The owner**: only root can give a file away. On a computer where the script is not root, it tries another group of the same person.
+
 ## Where the other tools are better
 
 confq knows YAML, JSON, TOML, HCL, `.env` and INI, and no XML or CSV. It converts nothing, except that `get --format json` prints a value of
@@ -527,8 +625,12 @@ This comparison is made by the project of confq. If a tool is not used well here
   layout is right for all of them. It has `yq -I2`, and the table says where that goes wrong.
 - **Memory**: that of the largest single program. Programs that run at the same time need more together, such as yq with diff and
   patch, or yq (Python) with the jq that it starts.
-- **Not measured**: Windows, macOS, files with Windows line ends, deleting and renaming keys, adding keys other than `restart`, and other
-  tools, such as [yamlpath](https://pypi.org/project/yamlpath/), the Rust library [yamlpatch](https://crates.io/crates/yamlpatch) and, for
+- **Adding, deleting and renaming**: a new key is `new-key: new-value`, a new item is `new-item`, and a renamed key gets `-new` at its end.
+  Only maps and lists with one entry on each line count, not those in `{ }` and `[ ]`, and only lists of short texts.
+- **The best command**: each one comes from the documentation of the tool. If a tool has several ways, the best result of each file counts.
+- **Not in these tasks**: kubectl-slice only takes files apart. jq is only there for JSON, and dasel has no way to change a file in its
+  place, so it is not there where this matters.
+- **Not measured**: Windows, macOS, files with Windows line ends, and other tools, such as [yamlpath](https://pypi.org/project/yamlpath/), the Rust library [yamlpatch](https://crates.io/crates/yamlpatch) and, for
   JSON with comments, the JavaScript library [jsonc-parser](https://www.npmjs.com/package/jsonc-parser).
 
 [All versions and checksums](../comparison/tools.json)
