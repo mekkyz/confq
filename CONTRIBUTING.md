@@ -65,6 +65,7 @@ not run and need a comment `not run: REASON`.
 The examples in `docs/python.md` are run by `python3 packaging/python/test_confq.py`, and the ones in `docs/javascript.md` by
 `node --test packaging/npm/cli.test.js`, both after `cargo build`. The second one also needs `npm ci --prefix packaging/npm --ignore-scripts`
 once. A comment `now: NAME` above a block compares the file with it.
+`python3.12 comparison/test_recipes.py` runs both commands of each recipe in `docs/yq-recipes.md`, with yq and with confq.
 
 In `docs/commands`, you only write the part between "Examples" and "Flags". The rest comes from the help of the command, so change it
 there and run the line above. Each example of the help has to be on its page, with its real output or in an `sh` block.

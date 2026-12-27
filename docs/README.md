@@ -23,6 +23,7 @@ New here? Start with the [first steps](first-steps.md), or try it in the [playgr
 - [Change a value in an INI file](ini.md): the same for `app.ini`, `setup.cfg`, `.npmrc` and `.gitmodules`
 - [Change Terraform files](terraform.md): raise a version, or change one block among several equal ones
 - [Keep blank lines with yq](yq-blank-lines.md): yq changes more lines than you want
+- [yq recipes in confq](yq-recipes.md): you know the command for yq and look for the one of confq
 - [Update an image tag from a script](image-versions.md): your build made a new image, and the manifests need its tag
 - [kustomize edit set image in another folder](kustomize-edit.md): you do not want to change the folder for each overlay
 - [Change a YAML, JSON or TOML file from Python](python.md): your script should change a value and keep the comments
@@ -66,4 +67,5 @@ Every command with its flags, the same text as in `--help`.
 
 ## Take part
 
+- [How confq is tested](testing.md): you want to know why you can trust it with your files
 - [How confq works inside](inside.md): you want to repair something or add a feature
