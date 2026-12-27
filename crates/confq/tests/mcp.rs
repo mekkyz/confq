@@ -10,6 +10,7 @@ mod workplace;
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::time::Instant;
 use workplace::json::{Json, read_json};
 use workplace::{COMPOSE, Workplace};
 
@@ -903,7 +904,7 @@ stringData:
 ";
 
 /// A name, a text, and a path to one password with what it gives.
-const FULL_OF_PASSWORDS: [(&str, &str, &str); 9] = [
+const FULL_OF_PASSWORDS: [(&str, &str, &str); 12] = [
     ("k8s/shop.yml", SECRET, "stringData.token"),
     (
         "list.yml",
@@ -940,6 +941,21 @@ const FULL_OF_PASSWORDS: [(&str, &str, &str); 9] = [
         "account.json",
         "{\"id\": 1, \"key\": \"-----BEGIN PRIVATE KEY-----\\nhunter2\\n-----END PRIVATE KEY-----\"}\n",
         "key",
+    ),
+    (
+        "values-in-text.yml",
+        "kind: ConfigMap\ndata:\n  values: |\n    tls:\n      key: |\n        -----BEGIN RSA PRIVATE KEY-----\n        hunter2\n",
+        "data.values",
+    ),
+    (
+        "list-of-variables.yml",
+        "env:\n- \"KEY=-----BEGIN EC PRIVATE KEY-----\\nhunter2\"\n- \"A=1\"\n",
+        "env[0]",
+    ),
+    (
+        "putty.yml",
+        "deploy:\n  key: |\n    PuTTY-User-Key-File-3: ssh-ed25519\n    Private-MAC: hunter2\n",
+        "deploy.key",
     ),
 ];
 
@@ -1292,6 +1308,61 @@ fn an_answer_never_gets_too_large() {
         "{changed:?}"
     );
     assert_eq!(place.read("a.yml").matches("text: z\n").count(), 2000);
+}
+
+#[test]
+fn a_large_file_takes_no_longer_than_expected() {
+    let entry = |kind: &str, value: &str| format!("kind: {kind}\ndata: {{a: {value}, b: {value}, c: {value}}}\n");
+    let documents = |kind: &str, value: &str| vec![entry(kind, value); 8000].join("---\n");
+    let item = format!("- {}\n", entry("Secret", "0123").trim_end().replace('\n', "\n  "));
+    let place = Workplace::new(&[
+        ("open.yml", &documents("ConfigMap", "0123")),
+        ("old.yml", &documents("Secret", "0123")),
+        ("new.yml", &documents("Secret", "0124")),
+        ("list.yml", &format!("kind: List\nitems:\n{}", item.repeat(3000))),
+    ]);
+    let mut app = App::start(&place, &[]);
+    let start = Instant::now();
+    for (tool, arguments) in [
+        ("check", r#"{"file":"list.yml"}"#),
+        ("find", r#"{"file":"open.yml"}"#),
+        ("find", r#"{"file":"old.yml"}"#),
+        ("compare", r#"{"old":"old.yml","new":"new.yml"}"#),
+    ] {
+        let called = app.call(tool, arguments);
+        assert!(!called.is_error, "{tool} {arguments}: {called:?}");
+        assert!(!called.all().contains("012"), "{tool} {arguments}: {called:?}");
+    }
+    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+}
+
+#[test]
+fn compare_hides_only_what_is_in_a_secret() {
+    let text = |value: &str| {
+        format!(
+            "kind: Secret\ndata: {{a: hunter{value}}}\n---\nkind: ConfigMap\ndata: {{a: open{value}}}\n---\nx: &x key{value}\n---\nkind: Secret\nx: &x hunter{value}\ndata: {{a: *x}}\n"
+        )
+    };
+    let place = Workplace::new(&[("old.yml", &text("2")), ("new.yml", &text("3")), ("empty.yml", "")]);
+    let mut app = App::start(&place, &["--write"]);
+    let called = app.call("compare", r#"{"old":"old.yml","new":"new.yml"}"#);
+    assert!(
+        called.all().contains("open2") && called.all().contains("key3"),
+        "{called:?}"
+    );
+    assert!(
+        !called.all().contains("hunter") && called.all().contains("data.a"),
+        "{called:?}"
+    );
+    for (old, new) in [("old.yml", "empty.yml"), ("empty.yml", "old.yml")] {
+        let called = app.call("compare", &format!(r#"{{"old":"{old}","new":"{new}"}}"#));
+        assert!(!called.is_error && !called.all().contains("hunter"), "{called:?}");
+    }
+    let changed = app.call(
+        "change",
+        r#"{"file":"old.yml","dry_run":true,"changes":[{"op":"set","path":"data.a","value":"new"}],"where":["kind=ConfigMap"]}"#,
+    );
+    assert!(changed.all().contains("open2"), "{changed:?}");
 }
 
 #[test]

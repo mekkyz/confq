@@ -16,6 +16,21 @@ const HIDDEN: &str = "<hidden>";
 /// A longer text is cut, unless it is the only value.
 const LONGEST_VALUE: usize = 1000;
 
+/// What all outlines of a file need to know.
+pub(super) struct Known {
+    secrets: Secrets,
+    documents: Vec<String>,
+}
+
+impl Known {
+    pub(super) fn of(tree: &Tree) -> Known {
+        Known {
+            secrets: Secrets::of(tree),
+            documents: document_names(tree),
+        }
+    }
+}
+
 /// All rows that fit into an answer.
 #[derive(Default)]
 pub(super) struct Rows {
@@ -39,10 +54,8 @@ impl Rows {
         }
     }
 
-    pub(super) fn add(&mut self, file: &Answers, is_one: bool) {
+    pub(super) fn add(&mut self, file: &Answers, Known { secrets, documents }: &Known, is_one: bool) {
         let tree = file.tree;
-        let secrets = Secrets::of(tree);
-        let names = document_names(tree);
         let wants = Wants {
             depth: self.depth,
             has_comments: !tree.is_settings() && !tree.hides_values(),
@@ -52,7 +65,7 @@ impl Rows {
         for one in &file.found {
             if last_document != Some(one.document) {
                 last_document = Some(one.document);
-                let name = names.get(one.document).filter(|_| names.len() > 1);
+                let name = documents.get(one.document).filter(|_| documents.len() > 1);
                 heading.extend(name.map(|name| format!("document: {}\n", visible(name))));
             }
             let start = without_pointer(tree, one.document, &one.path);
@@ -67,7 +80,7 @@ impl Rows {
                     return;
                 }
                 let is_asked = is_one && id == value;
-                let has_comments = wants.has_comments && !secrets.hides(tree, id);
+                let has_comments = wants.has_comments && !secrets.hides(id);
                 let comments = if has_comments {
                     tree.own_comments(one.document, path)
                 } else {
@@ -83,7 +96,7 @@ impl Rows {
                 let row = [
                     visible(&path.to_string()).into_owned(),
                     tree.line_number(&found.unwrap_or_else(|| found_at(id))).to_string(),
-                    self.value(tree, &secrets, id, is_asked),
+                    self.value(tree, secrets, id, is_asked),
                 ];
                 let mut row = row.join("\t");
                 if !comments.is_empty() {
@@ -107,7 +120,7 @@ impl Rows {
         if tree.node(real).is_collection() && tree.bare_action(real).is_none() {
             return shown_value(tree, id);
         }
-        if !is_asked && (secrets.hides(tree, id) || secrets.hides(tree, real)) {
+        if !is_asked && (secrets.hides(id) || secrets.hides(real)) {
             self.has_hidden = true;
             return HIDDEN.into();
         }

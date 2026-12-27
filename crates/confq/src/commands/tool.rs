@@ -4,7 +4,7 @@
 use super::changes::{Form, Request, Rules, Work, change};
 use super::in_tools::{Asked, some_lines};
 use super::paths::show_values;
-use super::rows::Rows;
+use super::rows::{Known, Rows};
 use super::{ALL, Entry};
 use crate::broken::Row;
 use crate::command_line::{Call, MARKS, read_call, run_entry};
@@ -348,7 +348,8 @@ fn show(call: &Call, depth: Option<usize>) -> Result<String> {
         .map(|depth| Rows::new(depth, LARGEST_ANSWER))
         .collect();
     let done = show_values(call, |file, is_one| {
-        all.iter_mut().for_each(|rows| rows.add(file, is_one))
+        let known = Known::of(file.tree);
+        all.iter_mut().for_each(|rows| rows.add(file, &known, is_one));
     });
     let fitting = all.iter().position(|rows| rows.left_out == 0);
     let Some(rows) = fitting.map_or(all.last(), |number| all.get(number)) else {

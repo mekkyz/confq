@@ -76,7 +76,9 @@ impl Report {
                 }
                 let is_old = old.is_some();
                 let trees = [&before, &after].into_iter().zip(&secrets);
-                let is_hidden = trees.into_iter().any(|(tree, secrets)| secrets.hides_at(tree, path));
+                let is_hidden = trees
+                    .into_iter()
+                    .any(|(tree, secrets)| secrets.hides_at(tree, document, path));
                 let mut fields = fields(&change.place, &names, document, &shown, what);
                 for (name, found) in [("old", old), ("new", new)] {
                     let Some((text, line)) = found else { continue };

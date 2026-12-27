@@ -170,18 +170,21 @@ fn compare_files(old: &Source, new: &Source) -> Result<Report> {
         data.map_err(|problem| Failure::from(problem).in_file(source.shown_name()))
     };
     let has_passwords = trees.0.hides_values() || trees.1.hides_values();
-    let secrets = [&trees.0, &trees.1].map(|tree| (tree, Secrets::of(tree)));
+    let secrets = [&trees.0, &trees.1].map(Secrets::of);
     let (old, new) = (data(old, &trees.0, &trees.1)?, data(new, &trees.1, &trees.0)?);
     let mut report = compare(&old, &new);
     if has_passwords {
         let differences = report.differences.into_iter();
         report.differences = differences.map(Difference::hide_values).collect();
     }
+    let [in_old, in_new] = &secrets;
     for difference in &mut report.differences {
-        if secrets
-            .iter()
-            .any(|(tree, secrets)| secrets.hides_at(tree, &difference.path))
-        {
+        let is_hidden = match &difference.what {
+            What::Changed { old, new } => in_old.hides_place(old.place) || in_new.hides_place(new.place),
+            What::Added(new) => in_new.hides_place(new.place),
+            What::Removed(old) | What::Moved { value: old, .. } => in_old.hides_place(old.place),
+        };
+        if is_hidden {
             *difference = difference.clone().hide_values();
         }
     }

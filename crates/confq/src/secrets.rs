@@ -3,7 +3,9 @@
 use crate::fence;
 use crate::search::hides_values;
 use confq_core::lint::Finding;
+use confq_core::text::Place;
 use confq_core::{Kind, NodeId, Path, Tree};
+use std::collections::HashSet;
 use std::io::{Error, Result};
 
 /// Files with names for their passwords. A name with a folder is only meant there.
@@ -74,7 +76,9 @@ pub(crate) fn check_reading(place: &str, content: &[u8]) -> Result<()> {
         return Ok(());
     }
     let start = content.get(..200).unwrap_or(content);
-    if is_key(String::from_utf8_lossy(start).trim_start()) {
+    let start = String::from_utf8_lossy(start);
+    let first = start.trim_start().lines().next().unwrap_or_default();
+    if KEYS.iter().any(|key| first.starts_with(key)) && has_key(first) {
         return Err(Error::other("it is a private key, and confq mcp shows none"));
     }
     if is_named(&WITHOUT_NAMES, place) {
@@ -85,53 +89,71 @@ pub(crate) fn check_reading(place: &str, content: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn is_key(text: &str) -> bool {
-    let first = text.lines().next().unwrap_or_default();
-    first.starts_with("-----BEGIN ") && first.contains("PRIVATE KEY") || first.starts_with("PuTTY-User-Key-File")
+/// How a private key starts, the second one is of PuTTY.
+const KEYS: [&str; 2] = ["-----BEGIN ", "PuTTY-User-Key-File"];
+
+/// True if there is a private key anywhere in the text, such as one with spaces in front of it in a file inside of a value.
+fn has_key(text: &str) -> bool {
+    let [start, putty] = KEYS;
+    let is_private = |name: &str| {
+        let line = name.lines().next().unwrap_or_default();
+        line.split("-----").next().unwrap_or_default().contains("PRIVATE KEY")
+    };
+    text.contains(putty) || text.split(start).skip(1).any(is_private)
 }
 
 /// The values of a file that are not shown.
 #[derive(Default)]
 pub(crate) struct Secrets {
     is_all: bool,
-    /// Everything below one of these is hidden.
-    parts: Vec<NodeId>,
+    /// These values and all below them.
+    hidden: HashSet<NodeId>,
+    /// The maps and lists that have one of them in it.
+    around: HashSet<NodeId>,
+    /// Where one of both starts.
+    starts: HashSet<usize>,
 }
 
 impl Secrets {
     pub(crate) fn of(tree: &Tree) -> Secrets {
-        let is_wanted = fence::is_closed();
-        Secrets {
+        let mut secrets = Secrets {
             is_all: tree.hides_values(),
-            parts: if is_wanted { parts(tree) } else { Vec::new() },
+            ..Secrets::default()
+        };
+        let mut open = if fence::is_closed() { parts(tree) } else { Vec::new() };
+        while let Some(id) = open.pop() {
+            for above in std::iter::successors(tree.parent(id), |id| tree.parent(*id)) {
+                if !secrets.around.insert(above) {
+                    break;
+                }
+            }
+            if secrets.hidden.insert(id) {
+                open.extend(tree.children(id));
+                open.extend(tree.resolve(id).ok().filter(|real| *real != id));
+            }
         }
+        let all = secrets.hidden.iter().chain(&secrets.around);
+        secrets.starts = all.map(|id| tree.node(*id).outer_start as usize).collect();
+        secrets
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        !self.is_all && self.parts.is_empty()
+        !self.is_all && self.hidden.is_empty()
     }
 
-    pub(crate) fn hides(&self, tree: &Tree, value: NodeId) -> bool {
-        self.is_all || self.is_below_part(tree, value)
+    pub(crate) fn hides(&self, value: NodeId) -> bool {
+        self.is_all || self.hidden.contains(&value)
     }
 
-    fn is_below_part(&self, tree: &Tree, value: NodeId) -> bool {
-        if self.parts.is_empty() {
-            return false;
-        }
-        let mut around = std::iter::successors(Some(value), |id| tree.parent(*id));
-        around.any(|id| self.parts.contains(&id))
+    /// True if there is such a value at this path or below it.
+    pub(crate) fn hides_at(&self, tree: &Tree, document: usize, path: &Path) -> bool {
+        let is_there = |id: NodeId| self.hidden.contains(&id) || self.around.contains(&id);
+        self.is_all || !self.is_empty() && tree.find(document, path).is_ok_and(|found| is_there(found.value))
     }
 
-    /// True if there is such a value at this path, or below it, in one of the documents.
-    pub(crate) fn hides_at(&self, tree: &Tree, path: &Path) -> bool {
-        let is_there = |value: NodeId| {
-            let has_part =
-                |part: &NodeId| std::iter::successors(Some(*part), |id| tree.parent(*id)).any(|id| id == value);
-            self.is_below_part(tree, value) || self.parts.iter().any(has_part)
-        };
-        let mut found = (0..tree.documents().len()).filter_map(|number| tree.find(number, path).ok());
-        self.is_all || !self.parts.is_empty() && found.any(|found| is_there(found.value))
+    /// True if such a value starts here, or a map or a list with one. Without a place, nobody knows.
+    pub(crate) fn hides_place(&self, place: Option<Place>) -> bool {
+        self.is_all || !self.is_empty() && place.is_none_or(|place| self.starts.contains(&place.offset))
     }
 }
 
@@ -142,44 +164,65 @@ pub(crate) fn hide_in<AnyRule>(place: &str, tree: &Tree, findings: &mut [Finding
     }
     let is_quiet = hides_values(place);
     let secrets = Secrets::of(tree);
-    for finding in findings.iter_mut().filter(|_| is_quiet || !secrets.is_empty()) {
-        let there = tree.locate_line(finding.place.line, Some(finding.place.column));
-        let Ok(found) = there.and_then(|(document, path)| tree.find(document, &path)) else {
-            continue;
-        };
-        let value = found.value;
-        if tree.node(value).is_collection() || !is_quiet && !secrets.hides(tree, value) {
-            continue;
-        }
-        let text = tree.value(value);
-        let names_it = |message: &str| !text.is_empty() && message.contains(&*text);
-        if names_it(&finding.message) {
-            finding.message = "This value can be a password, so the message about it is not shown.".into();
-        }
-        if names_it(&finding.fix) {
-            finding.fix = "If it is a text, write it in quotes.".into();
+    if !is_quiet && secrets.is_empty() {
+        return;
+    }
+    let mut values = single_values(tree);
+    values.retain(|(_, value)| is_quiet || secrets.hides(*value));
+    for finding in findings {
+        let next = values.partition_point(|(start, _)| *start <= finding.place.offset);
+        let before = next.checked_sub(1).and_then(|before| values.get(before));
+        let behind = values.get(next).filter(|(start, _)| *start < finding.end.offset);
+        for (_, value) in before.into_iter().chain(behind) {
+            hide_value(finding, &tree.value(tree.resolve(*value).unwrap_or(*value)));
         }
     }
+}
+
+fn hide_value<AnyRule>(finding: &mut Finding<AnyRule>, text: &str) {
+    let names_it = |message: &str| !text.is_empty() && message.contains(text);
+    if names_it(&finding.message) {
+        finding.message = "This value can be a password, so the message about it is not shown.".into();
+    }
+    if names_it(&finding.fix) {
+        finding.fix = "If it is a text, write it in quotes.".into();
+    }
+}
+
+/// All values but maps and lists, each with the start of its key or of itself, sorted by that.
+fn single_values(tree: &Tree) -> Vec<(usize, NodeId)> {
+    let start = |id: NodeId| tree.node(id).outer_start as usize;
+    let mut values = Vec::new();
+    for root in tree.documents().iter().filter_map(|document| document.root) {
+        values.push((start(root), root));
+        for id in tree.below(root) {
+            match tree.node(id).kind {
+                Kind::Map => values.extend(tree.entries(id).map(|(key, value)| (start(key), value))),
+                Kind::List => values.extend(tree.children(id).map(|item| (start(item), item))),
+                Kind::Scalar | Kind::Alias => {}
+            }
+        }
+    }
+    values.retain(|(_, value)| !tree.node(*value).is_collection());
+    values.sort_by_key(|(start, _)| *start);
+    values
 }
 
 /// The parts of a tree with passwords: what is in a Secret of Kubernetes, the users of a kubeconfig, the logins of Docker and private keys.
 fn parts(tree: &Tree) -> Vec<NodeId> {
     let text = tree.text();
     let has = |word: &str| text.contains(word);
-    let (has_secret, has_key) = (has("Secret"), has("PRIVATE KEY"));
+    let (has_secret, has_logins, has_keys) = (has("Secret"), has("auths"), KEYS.into_iter().any(has));
     let mut parts = Vec::new();
-    let mut add = |value: NodeId| {
-        parts.push(value);
-        parts.extend(tree.resolve(value).ok().filter(|real| *real != value));
-    };
+    let mut add = |value: NodeId| parts.push(value);
     for root in tree.documents().iter().filter_map(|document| document.root) {
         if text_at(tree, root, "kind").is_some_and(|kind| kind == "Config") {
             entry(tree, root, "users").into_iter().for_each(&mut add);
         }
-        if has("auths") {
+        if has_logins {
             entry(tree, root, "auths").into_iter().for_each(&mut add);
         }
-        if !has_secret && !has_key {
+        if !has_secret && !has_keys {
             continue;
         }
         for id in tree.below(root) {
@@ -192,7 +235,7 @@ fn parts(tree: &Tree) -> Vec<NodeId> {
                         .filter_map(|key| entry(tree, id, key));
                     values.chain(copy).for_each(&mut add);
                 }
-                Kind::Scalar if has_key && tree.value(id).lines().any(is_key) => add(id),
+                Kind::Scalar if has_keys && has_key(&tree.value(id)) => add(id),
                 _ => {}
             }
         }
@@ -245,7 +288,7 @@ mod tests {
         let key = "-----BEGIN RSA PRIVATE KEY-----";
         for (text, expected) in [
             ("kind: Secret\ndata: {a: x}\nstringData:\n  b: x\ntype: Opaque\n", 2),
-            ("kind: Secret\nx: &d {a: x}\ndata: *d\n", 2),
+            ("kind: Secret\nx: &d {a: x}\ndata: *d\n", 1),
             (
                 "kind: List\nitems:\n- kind: Secret\n  data: {a: x}\n- kind: ConfigMap\n  data: {a: y}\n",
                 1,
@@ -255,6 +298,10 @@ mod tests {
             ("kind: Config\nusers: [{name: a, user: {token: x}}]\n", 1),
             ("{\"auths\": {\"r.io\": {\"auth\": \"x\"}}}\n", 1),
             (&format!("tls: |\n  {key}\n  x\nother: a PRIVATE KEY\n"), 1),
+            (&format!("a: |\n  tls:\n    {key}\nb: [\"KEY={key}\\nx\"]\n"), 2),
+            ("a: \"-----BEGIN RSA PRIVATE\n  KEY-----\"\n", 1),
+            ("a: PuTTY-User-Key-File-3\n", 1),
+            ("a: -----BEGIN CERTIFICATE----- and no PRIVATE KEY\n", 0),
             (
                 &format!("kind: Secret\nmetadata: {{annotations: {{{LAST_APPLIED}: x}}}}\n"),
                 1,
@@ -262,5 +309,16 @@ mod tests {
         ] {
             assert_eq!(parts(&parse(text)).len(), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn a_message_belongs_to_the_value_where_it_starts() {
+        let text = "a: 1\nb: [x, {c: 2}]\nd: *e\n";
+        let tree = parse(text);
+        let found: Vec<(usize, &str)> = single_values(&tree)
+            .into_iter()
+            .map(|(start, id)| (start, tree.raw(tree.node(id).span)))
+            .collect();
+        assert_eq!(found, [(0, "1"), (9, "x"), (13, "2"), (20, "*e")]);
     }
 }
