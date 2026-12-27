@@ -15,12 +15,11 @@ tells which parser it is for each format, and where there is only one.
 
 Other people wrote these for every program that reads the language. Each change of confq runs all of them on Linux, macOS and Windows:
 
-| Collection | For | What confq does differently |
-|---|---|---|
-| [yaml-test-suite](https://github.com/yaml/yaml-test-suite) | YAML 1.2 | accepts 8 wrong files that common programs read too |
-| [toml-test](https://github.com/toml-lang/toml-test) | TOML | reads 7 wrong files as YAML, because their content is YAML |
-| [JSON-Schema-Test-Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite) | `validate --schema` | leaves out some rare parts, such as `$dynamicRef` and checks of `format` |
-| [json-patch-tests](https://github.com/json-patch/json-patch-tests) | `confq patch` | nothing |
+- [yaml-test-suite](https://github.com/yaml/yaml-test-suite) for YAML 1.2. confq accepts 8 wrong files that common programs read too.
+- [toml-test](https://github.com/toml-lang/toml-test) for TOML. confq reads 7 wrong files as YAML, because their content is YAML.
+- [JSON-Schema-Test-Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite) for `validate --schema`. confq leaves out some rare
+  parts, such as `$dynamicRef` and checks of `format`.
+- [json-patch-tests](https://github.com/json-patch/json-patch-tests) for `confq patch`, without an exception.
 
 The exceptions stand by name in the [tests](https://github.com/mekkyz/confq/tree/main/crates/confq-core/tests), and a new one makes them fail.
 We know no such collection for Terraform, `.env` and INI, so there is none for these.
