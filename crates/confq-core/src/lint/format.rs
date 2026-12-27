@@ -39,16 +39,19 @@ pub enum Format {
     Sarif,
     /// The Code Quality report of GitLab.
     GitLab,
+    /// The report of a test run, which most build servers show.
+    JUnit,
 }
 
 impl Format {
     /// All formats.
-    pub const ALL: [Format; 5] = [
+    pub const ALL: [Format; 6] = [
         Format::Text,
         Format::Json,
         Format::GitHub,
         Format::GitLab,
         Format::Sarif,
+        Format::JUnit,
     ];
 
     /// The name on the command line.
@@ -59,6 +62,7 @@ impl Format {
             Format::GitHub => "github",
             Format::GitLab => "gitlab",
             Format::Sarif => "sarif",
+            Format::JUnit => "junit",
         }
     }
 
@@ -66,7 +70,7 @@ impl Format {
     pub fn mark_lines<Rule>(self, text: &str, findings: &mut [Finding<Rule>]) {
         match self {
             _ if findings.is_empty() => {}
-            Format::Text | Format::Json | Format::GitHub => {}
+            Format::Text | Format::Json | Format::GitHub | Format::JUnit => {}
             Format::GitLab => {
                 let lines: Vec<&str> = lines(text).collect();
                 for finding in findings {
@@ -93,6 +97,7 @@ impl Format {
             Format::Json => json_list(files),
             Format::GitLab => gitlab::report(&violations(files)),
             Format::Sarif => sarif(files),
+            Format::JUnit => junit(files),
         }
     }
 }
@@ -106,7 +111,7 @@ impl FromStr for Format {
             .find(|format| format.name() == text)
             .ok_or_else(|| {
                 let message = format!(
-                    "the format is text, json, github, gitlab or sarif, not {}",
+                    "the format is text, json, github, gitlab, sarif or junit, not {}",
                     excerpt(text)
                 );
                 Problem::new("no-such-format", message, "")
@@ -222,6 +227,59 @@ fn json_object<Rule: AnyRule>(name: &str, finding: &Finding<Rule>, details: &[St
     ];
     fields.extend_from_slice(details);
     format!("  {{\n    {}\n  }}", fields.join(",\n    "))
+}
+
+/// Each file is a group of tests, and each finding a test that failed. A file without findings is one test that went well.
+fn junit<Rule: AnyRule>(files: &[Checked<Rule>]) -> String {
+    let in_file = |file: &Checked<Rule>| {
+        let name = in_xml(&file.name);
+        let failures = file.findings.len();
+        let test = |finding: &Finding<Rule>| {
+            let (rule, line) = (finding.rule, finding.place.line);
+            let message = in_xml(&format!("{} {}", finding.message, finding.fix));
+            let text = in_xml(text_line(&file.name, finding).trim_end());
+            format!(
+                "    <testcase name=\"{rule} on line {line}, column {}\" classname=\"{name}\" file=\"{name}\" line=\"{line}\">\n      \
+                 <failure type=\"{rule}\" message=\"{message}\">{text}</failure>\n    </testcase>\n",
+                finding.place.column
+            )
+        };
+        let mut tests: Vec<String> = file.findings.iter().map(test).collect();
+        if tests.is_empty() {
+            tests.push(format!(
+                "    <testcase name=\"no findings\" classname=\"{name}\" file=\"{name}\"/>\n"
+            ));
+        }
+        format!(
+            "  <testsuite name=\"{name}\" tests=\"{}\" failures=\"{failures}\" errors=\"0\">\n{}  </testsuite>\n",
+            tests.len(),
+            tests.concat()
+        )
+    };
+    let failures: usize = files.iter().map(|file| file.findings.len()).sum();
+    let tests: usize = files.iter().map(|file| file.findings.len().max(1)).sum();
+    let suites: String = files.iter().map(in_file).collect();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"confq\" tests=\"{tests}\" failures=\"{failures}\" \
+         errors=\"0\">\n{suites}</testsuites>\n"
+    )
+}
+
+/// XML has no form at all for some characters, not even as a number.
+fn in_xml(text: &str) -> String {
+    let mut written = String::with_capacity(text.len());
+    for letter in on_one_line(&visible(text)).chars() {
+        match letter {
+            '&' => written.push_str("&amp;"),
+            '<' => written.push_str("&lt;"),
+            '>' => written.push_str("&gt;"),
+            '"' => written.push_str("&quot;"),
+            '\u{FFFE}' | '\u{FFFF}' => written.push(char::REPLACEMENT_CHARACTER),
+            letter if letter.is_control() => written.push(char::REPLACEMENT_CHARACTER),
+            letter => written.push(letter),
+        }
+    }
+    written
 }
 
 fn sarif<Rule: AnyRule>(files: &[Checked<Rule>]) -> String {

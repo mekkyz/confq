@@ -3,13 +3,15 @@
 use super::{language, option};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
-use crate::input::STANDARD_INPUT;
-use crate::output::{Colour, Ink, plural, say};
+use crate::files::Options;
+use crate::input::{STANDARD_INPUT, is_same_file};
+use crate::output::{Colour, Ink, plural, print_bytes, say};
 use crate::search::find_most_yaml;
+use crate::writing::write_named;
 use clap::{Arg, ArgAction, Command, ValueHint};
-use confq_core::Problem;
 use confq_core::lint::{AnyRule, Checked, Finding, Format};
 use confq_core::text::visible;
+use confq_core::{Problem, is_yaml_name};
 use std::str::FromStr;
 
 pub(super) fn findings_arguments(command: Command) -> Command {
@@ -24,8 +26,16 @@ pub(super) fn findings_arguments(command: Command) -> Command {
         .arg(option(
             "format",
             "FORMAT",
-            "How to show it: text, json, github, gitlab or sarif",
+            "How to show it: text, json, github, gitlab, sarif\nor junit",
         ))
+        .arg(
+            option(
+                "output",
+                "FILE",
+                "Write what was found into this file, and not to\nstandard output",
+            )
+            .value_hint(ValueHint::FilePath),
+        )
         .arg(language())
         .arg(ignore())
         .arg(
@@ -51,9 +61,39 @@ pub(super) fn format(call: &Call) -> Result<Format> {
     };
     let mut formats = Format::ALL.into_iter();
     formats.find(|format| format.name() == name).ok_or_else(|| {
-        let message = format!("--format is text, json, github, gitlab or sarif, not \"{name}\"");
+        let message = format!("--format is text, json, github, gitlab, sarif or junit, not \"{name}\"");
         call.unknown_word(message, &name, &Format::ALL.map(Format::name))
     })
+}
+
+/// The file for the report. It takes the place of an old one, so it can be none of the files that were asked about.
+pub(super) fn output(call: &Call, names: &[String]) -> Result<Option<String>> {
+    let Some(output) = call.value("output").filter(|output| output != STANDARD_INPUT) else {
+        return Ok(None);
+    };
+    if is_yaml_name(&output) || names.iter().any(|name| is_same_file(name, &output)) {
+        let failure = Failure::wrong_use(format!("--output {output} would write the report over a file to check"));
+        return Err(failure.tip("name a new file, such as --output report.xml"));
+    }
+    Ok(Some(output))
+}
+
+/// Shows the findings, or writes them into the file of `--output`.
+pub(super) fn show<Rule: AnyRule>(
+    format: Format,
+    checked: &[Checked<Rule>],
+    excerpts: &[String],
+    output: Option<&str>,
+) -> Result<()> {
+    let options = Options {
+        force: true,
+        ..Options::default()
+    };
+    match output {
+        Some(output) => write_named(output, format.write(checked), None, &options).map(drop),
+        None if excerpts.is_empty() => print_bytes(format.write(checked).as_bytes()),
+        None => print_bytes(excerpts.concat().as_bytes()),
+    }
 }
 
 /// The rules behind `--ignore`.

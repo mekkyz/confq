@@ -1,7 +1,9 @@
 //! `confq validate`: do files fit the schemas of the programs that read them?
 
 use super::built_in::BuiltIn;
-use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts, wrong_comment};
+use super::findings::{
+    findings_arguments, format, ignored, names, output, say_summary, show, with_excerpts, wrong_comment,
+};
 use super::judges::{File, Judges, Remarks};
 use super::kustomize::Patches;
 use super::schema_files::{SchemaFile, from_disk, read_definitions, read_schema, schema_of};
@@ -10,7 +12,7 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, needs_whole, shown_name};
 use crate::language::is_markdown_name;
-use crate::output::{is_person_reading, plural, print_bytes, say, say_note, say_notes, some_of};
+use crate::output::{is_person_reading, plural, say, say_note, say_notes, some_of};
 use crate::search::is_markdown_pattern;
 use clap::{Command, ValueHint};
 use confq_core::lint::{Checked, Format, without_exceptions};
@@ -124,6 +126,7 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::new("there are no .yml or .yaml files to look at")
             .tip("JSON files are only found with a pattern that ends with .json, such as '**/*.json'"));
     }
+    let output = output(call, &names)?;
     let (mut checked, mut excerpts) = (Vec::new(), Vec::new());
     let (mut templates, mut left_out) = (Vec::new(), Vec::new());
     let (mut remarks, mut patches) = (Remarks::default(), Patches::default());
@@ -167,7 +170,7 @@ fn run(call: &Call) -> Result<Answer> {
             templates.push(name.to_string());
         }
         findings.retain(|finding| !ignored.contains(&finding.rule));
-        if format == Format::Text && is_person_reading() {
+        if format == Format::Text && output.is_none() && is_person_reading() {
             excerpts.push(with_excerpts(name, &findings, &source.text));
         }
         let details = if format == Format::Json {
@@ -201,11 +204,7 @@ fn run(call: &Call) -> Result<Answer> {
         // the errors take the place of an empty list
         std::mem::replace(&mut result, Ok(()))?;
     }
-    if excerpts.is_empty() {
-        print_bytes(format.write(&checked).as_bytes())?;
-    } else {
-        print_bytes(excerpts.concat().as_bytes())?;
-    }
+    show(format, &checked, &excerpts, output.as_deref())?;
     result?;
     if checked.is_empty() {
         say("nothing was compared, because no object has a schema");

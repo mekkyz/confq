@@ -5,6 +5,14 @@
   args: [--]
   language: python
   types: [yaml]
+- id: confq-validate
+  name: confq validate
+  description: Compares the files with the schemas of Kubernetes, Compose, GitHub, GitLab, Helm and Kustomize. All of them, because some belong together
+  entry: confq validate
+  args: [.]
+  language: python
+  types: [yaml]
+  pass_filenames: false
 - id: confq-check
   name: confq check
   description: Checks that a file and its parts still match, with args such as [compose.yml, services, --at, services]

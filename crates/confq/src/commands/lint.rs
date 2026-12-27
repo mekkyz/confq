@@ -1,6 +1,8 @@
 //! `confq lint`: values that programs read differently than people.
 
-use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts, wrong_comment};
+use super::findings::{
+    findings_arguments, format, ignored, names, output, say_summary, show, with_excerpts, wrong_comment,
+};
 use super::many::{is_several, say_without_yaml};
 use super::{Entry, Group, dry_run, option, repairs};
 use crate::broken::{Broken, Row, as_lint_reads, choices, explain, explain_written, is_conflict, is_safe};
@@ -10,7 +12,7 @@ use crate::input::{
     NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, note_language, read, settle, shown_name,
 };
 use crate::language::{is_markdown_name, parse_named};
-use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
+use crate::output::{Ink, is_person_reading, plural, say, say_line, say_note, say_notes, some_of};
 use crate::search::{tip_for_hcl, tip_for_toml};
 use crate::writing::save;
 use clap::Command;
@@ -63,6 +65,7 @@ What is wrong without the template too, such as a merge conflict, is a finding."
   confq lint --format github .   # notes at the lines of a pull request
   confq lint --format gitlab . > gl-code-quality-report.json
   confq lint --format sarif . > lint.sarif || true
+  confq lint --format junit --output report.xml .   # for Jenkins and others
   helm template . | confq lint -",
     define,
     run,
@@ -87,6 +90,8 @@ fn run(call: &Call) -> Result<Answer> {
         );
     }
     let format = format(call)?;
+    // before a repair is written
+    output(call, &words)?;
     let ignored = ignored::<Rule>(call)?;
     if let Some(number) = call.value("repair") {
         match words.as_slice() {
@@ -113,6 +118,7 @@ fn run(call: &Call) -> Result<Answer> {
             .tip(of_folder(tip_for_toml))
             .tip(of_folder(tip_for_hcl)));
     }
+    let output = output(call, &names)?;
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let mut about_templates = Vec::new();
     let (mut excerpts, mut broken, mut notes) = (Vec::new(), Vec::new(), Vec::new());
@@ -190,7 +196,7 @@ fn run(call: &Call) -> Result<Answer> {
         }
         // a line of a file such as .env can have a password in it
         let has_passwords = is_settings && language.has_passwords();
-        if format == Format::Text && is_person_reading() && !has_passwords {
+        if format == Format::Text && output.is_none() && is_person_reading() && !has_passwords {
             excerpts.push(with_excerpts(
                 &shown,
                 &report.findings,
@@ -234,11 +240,7 @@ fn run(call: &Call) -> Result<Answer> {
         // the errors take the place of an empty list
         Failure::all(std::mem::take(&mut failures))?;
     }
-    if excerpts.is_empty() {
-        print_bytes(format.write(&checked).as_bytes())?;
-    } else {
-        print_bytes(excerpts.concat().as_bytes())?;
-    }
+    show(format, &checked, &excerpts, output.as_deref())?;
     say_explanations(broken);
     Failure::all(failures)?;
     let left_out = templates.len() + without_yaml.len();

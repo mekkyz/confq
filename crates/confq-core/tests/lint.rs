@@ -1273,7 +1273,7 @@ fn findings_are_written_for_people_and_for_programs() {
     let problem = "xml".parse::<Format>().unwrap_err();
     assert_eq!(
         problem.message,
-        "the format is text, json, github, gitlab or sarif, not \"xml\""
+        "the format is text, json, github, gitlab, sarif or junit, not \"xml\""
     );
 }
 

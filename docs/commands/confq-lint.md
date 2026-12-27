@@ -123,6 +123,7 @@ For a build server there are other forms, and `-` checks what another program pr
 confq lint --format github .   # notes at the lines of a pull request
 confq lint --format gitlab . > gl-code-quality-report.json
 confq lint --format sarif . > lint.sarif || true
+confq lint --format junit --output report.xml .   # for Jenkins and others
 helm template . | confq lint -
 ```
 
@@ -135,7 +136,13 @@ helm template . | confq lint -
 
 `--format <FORMAT>`
 
-How to show it: text, json, github, gitlab or sarif.
+How to show it: text, json, github, gitlab, sarif or junit.
+
+### `--output`
+
+`--output <FILE>`
+
+Write what was found into this file, and not to standard output.
 
 ### `--language`
 

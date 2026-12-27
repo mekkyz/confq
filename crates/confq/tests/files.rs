@@ -728,7 +728,7 @@ fn lint_names_each_file_once_and_goes_on_after_a_missing_one() {
     place.run(&["lint", "conf", "--format", "xml"]).expect(
         2,
         "",
-        &["--format is text, json, github, gitlab or sarif, not \"xml\""],
+        &["--format is text, json, github, gitlab, sarif or junit, not \"xml\""],
     );
     let sarif = place.run(&["lint", "conf", "--format", "sarif"]).output;
     let schema = "\"$schema\": \"https://json.schemastore.org/sarif-2.1.0.json\"";
@@ -1391,4 +1391,64 @@ fn a_note_says_if_a_file_is_generated() {
     ] {
         assert!(ran.code == 0 && !ran.messages.contains("generated"), "{}", ran.messages);
     }
+}
+
+#[test]
+fn a_report_for_build_servers_goes_into_a_file() {
+    let text = "a: no\n\"<b> & \\\"\": 1\n\"<b> & \\\"\": 2\n";
+    let place = Workplace::new(&[
+        ("a.yml", text),
+        ("fine.yml", "a: 1\n"),
+        ("old.xml", "old and longer".repeat(999).as_str()),
+    ]);
+    let ran = place.run(&["lint", ".", "--format", "junit", "--output", "old.xml"]);
+    ran.expect(1, "", &["2 findings in 1 of 2 files"]);
+    let report = place.read("old.xml");
+    assert!(report.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"confq\" tests=\"3\" failures=\"2\" errors=\"0\">\n"));
+    for part in [
+        "  <testsuite name=\"a.yml\" tests=\"2\" failures=\"2\" errors=\"0\">\n",
+        "    <testcase name=\"boolean-word on line 1, column 4\" classname=\"a.yml\" file=\"a.yml\" line=\"1\">\n      <failure type=\"boolean-word\" message=\"Programs with YAML 1.1",
+        "\">a.yml:1:4: Programs with YAML 1.1",
+        "&lt;b&gt; &amp; ",
+        "    <testcase name=\"no findings\" classname=\"fine.yml\" file=\"fine.yml\"/>\n",
+    ] {
+        assert!(report.contains(part), "{part} is missing in {report}");
+    }
+    assert!(
+        report.ends_with("</testsuites>\n") && !report.contains("<b>"),
+        "{report}"
+    );
+    assert_eq!(place.run(&["lint", ".", "--format", "junit"]).output, report);
+
+    let ran = place.run(&["lint", "fine.yml", "--output", "new.txt"]);
+    ran.expect(0, "", &["no findings in 1 file"]);
+    assert_eq!(place.read("new.txt"), "");
+    let compose = "services:\n  web:\n    image: a\n    prots: []\n";
+    place.write("compose.yml", compose);
+    place
+        .run(&["validate", "compose.yml", "--format", "json", "--output", "v.json"])
+        .expect(1, "", &[]);
+    assert!(place.read("v.json").contains("\"rule\": \"unknown-key\""));
+
+    // a report never takes the place of a file to check
+    place.write("b.json", "{\"a\": 1}\n");
+    let before = place.all();
+    for (files, output) in [
+        ("fine.yml", "a.yml"),
+        ("fine.yml", "none.yaml"),
+        ("b.json", "b.json"),
+        ("*.json", "./b.json"),
+    ] {
+        for command in ["lint", "validate"] {
+            let ran = place.run(&[command, files, "--output", output]);
+            ran.expect(
+                2,
+                "",
+                &["would write the report over a file to check", "name a new file"],
+            );
+        }
+    }
+    assert_eq!(place.all(), before);
+    let ran = place.run(&["lint", "fine.yml", "--output", "-", "--format", "json"]);
+    ran.expect(0, "[]\n", &[]);
 }

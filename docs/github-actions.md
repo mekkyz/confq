@@ -23,12 +23,16 @@ jobs:
 - `files: .` checks all `.yml` and `.yaml` files. You can also name several files and folders with spaces between them. Patterns such as
   `**/*.yml` leave out hidden folders like `.github`, and `.` does not.
 - JSON and TOML files need a pattern, as in `files: . **/*.json **/*.toml`. If a pattern finds no file, the run stops.
+- `check: validate` compares the files with [the schemas that are in confq](commands/confq-validate.md) instead, and `check: both` does it
+  after `lint`. If no file has a schema, `validate` stops with exit code 2.
 - `ignore: boolean-word` turns a [rule](lint.md) off, and `version` chooses another version of confq.
 - In a template of Helm or Jinja, most things are only [notes](lint.md#templates). They are shown at the lines too, but do not stop the run.
+- Before the action installs confq, it compares the checksum and, with `gh` as on all runners of GitHub,
+  [the signature](installation.md#check-a-download).
 - Without `files`, the action only installs confq for the next steps, for example to [update an image version](image-versions.md).
 
 For GitLab, there is [a page of its own](gitlab.md). On another build server, install confq and run the same check. It ends with exit code 1
-if it finds something:
+if it finds something. With `--format junit --output report.xml` it also writes a report that Jenkins and others can show. Here it is without:
 
 <!-- file: compose.yml -->
 ```yaml
@@ -92,11 +96,14 @@ repos:
     rev: v1.7.2
     hooks:
       - id: confq-lint
+      - id: confq-validate
       - id: confq-check
         args: [compose.yml, services, --at, services]
 ```
 
 - `args: [--ignore, boolean-word, --]` below `confq-lint` turns a rule off. The `--` at the end is for files whose names start with a dash.
+- `confq-validate` compares all YAML files of the repository, because some of them belong together, and runs if you added one. Leave it out if
+  none of them is for Kubernetes, Compose, GitHub, GitLab, Helm or Kustomize. `args: [k8s]` below it looks only into this folder.
 - pre-commit only looks at what you added, so `confq-check` also stops a commit in which you forgot `compose.yml`. Leave it out if you have
   no parts.
 - With `language: unsupported` below a hook, pre-commit takes the confq that is installed on the computer. Before pre-commit 4.4, this was

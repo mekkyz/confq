@@ -45,4 +45,5 @@ under "Deprecated". It keeps working until the next major version.
 | `confq patch` | JSON Patch, [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) |
 | Paths that start with `/` | JSON Pointer, [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) |
 | `--format gitlab` of `lint` and `validate` | the [Code Quality report](https://docs.gitlab.com/ci/testing/code_quality/) of GitLab. A finding keeps its fingerprint with every 1.x |
+| `--format junit` of `lint` and `validate` | the XML of JUnit, as Jenkins and others read it: a `testsuite` for each file, and a `testcase` with a `failure` for each finding |
 | `--format sarif` of `lint` and `validate` | [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) |
