@@ -25,6 +25,90 @@ fn place() -> Workplace {
     ])
 }
 
+/// One call for each pair is the same as one call for all of them.
+#[test]
+fn many_pairs_give_the_same_as_one_after_the_other() {
+    for (name, text, pairs) in [
+        (
+            "compose.yml",
+            COMPOSE,
+            vec![
+                ("services.web.image", "a"),
+                ("services.db.restart", "no"),
+                ("services.web.new", "yes"),
+            ],
+        ),
+        (
+            "compose.yml",
+            COMPOSE,
+            vec![("services.web", "{image: a}"), ("services.web.image", "b")],
+        ),
+        (
+            "compose.yml",
+            COMPOSE,
+            vec![("services.web.image", "a"), ("services.web.image", "b")],
+        ),
+        (
+            "compose.yml",
+            COMPOSE,
+            vec![("services.new", "{image: a}"), ("services.new.image", "b")],
+        ),
+        (
+            "compose.yml",
+            COMPOSE,
+            vec![("services.web.image", "a # b"), ("services[*].restart", "always")],
+        ),
+        (
+            "a.toml",
+            "a = 1 # one\n[b]\nc = 'x' # two\n",
+            vec![("a", "2"), ("b.c", "y"), ("b.d", "[1]")],
+        ),
+        (".env", "A=1 # one\nB=2\n", vec![("A", "2 3"), ("B", "x"), ("C", "4")]),
+        (
+            "a.json",
+            "{\n  \"a\": 1, // one\n  \"b\": [1, 2]\n}\n",
+            vec![("a", "x"), ("b[1]", "3"), ("b[0]", "{c: 1}")],
+        ),
+        (
+            "a.yml",
+            "a: &a 1\nb: *a\nc: {<<: {d: 1}, e: 2}\n",
+            vec![("b", "2"), ("a", "3"), ("c.e", "4")],
+        ),
+    ] {
+        let place = Workplace::new(&[(name, text)]);
+        let words: Vec<&str> = pairs.iter().flat_map(|(path, value)| [*path, *value]).collect();
+        let all = place.run(&[&["set", name], words.as_slice()].concat());
+        let together = place.read(name);
+        place.write(name, text);
+        let single: Vec<_> = pairs
+            .iter()
+            .map(|(path, value)| place.run(&["set", name, path, value]).code)
+            .collect();
+        assert_eq!(
+            all.code,
+            single.iter().copied().max().unwrap(),
+            "{pairs:?} {}",
+            all.messages
+        );
+        assert_eq!(together, place.read(name), "{pairs:?}");
+    }
+}
+
+#[test]
+fn a_thousand_pairs_do_not_take_minutes() {
+    let entry = |number: usize| format!("s{number}:\n  image: a # {number}\n  ports: [80]\n");
+    let text: String = (0..3000).map(entry).collect();
+    let place = Workplace::new(&[("a.yml", &text)]);
+    let paths: Vec<String> = (0..1000).map(|number| format!("s{}.image", number * 3)).collect();
+    let words = paths.iter().flat_map(|path| [path.as_str(), "b"]);
+    let start = std::time::Instant::now();
+    place
+        .run(&["set", "a.yml"].into_iter().chain(words).collect::<Vec<_>>())
+        .says(0, &["1000 lines changed"]);
+    assert_eq!(place.read("a.yml").matches("image: b #").count(), 1000);
+    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+}
+
 const EVERY: &str = "services[*].restart";
 
 #[test]
@@ -1330,7 +1414,7 @@ fn a_merge_key_needs_its_map_only_at_the_end_of_a_call() {
         ),
         (
             vec!["set", "a.yml", "base", "1", "base", "{c: 3}", "--yaml"],
-            Some("base: &base {c: 3}\none:\n  <<: *base\n  b: 2\n"),
+            Some("base: &base\n  c: 3\none:\n  <<: *base\n  b: 2\n"),
         ),
         (
             vec!["set", "a.yml", "base", "1", "one.<<", "{x: 1}", "--yaml"],

@@ -27,7 +27,7 @@ use confq_core::{
     is_package_in_toml, is_text_with_lines, json, parse, shown_action, still_named,
 };
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::str::FromStr;
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -567,7 +567,8 @@ impl Changing<'_> {
         let mut editor = Editor::new(tree).map_err(in_file)?;
         let mut deleted = Deleted::default();
         let mut sorted = Vec::new();
-        for (number, step) in request.steps.iter().enumerate() {
+        let is_done = self.set_at_once(&mut editor);
+        for (number, step) in request.steps.iter().enumerate().filter(|_| !is_done) {
             match step {
                 Work::Set { wanted, value, .. } => {
                     let added = self.add_items(step, &mut editor)?;
@@ -662,6 +663,79 @@ impl Changing<'_> {
         let paths = paths.map_err(|problem| self.cannot_set(now, work, &places, problem))?;
         let documents = places.iter().map(|(document, _)| *document);
         Ok(documents.zip(paths).collect())
+    }
+
+    /// Sets all values with one proof, because thousands of single steps take minutes. False if a step needs the text after the one
+    /// before it, or if something is wrong with one of them. Then the single steps say what it is.
+    fn set_at_once(&self, editor: &mut Editor) -> bool {
+        let Changing {
+            call,
+            source,
+            tree,
+            request,
+            ..
+        } = *self;
+        let Rules {
+            if_missing,
+            overrides,
+            slot,
+            ..
+        } = &request.rules;
+        if *if_missing || *overrides || slot.is_some() {
+            return false;
+        }
+        let mut values = Vec::new();
+        let (mut nodes, mut maps, mut options) = (HashSet::new(), HashSet::new(), None);
+        for step in &request.steps {
+            let Work::Set { wanted, value, .. } = step else {
+                return false;
+            };
+            let Ok(found) = request.choice.several(call, source, (tree, tree), wanted, false) else {
+                return false;
+            };
+            let own = self.options_for(&found, value);
+            if value.contains("\r\n") || *options.get_or_insert(own) != own {
+                return false;
+            }
+            for (document, path) in &found {
+                let place = (*document, path);
+                let found = tree.find(*document, path);
+                let is_new = match (found, path.split_last()) {
+                    (Ok(found), _) => found.alias.is_none() && nodes.insert(found.value),
+                    // a second new key in the same map can be a typo of the first one
+                    (Err(problem), Some((around, _))) if problem.is_missing() => {
+                        let map = tree.find(*document, &around).ok().filter(|map| map.alias.is_none());
+                        map.is_some_and(|map| maps.insert(map.value))
+                    }
+                    _ => false,
+                };
+                let is_right = is_new
+                    && check_value(call, source, tree, place, wanted, value, own).is_ok()
+                    && self.check_secret(tree, *document, path).is_ok();
+                if !is_right {
+                    return false;
+                }
+                values.push((place.0, path.clone(), value));
+            }
+        }
+        let around = |node: &NodeId| std::iter::successors(tree.parent(*node), |node| tree.parent(*node));
+        let is_inside = |node: &NodeId| around(node).any(|around| nodes.contains(&around));
+        let depends = nodes.iter().any(is_inside) || maps.iter().any(|map| nodes.contains(map) || is_inside(map));
+        let Some(options) = options.filter(|_| values.len() > 1 && !depends) else {
+            return false;
+        };
+        let mut all = editor.clone();
+        let places = values
+            .iter()
+            .map(|(document, path, value)| ((*document, path.clone()), (*value).clone()));
+        if all.set_each_in_documents(places.collect(), options).is_err() {
+            return false;
+        }
+        for (document, path, value) in &values {
+            say_typed_break(source, tree, &[(*document, path.clone())], value, options);
+        }
+        *editor = all;
+        true
     }
 
     /// Two items about one package are allowed, with different markers, but often only one is meant.
@@ -1133,7 +1207,8 @@ pub(super) fn say_typed_break(
         let found = tree.find(*document, path).and_then(|found| tree.resolve(found.value));
         found.is_ok_and(|value| tree.node(value).kind == Kind::Scalar && tree.value(value).contains('\n'))
     };
-    let is_typed = options.read_as != ReadAs::Yaml && value.contains("\\n") && !value.contains('\n');
+    let is_text = options.read_as != ReadAs::Yaml && !options.read_as.is_data();
+    let is_typed = is_text && value.contains("\\n") && !value.contains('\n');
     if is_typed && places.iter().any(has_lines) {
         let message = "\\n stays two characters here, and in bash and zsh $'...' makes line breaks of it";
         say_note(format!("{}: {message}", source.shown_name()));
