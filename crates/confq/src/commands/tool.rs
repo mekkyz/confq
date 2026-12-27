@@ -10,6 +10,7 @@ use crate::broken::Row;
 use crate::command_line::{Call, MARKS, read_call, run_entry};
 use crate::failure::{Answer, Failure, Message, Result};
 use crate::fence;
+use crate::file_list::list_in;
 use crate::output::{
     Ink, keep_lines, keep_notes, keep_output, plural, say, say_note, take_lines, take_notes, take_output,
 };
@@ -167,7 +168,7 @@ impl<'m> Arguments<'m> {
     /// The name of a file, a folder or a pattern in the folder of the user.
     fn file(self, name: &str) -> Result<String> {
         let word = self.needed(name)?;
-        if word.is_empty() || word == "-" {
+        if word.is_empty() || word == "-" || list_in(&word).is_some() {
             return Err(Failure::new(format!("{name} has to be the name of a file")));
         }
         let checked = fence::check(Path::new(&word));

@@ -1060,6 +1060,12 @@ fn a_file_that_is_a_password_is_not_read() {
             app.call(tool, &arguments).fails("confq mcp shows none");
         }
     }
+    // a message about a missing file would show each line of it
+    for (tool, argument) in [("find", "file"), ("check", "file"), ("compare", "old")] {
+        let arguments = format!(r#"{{"{argument}":"--files-from=.netrc"}}"#);
+        app.call(tool, &arguments)
+            .fails(&format!("{argument} has to be the name of a file"));
+    }
     let all = app.call("find", r#"{"file":"*"}"#);
     assert!(!all.is_error && !all.all().contains("hunter"), "{all:?}");
     // the public part is no secret
@@ -1241,6 +1247,10 @@ fn wrong_changes_say_what_is_missing() {
         assert!(!called.all().contains("--create"), "{called:?}");
     }
     assert_eq!(place.read("a.yml"), "a: 1\n");
+    place.write("a.tf", "a = 1\n");
+    let renamed = r#"{"file":"a.tf","changes":[{"op":"rename","path":"a","value":"b"}]}"#;
+    app.call("change", renamed)
+        .fails("this is HCL, where this does not work, only find, check, compare, set and delete");
 }
 
 #[test]
