@@ -54,6 +54,8 @@ fn call(command: &str, (_, name, _, path): (&str, &str, &str, &str)) -> Vec<Stri
         "set" => vec![command, name, path, "81"],
         "delete" => vec![command, name, path],
         "rename" => vec![command, name, path, "listen"],
+        "convert" if matches!(name, "a.yml" | "a.json") => vec![command, name, "--to", "toml"],
+        "convert" => vec![command, name, "--to", "yaml"],
         "sort" if path.contains('.') => vec![command, name, "server"],
         "sort" => vec![command, name, ""],
         "move" => vec![command, name, path, "port"],
@@ -269,6 +271,7 @@ fn every_command_that_reads_a_pipe_takes_the_language() {
     toml(&["sort", "-", ""]).expect(0, TOML, &[]);
     toml(&["move", "-", "server.port", "port"]).says(0, &[]);
     toml(&["patch", "-", "patch.json"]).expect(0, TOML, &[]);
+    toml(&["convert", "-", "--to", "yaml"]).says(0, &[]);
     toml(&["diff", "-", "a.toml"]).says(0, &["no difference"]);
     toml(&["diff", "b.toml", "-"]).expect(1, "~ server.port: 81 -> 80\n", &[]);
     for words in [

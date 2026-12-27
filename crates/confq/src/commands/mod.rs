@@ -6,6 +6,7 @@ mod changes;
 mod check;
 mod combine;
 mod completion;
+mod convert;
 mod delete;
 mod diff;
 mod docs;
@@ -106,6 +107,7 @@ impl Group {
 pub(crate) const ALL: &[Entry] = &[
     split::ENTRY,
     combine::ENTRY,
+    convert::ENTRY,
     check::ENTRY,
     merge::ENTRY,
     get::ENTRY,

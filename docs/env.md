@@ -51,7 +51,7 @@ $ confq set .env DB_PASSWORD 'other pass' --dry-run
 dry run, nothing was written
 ```
 
-`combine` and `merge` with three files are different, because their result is a whole file. What they print has every value in it, also with
+`combine`, `convert` and `merge` with three files are different, because their result is a whole file. What they print has every value in it, also with
 `--dry-run`, and so has the output of a command with `-` as `FILE`:
 
 <!-- file: mail.env -->
@@ -251,7 +251,7 @@ it is, `get` returns every value as a text, and `paths` has no values.
 
 ## What does not work
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know `.env`. All other commands say so and change nothing, but
+- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `convert`, `lint`, `diff` and `log` know `.env`. All other commands say so and change nothing, but
   `combine` takes the whole file as a text, and `merge` with three files joins its lines as git does. `confq .env` lists the names and does
   not open the view, because it would show the values.
 - `.ini`, `.npmrc` and similar files are [INI files](ini.md), with a page of their own.

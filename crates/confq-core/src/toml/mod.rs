@@ -39,7 +39,7 @@ pub(crate) use packages::{has_requirements, is_about, name_in};
 pub(crate) use reader::parse_toml;
 pub(crate) use relocate::{Operation, move_entry, operate};
 pub(crate) use rename::rename;
-pub(crate) use scalar::is_bare_key;
+pub(crate) use scalar::{is_bare_key, written_key};
 pub(crate) use show::get;
 pub(crate) use sort::sort;
 
@@ -186,7 +186,21 @@ pub(crate) struct Layout {
     pub(crate) origins: HashMap<NodeId, Origin>,
 }
 
+/// A text in quotes for a file without any others.
+pub(crate) fn for_new_file(text: &str) -> String {
+    scalar::written(text, scalar::NORMAL, "\n")
+}
+
 impl Tree<'_> {
+    /// Where the headers of the tables start, the first one of each.
+    pub(crate) fn header_starts(&self) -> HashMap<NodeId, usize> {
+        let mut starts = HashMap::new();
+        for line in self.statements().iter().filter(|line| line.is_header) {
+            starts.entry(line.node).or_insert(line.span.start as usize);
+        }
+        starts
+    }
+
     /// True if the text was read as TOML.
     pub fn is_toml(&self) -> bool {
         self.syntax == Syntax::Toml

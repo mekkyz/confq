@@ -16,6 +16,7 @@ const COMMANDS: &[&str] = &[
     "rename",
     "move",
     "sort",
+    "convert",
     "edit",
     "patch",
     "paths",
@@ -865,6 +866,9 @@ fn every_example_of_the_help_works() {
             "old/Cargo.toml",
             "dependencies = { log = '1' }\n[package]\nname = 'shop'\n",
         ),
+        ("settings.yml", "a: 1\n"),
+        ("config.json", "{\"a\": 1}\n"),
+        ("app.ini", "[a]\nb = 1\n"),
         ("home/.config/fish/completions/x", ""),
         ("functions/x", ""),
     ];

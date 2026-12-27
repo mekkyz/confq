@@ -22,6 +22,7 @@ In TOML files, [some commands do not work yet](../toml.md#what-does-not-work-yet
 
 - [split](confq-split.md): one file for each key or document
 - [combine](confq-combine.md): the parts back into one file
+- [convert](confq-convert.md): write a file as YAML, JSON or TOML
 - [check](confq-check.md): do a file and its parts still match?
 - [merge](confq-merge.md): two changed versions of a file into one, also for git
 

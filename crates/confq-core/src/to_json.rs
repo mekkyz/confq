@@ -127,7 +127,7 @@ impl<'t> JsonWriter<'t> {
     }
 
     /// The first entry with a name counts, in the order in which [`Tree::find`] looks for it.
-    fn entries_with_merged(&mut self, map: NodeId) -> Result<Vec<(String, NodeId)>> {
+    pub(crate) fn entries_with_merged(&mut self, map: NodeId) -> Result<Vec<(String, NodeId)>> {
         let tree = self.tree;
         let mut found = Vec::new();
         let mut names = HashSet::new();
@@ -183,7 +183,7 @@ fn key_name(tree: &Tree, key: NodeId) -> String {
     }
 }
 
-fn single_value(tree: &Tree, id: NodeId) -> String {
+pub(crate) fn single_value(tree: &Tree, id: NodeId) -> String {
     match tree.type_in_hcl(id) {
         Some("expression") => return string(&expression_in_json(&tree.value(id))),
         Some("tag:yaml.org,2002:str") => return string(&tree.value(id)),

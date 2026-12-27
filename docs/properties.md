@@ -111,7 +111,7 @@ command](env.md#a-password-that-is-not-in-your-command).
 
 ## What does not work
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know `.properties`. All other commands say so and change nothing,
+- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `convert`, `lint`, `diff` and `log` know `.properties`. All other commands say so and change nothing,
   but `combine` takes the whole file as a text, and `merge` with three files joins its lines as git does.
 - The file has to be UTF-8 or ASCII. A file in ISO-8859-1 with an `ä` in it is not read.
 - A file with a map or a list of YAML below a key is read as YAML, as before version 1.8.
