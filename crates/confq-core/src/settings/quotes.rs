@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::iter::successors;
 
 /// A file as if every quote that is probably missing stood at the end of its line.
+#[derive(Clone, Debug)]
 pub(super) struct SecondReading<'text> {
     pub(super) entries: Vec<Entry<'text>>,
     /// The lines in which no program finds a name.
@@ -21,6 +22,7 @@ pub(super) struct SecondReading<'text> {
 }
 
 /// A quote that is probably closed by one that belongs to something else.
+#[derive(Clone, Debug)]
 pub(super) struct OpenQuote {
     /// Where its line starts.
     line: u32,

@@ -10,7 +10,7 @@ mod quotes;
 mod slot;
 mod tree;
 
-pub(crate) use change::{delete, delete_on_line, rename, rename_on_line, set};
+pub(crate) use change::{delete, delete_on_line, rename, rename_on_line, set, set_together};
 pub use names::{is_env_example, with_list_names};
 pub(crate) use slot::put_in_front;
 pub use tree::parse_settings;
@@ -68,6 +68,7 @@ struct Entry<'text> {
     doubt: Option<&'static str>,
 }
 
+#[derive(Clone, Debug)]
 struct Section<'text> {
     name: &'text str,
     name_span: Span,
@@ -76,7 +77,8 @@ struct Section<'text> {
     end: usize,
 }
 
-struct Reading<'text> {
+#[derive(Clone, Debug)]
+pub(crate) struct Reading<'text> {
     text: &'text str,
     entries: Vec<Entry<'text>>,
     sections: Vec<Section<'text>>,
@@ -143,6 +145,19 @@ impl Settings {
     fn id_of_section(self, section: Option<&str>) -> Vec<String> {
         let names = section.map(|section| self.names_of(section)).unwrap_or_default();
         self.id_of(names.iter().map(|(_, name)| name.as_str()))
+    }
+
+    /// True if this section is the one with these names.
+    fn is_section(self, section: &str, names: &[&str]) -> bool {
+        match self.form {
+            Form::Git => self.id_of_section(Some(section)) == self.id_of(names.iter().copied()),
+            // the whole header is one name, and nothing is copied to compare it
+            _ => *names == [section],
+        }
+    }
+
+    fn is_same_section(self, one: Option<&str>, two: Option<&str>) -> bool {
+        one == two || self.form == Form::Git && self.id_of_section(one) == self.id_of_section(two)
     }
 
     /// Equal for two keys that are always the same one.

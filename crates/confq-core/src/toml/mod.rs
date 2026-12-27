@@ -27,7 +27,7 @@ mod sort;
 mod tests;
 
 pub(crate) use delete::delete;
-pub(crate) use edit::{Round, Target, finish, set, set_typed_in_hcl};
+pub(crate) use edit::{Round, Target, finish, set, set_together_in_hcl, set_typed_in_hcl};
 pub use hcl::Hcl;
 pub(crate) use hcl::parse_hcl;
 pub use hcl_replace::is_hcl_value;

@@ -4,7 +4,7 @@ use super::bash::note_open_quote;
 use super::tree::{is_at, parse_settings, parts_of};
 use super::{BY_HAND, COMMENT, Entry, Form, Reading, Section, Settings, around_key, edit, git, has_comment, slice_of};
 use crate::change::{Action, Change, Edit, apply};
-use crate::editor::Done;
+use crate::editor::{Done, ReadAs, SetOptions};
 use crate::expected::Checked;
 use crate::find::Found;
 use crate::lines::{first_break, line_start_of_text, next_line, slice, text_start};
@@ -13,6 +13,7 @@ use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::mistake;
 use crate::suggest::path_of;
 use crate::text::Span;
+use crate::toml;
 use crate::tree::{Kind, NodeId, Tree};
 
 /// A text with its tree and with its lines.
@@ -30,23 +31,69 @@ enum Target {
     Entries(Vec<usize>),
 }
 
-pub(crate) fn set(settings: Settings, text: &str, path: &Path, value: &str, creates: bool) -> Result<Done> {
+pub(crate) fn set(settings: Settings, text: &str, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
     let open = Open::new(settings, text)?;
     let path = &open.exact(path)?;
-    let (edit, mut notes, changed) = open.set(path, value, creates)?;
-    let after = apply(text, std::slice::from_ref(&edit))?;
-    open.prove(&after, path, value, changed)?;
-    if after == text {
-        notes.clear();
-    } else {
-        notes.extend(note_open_quote(&open, &name_of(path), edit.span.start as usize));
+    let one = open.new_value(path, value, options)?;
+    let after = apply(text, std::slice::from_ref(&one.edit))?;
+    open.prove(&after, path, value, one.changed)?;
+    done(settings, after, one.changes, one.notes)
+}
+
+/// Sets values in places that do not touch each other, and proves the whole text only once. `None` if they have to be set one
+/// after the other.
+pub(crate) fn set_together(
+    settings: Settings,
+    text: &str,
+    targets: &[toml::Target],
+    options: SetOptions,
+) -> Option<toml::Round> {
+    let open = Open::new(settings, text).ok()?;
+    let mut all = Vec::new();
+    for target in targets {
+        let path = open.exact(target.path).ok()?;
+        let new = open.new_value(&path, target.value, options).ok()?;
+        all.push((path, target, new));
     }
-    let action = if changed.is_none() {
-        Action::Add
-    } else {
-        Action::Replace
+    all.sort_by_key(|(_, _, new)| new.edit.span);
+    let touch = |pair: &[(Path, &toml::Target, NewValue)]| match pair {
+        [(_, _, one), (_, _, two)] => one.edit.span.end >= two.edit.span.start,
+        _ => false,
     };
-    done(settings, after, change(path, action(value.to_string())), notes)
+    if all.windows(2).any(touch) {
+        return None;
+    }
+    let edits: Vec<Edit> = all.iter().map(|(_, _, new)| new.edit.clone()).collect();
+    let after = apply(text, &edits).ok()?;
+    let values = all.iter().map(|(path, target, new)| (path, target.value, new));
+    open.prove_all(&after, &values.collect::<Vec<_>>())?;
+    let checked = done(settings, after.clone(), Vec::new(), Vec::new()).ok()?.checked;
+    let done = all.into_iter().filter_map(|(_, target, new)| {
+        let change = new.changes.into_iter().next()?;
+        Some((target.number, change, new.notes))
+    });
+    Some(toml::Round {
+        done: done.collect(),
+        text: after,
+        checked,
+        edits,
+        rest: Vec::new(),
+    })
+}
+
+/// What a new value does to the text.
+struct NewValue {
+    edit: Edit,
+    changes: Vec<Change>,
+    notes: Vec<Note>,
+    /// The number of the entry that gets it, `None` for a new one.
+    changed: Option<usize>,
+}
+
+/// True for `"text"` and `'text'`.
+fn is_in_quotes(value: &str) -> bool {
+    let inside = |quote| value.strip_prefix(quote).and_then(|value| value.strip_suffix(quote));
+    ['"', '\''].into_iter().any(|quote| inside(quote).is_some())
 }
 
 pub(crate) fn delete(settings: Settings, text: &str, path: &Path) -> Result<Done> {
@@ -225,10 +272,6 @@ impl<'text> Open<'text> {
         value.map_or_else(Path::default, |value| path_of(&self.tree, value))
     }
 
-    fn is_same_section(&self, one: Option<&str>, two: Option<&str>) -> bool {
-        one == two || self.settings.id_of_section(one) == self.settings.id_of_section(two)
-    }
-
     /// True if another entry has the same key in the same section.
     fn has_twin(&self, at: usize) -> bool {
         let Some(own) = self.reading.entries.get(at) else {
@@ -239,7 +282,31 @@ impl<'text> Open<'text> {
         entries.any(|(number, entry)| {
             number != at
                 && self.settings.id_of_key(entry.key) == key
-                && self.is_same_section(own.section, entry.section)
+                && self.settings.is_same_section(own.section, entry.section)
+        })
+    }
+
+    fn new_value(&self, path: &Path, value: &str, options: SetOptions) -> Result<NewValue> {
+        let (edit, mut notes, changed) = self.set(path, value, options.creates_path)?;
+        if slice_of(self.text, edit.span) == edit.text {
+            notes.clear();
+        } else {
+            notes.extend(note_open_quote(self, &name_of(path), edit.span.start as usize));
+            if options.read_as == ReadAs::LikeBefore && self.settings.is_env() && is_in_quotes(value) {
+                let message = "the quotes around the new value are a part of it, set adds the ones that .env needs";
+                notes.push(Note::new(message));
+            }
+        }
+        let action = if changed.is_none() {
+            Action::Add
+        } else {
+            Action::Replace
+        };
+        Ok(NewValue {
+            changes: change(path, action(value.to_string())),
+            edit,
+            notes,
+            changed,
         })
     }
 
@@ -494,7 +561,7 @@ impl<'text> Open<'text> {
             return Err(Problem::new("wrong-key", message, hint));
         }
         let section = section.as_deref();
-        let is_beside = |entry: &&Entry| self.is_same_section(entry.section, section);
+        let is_beside = |entry: &&Entry| self.settings.is_same_section(entry.section, section);
         let beside: Vec<&Entry> = reading.entries.iter().filter(is_beside).collect();
         if let Some(last) = beside.last() {
             self.check_line_before(last, &name)?;
@@ -517,7 +584,8 @@ impl<'text> Open<'text> {
             );
             return Err(Problem::new("double-key", message, BY_HAND).at(reading.place(other.span)));
         }
-        let is_header = |header: &&Section| section.is_some() && self.is_same_section(Some(header.name), section);
+        let is_header =
+            |header: &&Section| section.is_some() && self.settings.is_same_section(Some(header.name), section);
         let header = reading.sections.iter().rfind(is_header);
         let at = match (settings.form, beside.last(), header) {
             (Form::Env, ..) => text.len(),
@@ -574,9 +642,8 @@ impl<'text> Open<'text> {
                 Problem::new("no-section", message, "write the path as section.key")
             });
         };
-        let id = self.settings.id_of(around.iter().copied());
         let mut sections = self.reading.sections.iter();
-        if let Some(known) = sections.rfind(|section| self.settings.id_of_section(Some(section.name)) == id) {
+        if let Some(known) = sections.rfind(|section| self.settings.is_section(section.name, around)) {
             return Ok((Some(known.name.to_string()), key));
         }
         if !creates {
@@ -602,18 +669,9 @@ impl<'text> Open<'text> {
 
     /// Reads the new text again. Only the wanted value may be different.
     fn prove(&self, text: &str, path: &Path, value: &str, changed: Option<usize>) -> Result<()> {
-        let after = self.settings.read(text).map_err(|_| other_data())?;
-        let keys: Vec<&str> = path.steps().iter().filter_map(Step::as_key).collect();
         let settings = self.settings;
-        let (key, around) = keys.split_last().ok_or_else(other_data)?;
-        let (key, section) = (settings.id_of_key(key), settings.id_of(around.iter().copied()));
-        let is_new = |entry: &Entry| {
-            settings.id_of_key(entry.key) == key
-                && settings.id_of_section(entry.section) == section
-                && entry
-                    .value
-                    .is_some_and(|span| settings.plain(slice_of(text, span)) == value)
-        };
+        let after = settings.read(text).map_err(|_| other_data())?;
+        let is_new = |entry: &Entry| has_value(&after, settings, entry, (path, value));
         let expected = all_lines(settings, &self.reading, |number, _| Some(number) != changed);
         let is_right = |(place, entry): (usize, &Entry)| {
             changed.is_none_or(|changed| changed == place)
@@ -622,6 +680,42 @@ impl<'text> Open<'text> {
         };
         let is_proven = after.entries.iter().enumerate().any(is_right);
         if is_proven { Ok(()) } else { Err(other_data()) }
+    }
+
+    /// The same for several values, sorted by their places in the text. Each one has to be exactly there.
+    fn prove_all(&self, text: &str, values: &[(&Path, &str, &NewValue)]) -> Option<()> {
+        let (settings, old) = (self.settings, &self.reading);
+        let after = settings.read(text).ok()?;
+        // which old entry is at each place now, or which new value
+        let mut order: Vec<std::result::Result<usize, usize>> = (0..old.entries.len()).map(Ok).collect();
+        let mut added = Vec::new();
+        for (number, (_, _, new)) in values.iter().enumerate() {
+            match new.changed {
+                Some(changed) => *order.get_mut(changed)? = Err(number),
+                None => added.push(number),
+            }
+        }
+        // from the last one, so the numbers stay
+        for number in added.into_iter().rev() {
+            let at = values.get(number)?.2.edit.span.start;
+            let before = old.entries.partition_point(|entry| entry.span.start < at);
+            order.insert(before, Err(number));
+        }
+        let is_right = |(entry, place): (&Entry, &std::result::Result<usize, usize>)| match place {
+            Ok(number) => {
+                let known = old.entries.get(*number);
+                known.is_some_and(|known| line_of(settings, old, known) == line_of(settings, &after, entry))
+            }
+            Err(number) => {
+                let new = values.get(*number);
+                new.is_some_and(|(path, value, _)| has_value(&after, settings, entry, (path, value)))
+            }
+        };
+        let includes = |reading: &Reading| all_lines(settings, reading, |_, _| false);
+        let is_proven = after.entries.len() == order.len()
+            && after.entries.iter().zip(&order).all(is_right)
+            && includes(&after) == includes(old);
+        is_proven.then_some(())
     }
 
     /// Stops if some programs find the end of an entry at another place.
@@ -688,6 +782,18 @@ impl<'text> Open<'text> {
         };
         using.map(note).collect()
     }
+}
+
+/// True if this entry is the one at the path and has the value.
+fn has_value(reading: &Reading, settings: Settings, entry: &Entry, (path, value): (&Path, &str)) -> bool {
+    let keys: Vec<&str> = path.steps().iter().filter_map(Step::as_key).collect();
+    let Some((key, around)) = keys.split_last() else {
+        return false;
+    };
+    let plain = |span| settings.plain(slice_of(reading.text, span));
+    settings.id_of_key(entry.key) == settings.id_of_key(key)
+        && entry.value.is_some_and(|span| plain(span) == value)
+        && settings.id_of_section(entry.section) == settings.id_of(around.iter().copied())
 }
 
 fn delete_entries(open: &Open, path: &Path, entries: &[usize]) -> Result<Done> {
@@ -792,13 +898,15 @@ pub(super) type Lines = Vec<(Vec<String>, String)>;
 pub(super) fn all_lines(settings: Settings, reading: &Reading, is_wanted: impl Fn(usize, &Entry) -> bool) -> Lines {
     let entries = reading.entries.iter().enumerate();
     let entries = entries.filter(|(number, entry)| is_wanted(*number, entry));
-    let line = |(_, entry): (usize, &Entry)| {
-        let line = slice_of(reading.text, entry.span).trim_end().to_string();
-        (settings.id_of_section(entry.section), line)
-    };
+    let line = |(_, entry): (usize, &Entry)| line_of(settings, reading, entry);
     let includes = reading.includes.iter();
     let includes = includes.map(|include| (Vec::new(), slice_of(reading.text, *include).to_string()));
     entries.map(line).chain(includes).collect()
+}
+
+pub(super) fn line_of(settings: Settings, reading: &Reading, entry: &Entry) -> (Vec<String>, String) {
+    let line = slice_of(reading.text, entry.span).trim_end().to_string();
+    (settings.id_of_section(entry.section), line)
 }
 
 pub(super) fn check_rest(settings: Settings, after: &str, expected: &Lines) -> Result<()> {
@@ -967,7 +1075,7 @@ fn rename_entries(open: &Open, path: &Path, entries: &[usize], name: &str) -> Re
     }
     let mut others = reading.entries.iter().enumerate();
     let is_there = |(number, other): &(usize, &Entry)| {
-        let is_near = || open.is_same_section(other.section, first.section);
+        let is_near = || settings.is_same_section(other.section, first.section);
         !entries.contains(number) && settings.is_same_name(other.key, name) && is_near()
     };
     if let Some((_, other)) = others.find(is_there) {

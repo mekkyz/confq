@@ -1,6 +1,6 @@
 //! Puts a new name or a new section in front of another one.
 
-use super::change::{all_lines, check_rest, comments_above};
+use super::change::{all_lines, check_rest, comments_above, line_of};
 use super::tree::{is_at, parse_settings};
 use super::{Entry, Reading, Section, Settings, edit};
 use crate::change::apply;
@@ -14,43 +14,66 @@ use crate::suggest::path_of;
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Tree};
 
-pub(crate) fn put_in_front(settings: Settings, text: &str, written: &Written) -> Result<(String, Checked)> {
+/// All of them are in the same text.
+pub(crate) fn put_in_front(settings: Settings, text: &str, all: &[Written]) -> Result<(String, Checked)> {
+    let written = all.first().map_or("", |first| first.text);
     let (tree, after) = (
         parse_settings(text, settings).valid()?,
-        parse_settings(written.text, settings).valid()?,
+        parse_settings(written, settings).valid()?,
     );
-    let (reading, reading_after) = (settings.read(text)?, settings.read(written.text)?);
-    let is_item = written.step == Step::NewItem;
-    let around = tree.find(0, &written.around)?.value;
-    let next = names_in(&tree, around, is_item).get(written.next).copied();
-    let next = next.ok_or_else(no_way)?;
-    let new = if is_item {
-        let list = after.find(0, &written.around)?.value;
-        after.children(list).last().ok_or_else(no_way)?
-    } else {
-        after.find(0, &written.around.join(written.step.clone()))?.value
-    };
-    let start = lines_of(settings, (&tree, &reading), next).ok_or_else(no_way)?.start as usize;
-    let at = comments_above(settings, text, start).unwrap_or(start);
-    let span = lines_of(settings, (&after, &reading_after), new).ok_or_else(no_way)?;
+    let (reading, reading_after) = (settings.read(text)?, settings.read(written)?);
     let newline = first_break(text);
-    let mut lines = after.raw(span).trim_end_matches(['\n', '\r']).to_string() + newline;
-    if after.node(new).kind == Kind::Map {
-        lines.push_str(newline);
+    let mut edits = Vec::new();
+    // the new entries, and the number of the old one that comes behind them
+    let mut added = Vec::new();
+    for written in all {
+        let is_item = written.step == Step::NewItem;
+        let around = tree.find(0, &written.around)?.value;
+        let next = names_in(&tree, around, is_item).get(written.next).copied();
+        let next = next.ok_or_else(no_way)?;
+        let new = if is_item {
+            let list = after.find(0, &written.around)?.value;
+            after.children(list).last().ok_or_else(no_way)?
+        } else {
+            after.find(0, &written.around.join(written.step.clone()))?.value
+        };
+        let start = lines_of(settings, (&tree, &reading), next).ok_or_else(no_way)?.start as usize;
+        let at = comments_above(settings, text, start).unwrap_or(start);
+        let span = lines_of(settings, (&after, &reading_after), new).ok_or_else(no_way)?;
+        let mut lines = after.raw(span).trim_end_matches(['\n', '\r']).to_string() + newline;
+        if after.node(new).kind == Kind::Map {
+            lines.push_str(newline);
+        }
+        edits.push(edit(Span::new(at, at), lines));
+        let before = reading
+            .entries
+            .partition_point(|entry| (entry.span.start as usize) < at);
+        added.push((before, span));
     }
-    let done = apply(text, &[edit(Span::new(at, at), lines)])?;
-    let is_new = |entry: &Entry| span.contains(entry.span);
-    let mut expected = all_lines(settings, &reading_after, |_, entry| !is_new(entry));
-    let added = all_lines(settings, &reading_after, |_, entry| is_new(entry));
-    let added = added
-        .into_iter()
-        .take(reading_after.entries.iter().filter(|entry| is_new(entry)).count());
-    let before = reading
-        .entries
-        .iter()
-        .filter(|entry| (entry.span.start as usize) < at)
-        .count();
-    expected.splice(before..before, added);
+    edits.sort_by_key(|edit| edit.span);
+    added.sort_unstable();
+    let is_twice = |pair: &[(usize, Span)]| matches!(pair, [(one, _), (two, _)] if one == two);
+    if added.windows(2).any(is_twice) {
+        return Err(no_way());
+    }
+    let done = apply(text, &edits)?;
+    let mut spans: Vec<Span> = added.iter().map(|(_, span)| *span).collect();
+    spans.sort_unstable();
+    let is_new = |entry: &Entry| {
+        let next = spans.partition_point(|span| span.start <= entry.span.start);
+        let span = next.checked_sub(1).and_then(|last| spans.get(last));
+        span.is_some_and(|span| span.contains(entry.span))
+    };
+    let old = all_lines(settings, &reading_after, |_, entry| !is_new(entry));
+    let mut old = old.into_iter();
+    let (mut expected, mut count) = (Vec::new(), 0);
+    for (before, span) in added {
+        expected.extend(old.by_ref().take(before - count));
+        count = before;
+        let entries = reading_after.entries.iter().filter(|entry| span.contains(entry.span));
+        expected.extend(entries.map(|entry| line_of(settings, &reading_after, entry)));
+    }
+    expected.extend(old);
     check_rest(settings, &done, &expected)?;
     let result = parse_settings(&done, settings).valid()?;
     let nodes = result.first_root().map_or(0, |root| result.below(root).count());

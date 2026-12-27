@@ -1,5 +1,6 @@
 //! `.env` and INI in the same tree as YAML, so paths, conditions and answers are the same.
 
+use super::quotes::SecondReading;
 use super::{Entry, Form, Reading, Section, Settings, git, slice_of};
 use crate::cut::Shown;
 use crate::find::Found;
@@ -26,6 +27,7 @@ pub fn parse_settings(text: &str, settings: Settings) -> Tree<'_> {
     if !problems.is_empty() {
         parts = vec![(TokenKind::Unread, Span::new(0, text.len()))];
     }
+    let is_right = problems.is_empty();
     Tree {
         text,
         tokens: tokens(text, settings, &parts),
@@ -48,6 +50,7 @@ pub fn parse_settings(text: &str, settings: Settings) -> Tree<'_> {
         large_maps: OnceLock::new(),
         large_lists: OnceLock::new(),
         first_line_end: OnceLock::new(),
+        reading: is_right.then(|| Box::new(reading)),
         is_quiet: false,
     }
 }
@@ -246,19 +249,19 @@ impl Tree<'_> {
 
     /// The lines in which no program finds a name, also not if a missing quote stood there.
     pub(crate) fn useless_lines(&self) -> Vec<Span> {
-        let Some(mut reading) = self.reading_of_settings() else {
+        let Some(reading) = self.reading_of_settings() else {
             return Vec::new();
         };
-        if let Some(second) = &reading.second {
-            let find = |line: &Span| second.useless.binary_search_by_key(&line.start, |other| other.start);
-            reading.useless.retain(|line| find(line).is_ok());
-        }
-        reading.useless
+        let is_in_both = |line: &&Span| {
+            let find = |second: &SecondReading| second.useless.binary_search_by_key(&line.start, |other| other.start);
+            reading.second.as_ref().is_none_or(|second| find(second).is_ok())
+        };
+        reading.useless.iter().filter(is_in_both).copied().collect()
     }
 
     /// Quotes that are probably closed by the wrong one, each with a message and what helps.
     pub(crate) fn wrong_quotes(&self) -> Vec<(Span, String, &'static str)> {
-        let Some(second) = self.reading_of_settings().and_then(|reading| reading.second) else {
+        let Some(second) = self.reading_of_settings().and_then(|reading| reading.second.as_ref()) else {
             return Vec::new();
         };
         let lines = Lines::new(self.text);
@@ -291,9 +294,7 @@ impl Tree<'_> {
             let is_first = |other: &&&Entry| {
                 let is_same = entry.key == other.key
                     || settings.form == Form::Python && settings.is_same_name(entry.key, other.key);
-                settings.id_of_section(other.section) == settings.id_of_section(entry.section)
-                    && is_same
-                    && !settings.makes_list(entry.key, 2)
+                is_same && settings.is_same_section(other.section, entry.section) && !settings.makes_list(entry.key, 2)
             };
             let Some(first) = entries.iter().take(number).find(is_first) else {
                 continue;
@@ -432,8 +433,8 @@ impl Tree<'_> {
         Some(path.into_iter().map(Step::Key).collect())
     }
 
-    fn reading_of_settings(&self) -> Option<Reading<'_>> {
-        self.settings()?.read(self.text).ok()
+    fn reading_of_settings(&self) -> Option<&Reading<'_>> {
+        self.reading.as_deref()
     }
 }
 

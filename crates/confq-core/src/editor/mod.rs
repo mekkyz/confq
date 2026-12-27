@@ -37,7 +37,7 @@ use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::program::PROGRAM;
 use crate::proof::Proof;
-use crate::put::{Put, Value, Way, first_possible, no_way, with_value};
+use crate::put::{Put, Value, Way, first_possible, with_value};
 use crate::put_back::document::{own_lines, remove_lines};
 use crate::second_opinion::SecondOpinion;
 use crate::settings::{self, Settings};
@@ -47,7 +47,7 @@ use crate::toml;
 use crate::tree::{Comment, Kind, NodeId, Syntax, Tree};
 use crate::write::parse_value;
 use hidden::hidden_notes;
-use new_entry::{first_in_document, wrapped};
+use new_entry::{first_in_document, insert_in_each, wrapped};
 use new_value::{Given, is_given_as_text, new_value, quoted_braces};
 use same_comments::with_same_comments;
 use same_form::in_same_form;
@@ -165,28 +165,33 @@ impl<'t> Editor<'t> {
         Given { text: value, quoted }
     }
 
-    /// Writes a key into its map that has the key only from another map, through a merge key. The other map stays as it is.
-    pub fn set_over_merge_key(
+    /// Writes a key into each of these maps that have the key only from another map, through a merge key. The other map stays as
+    /// it is.
+    pub fn set_over_merge_keys(
         &mut self,
-        document: usize,
-        path: &Path,
+        places: &[(usize, Path)],
         value: &str,
         options: SetOptions,
-    ) -> Result<&mut Self> {
-        self.step(|places| {
-            template::check_new_text(places, value)?;
-            let found = places.tree.find(document, path)?;
-            let Some(map) = places.tree.map_with_merge_key(document, path) else {
-                let message = format!("{path} does not come from a merge key alone");
-                return Err(Problem::new("no-merge-key", message, ""));
-            };
-            let gap = Gap {
-                collection: Some(map),
-                depth: path.steps().len().saturating_sub(1),
-                problem: no_way(),
-            };
-            add_in_gap(places, (document, path), gap, Some(found.value), &value.into(), options)
-        })
+    ) -> InDocument<&mut Self> {
+        let first = places.first().map_or(0, |(document, _)| *document);
+        let together =
+            |text: &Places| over_merge_keys(text, places, value, options).map_err(|problem| (first, problem));
+        if places.len() > 1 && self.step_in_documents(together).is_ok() {
+            return Ok(self);
+        }
+        let before = self.clone();
+        // an earlier place can be in a map that a later one takes in
+        for place in places.iter().rev() {
+            let one = |text: &Places| over_merge_keys(text, std::slice::from_ref(place), value, options);
+            if let Err(problem) = self.step(one) {
+                *self = before;
+                return Err((place.0, problem));
+            }
+        }
+        if let Some(added) = self.changes.get_mut(before.changes.len()..) {
+            added.reverse();
+        }
+        Ok(self)
     }
 
     /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
@@ -594,15 +599,63 @@ fn set_given(places: &Places, document: usize, path: &Path, value: &Given, optio
         }
         return set_existing(places, document, path, &found, value, options.read_as);
     };
-    add_in_gap(places, (document, path), gap, None, value, options)
+    add_in_gap(places, (document, path), gap, value, options)
 }
 
-/// `old` is a value whose type the new one gets.
+fn over_merge_keys(places: &Places, all: &[(usize, Path)], value: &str, options: SetOptions) -> Result<Done> {
+    template::check_new_text(places, value)?;
+    let value = &value.into();
+    let (mut entries, mut changes, mut notes) = (Vec::<(NodeId, Vec<NewEntry>)>::new(), Vec::new(), Vec::new());
+    let mut known: HashMap<NodeId, usize> = HashMap::new();
+    for (document, path) in all {
+        let old = places.tree.find(*document, path)?.value;
+        let (Some(map), Some((around, Some(key)))) = (
+            places.tree.map_with_merge_key(*document, path),
+            path.split_last().map(|(around, step)| (around, step.as_key())),
+        ) else {
+            let message = format!("{path} does not come from a merge key alone");
+            return Err(Problem::new("no-merge-key", message, ""));
+        };
+        template::check_collection(places, map, &around)?;
+        let (text, more) = new_value(places, Some(old), Some(map), value, options.read_as)?;
+        let text = without_anchor_of(places, old, value, text);
+        changes.push(Change {
+            document: *document,
+            path: path.clone(),
+            action: Action::Add(text.clone()),
+        });
+        notes.push(Note::new(format!("{} is a new key", places.true_path.of(path))));
+        notes.extend(more);
+        notes.extend(alias_notes(places, map, Some(key)));
+        let entry = NewEntry {
+            key: Some(key.to_string()),
+            value: text,
+        };
+        let number = *known.entry(map).or_insert(entries.len());
+        match entries.get_mut(number) {
+            Some((_, entries)) => entries.push(entry),
+            None => entries.push((map, vec![entry])),
+        }
+    }
+    let done = match (all, entries.as_slice()) {
+        ([(_, path)], [(map, entries)]) => {
+            insert(places, *map, entries, false).map_err(|problem| problem.during(format!("{path} cannot be added")))
+        }
+        _ => insert_in_each(places, &entries),
+    };
+    let (text, checked) = done?;
+    Ok(Done {
+        text,
+        checked,
+        changes,
+        notes,
+    })
+}
+
 fn add_in_gap(
     places: &Places,
     (document, path): (usize, &Path),
     gap: Gap,
-    old: Option<NodeId>,
     value: &Given,
     options: SetOptions,
 ) -> Result<Done> {
@@ -616,10 +669,7 @@ fn add_in_gap(
             ..gap.problem
         });
     }
-    let (mut content, mut notes) = new_value(places, old, gap.collection, value, options.read_as)?;
-    if let Some(old) = old {
-        content = without_anchor_of(places, old, value, content);
-    }
+    let (mut content, mut notes) = new_value(places, None, gap.collection, value, options.read_as)?;
     if missing.iter().any(|step| step.as_key() == Some("<<")) {
         notes.push(unsaid::quoted_merge_key(places, gap.collection));
     }
@@ -908,6 +958,9 @@ pub(crate) fn notes_at_aliases(places: &Places, changed: &[NodeId], key: Option<
     let mut affected = Affected::default();
     for changed in changed {
         affected.add(places, *changed, key.map(str::to_string));
+    }
+    if affected.0.is_empty() {
+        return Vec::new();
     }
     let documents: HashSet<_> = changed.iter().map(|id| tree.node(*id).document).collect();
     let roots = tree

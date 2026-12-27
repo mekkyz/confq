@@ -5,7 +5,7 @@ use crate::find::{LargeLists, LargeMaps};
 use crate::lines::{first_break, line_end, slice};
 use crate::parser::{Json, parse_as, parse_part};
 use crate::problem::Problem;
-use crate::settings::{Settings, parse_settings};
+use crate::settings::{Reading, Settings, parse_settings};
 use crate::text::{Lines, Place, Span};
 use crate::toml::{Dialect, Hcl, Layout};
 use std::num::NonZeroU32;
@@ -301,6 +301,8 @@ pub struct Tree<'text> {
     pub(crate) large_maps: OnceLock<LargeMaps>,
     pub(crate) large_lists: OnceLock<LargeLists>,
     pub(crate) first_line_end: OnceLock<usize>,
+    /// Only for `.env` and INI, `None` if the text has a mistake.
+    pub(crate) reading: Option<Box<Reading<'text>>>,
     pub(crate) is_quiet: bool,
 }
 

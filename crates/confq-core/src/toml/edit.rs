@@ -172,6 +172,64 @@ pub(crate) fn set_typed_in_hcl(
     set_in_hcl(dialect, text, path, value, options)
 }
 
+/// Sets single values and new names of HCL in places that do not touch each other, and proves the whole text only once. `None`
+/// if they have to be set one after the other.
+pub(crate) fn set_together_in_hcl(
+    dialect: Dialect,
+    text: &str,
+    targets: &[Target],
+    options: SetOptions,
+) -> Option<Round> {
+    let tree = dialect.parse(text).valid().ok()?;
+    let mut expected = Data::of(&tree, root(&tree).ok()?);
+    let whole = Whole::new(&tree);
+    let mut areas = Areas::default();
+    let (mut edits, mut done) = (Vec::new(), Vec::new());
+    for Target { number, path, value } in targets {
+        let path = &hcl::with_keys_of(dialect, text, path).ok()?;
+        let new = New::Typed(value, options);
+        let (area, single) = match tree.find(0, path) {
+            Ok(found) => {
+                let new_value = new.value(&tree, path, Some(found.value)).ok()?;
+                if new_value.is_collection || tree.node(found.value).is_collection() {
+                    return None;
+                }
+                let single = replace(&tree, path, &found, new_value, new.guessed(), &mut expected);
+                (found.value, single)
+            }
+            Err(problem) if problem.is_missing() => {
+                let area = closest(&tree, path).0;
+                let is_own = matches!(tree.origin(area), Some(Origin::Header | Origin::Inline));
+                if !is_own || new.value(&tree, path, None).ok()?.is_collection {
+                    return None;
+                }
+                (area, add(&whole, path, new, problem, &mut expected))
+            }
+            Err(_) => return None,
+        };
+        let single = single.ok()?;
+        if !areas.add(&tree, area) {
+            return None;
+        }
+        edits.extend(single.edits);
+        done.push((*number, single.change, single.notes));
+    }
+    edits.sort_by_key(|edit| edit.span);
+    let touch = |pair: &[Edit]| matches!(pair, [one, two] if one.span.end >= two.span.start);
+    if edits.windows(2).any(touch) {
+        return None;
+    }
+    let text = apply(text, &edits).ok()?;
+    let checked = compare(&tree, &edits, &expected, &text).ok()?;
+    Some(Round {
+        text,
+        checked,
+        edits,
+        done,
+        rest: Vec::new(),
+    })
+}
+
 /// Sets one value of HCL.
 pub(super) fn set_in_hcl(dialect: Dialect, text: &str, path: &Path, value: &str, options: SetOptions) -> Result<Done> {
     let tree = dialect.parse(text).valid()?;
@@ -1223,15 +1281,13 @@ fn add(whole: &Whole, path: &Path, new: New, problem: Problem, expected: &mut Da
     }
     let mut value = new.value(tree, path, None)?;
     if is_block {
-        let plan = hcl_add::add(tree, around, &missing, &value, problem)?;
-        let change = plan.changes.into_iter().next().ok_or_else(|| cannot_add(path))?;
-        let mut notes = plan.notes;
+        let added = hcl_add::add(tree, around, &missing, &value, problem, expected)?;
+        let (change, mut notes) = (added.change, vec![added.note]);
         if new.guessed().is_some() {
             notes.extend(notes_on_words(tree, &change.path, &value, ReadAs::LikeBefore));
         }
-        *expected = plan.expected;
         return Ok(Single {
-            edits: plan.edits,
+            edits: added.edits,
             notes,
             change,
         });

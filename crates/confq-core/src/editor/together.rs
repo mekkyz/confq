@@ -30,12 +30,6 @@ type Change<'c> = &'c dyn Fn(&Places, &Target) -> crate::Result<Done>;
 /// So many places change one after the other.
 const FEW: usize = 8;
 
-/// True for `"text"` and `'text'`.
-fn is_in_quotes(value: &str) -> bool {
-    let inside = |quote| value.strip_prefix(quote).and_then(|value| value.strip_suffix(quote));
-    ['"', '\''].into_iter().any(|quote| inside(quote).is_some())
-}
-
 /// The true path of a place in a piece, for messages.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TruePath {
@@ -82,6 +76,14 @@ struct Form {
     indent_step: usize,
     is_json: bool,
     newline: &'static str,
+}
+
+impl SetStep {
+    fn target(&self, number: usize) -> Option<toml::Target<'_>> {
+        let (_, path) = self.places.get(number)?;
+        let value = self.values.get(number).or(self.values.first())?;
+        Some(toml::Target { number, path, value })
+    }
 }
 
 /// What a step did besides the text, sorted by the number of its target at the end.
@@ -156,24 +158,8 @@ impl Editor<'_> {
         if self.is_toml() {
             return self.set_in_toml(&step, usize::MAX);
         }
-        if let Some(dialect) = self.original.dialect() {
-            return self.step_in_lines(&step.places, |text, number, path| {
-                let value = step.values.get(number).or(step.values.first());
-                toml::set_typed_in_hcl(dialect, text, path, value.ok_or_else(empty_value)?, step.options)
-            });
-        }
-        if let Some(settings) = self.settings() {
-            return self.step_in_lines(&step.places, |text, number, path| {
-                let value = step.values.get(number).or(step.values.first());
-                let value = value.ok_or_else(empty_value)?;
-                let mut done = settings::set(settings, text, path, value, step.options.creates_path)?;
-                let is_typed = step.options.read_as == ReadAs::LikeBefore && settings.is_env();
-                if is_typed && done.text != text && is_in_quotes(value) {
-                    let message = "the quotes around the new value are a part of it, set adds the ones that .env needs";
-                    done.notes.push(Note::new(message));
-                }
-                Ok(done)
-            });
+        if self.original.dialect().is_some() || self.settings().is_some() {
+            return self.set_in_lines(&step);
         }
         let values: Vec<_> = step.values.iter().map(|value| self.given(value)).collect();
         let change = |text: &Places, target: &Target| {
@@ -189,16 +175,37 @@ impl Editor<'_> {
         Ok(self)
     }
 
-    fn set_in_toml(&mut self, step: &SetStep, most: usize) -> Result<&mut Self> {
-        let target = |number: &usize| {
-            let (_, path) = step.places.get(*number)?;
-            let value = step.values.get(*number).or(step.values.first())?;
-            Some(toml::Target {
-                number: *number,
-                path,
-                value,
-            })
+    /// In HCL, `.env` and INI, all at once if they do not touch each other, and otherwise one after the other.
+    fn set_in_lines(&mut self, step: &SetStep) -> Result<&mut Self> {
+        let (dialect, settings) = (self.original.dialect(), self.settings());
+        let targets: Vec<_> = (0..step.places.len())
+            .filter_map(|number| step.target(number))
+            .collect();
+        let has_several = targets.len() > 1 && targets.len() == step.places.len();
+        let round = match (dialect, settings) {
+            _ if !has_several => None,
+            (Some(dialect), _) => toml::set_together_in_hcl(dialect, &self.text, &targets, step.options),
+            (None, Some(settings)) => settings::set_together(settings, &self.text, &targets, step.options),
+            (None, None) => None,
         };
+        if let Some(round) = round {
+            let mut remarks = BTreeMap::new();
+            self.take(round, &mut remarks);
+            self.remark(remarks);
+            return Ok(self);
+        }
+        self.step_in_lines(&step.places, |text, number, path| {
+            let value = step.target(number).ok_or_else(empty_value)?.value;
+            match (dialect, settings) {
+                (Some(dialect), _) => toml::set_typed_in_hcl(dialect, text, path, value, step.options),
+                (None, Some(settings)) => settings::set(settings, text, path, value, step.options),
+                (None, None) => Err(no_way()),
+            }
+        })
+    }
+
+    fn set_in_toml(&mut self, step: &SetStep, most: usize) -> Result<&mut Self> {
+        let target = |number: &usize| step.target(*number);
         self.in_rounds(&step.places, most, |text, now| {
             let targets: Vec<_> = now.iter().filter_map(target).collect();
             if targets.len() < now.len() {
@@ -230,16 +237,8 @@ impl Editor<'_> {
             let count = most.min(open.len());
             match change(&self.text, open.get(..count).unwrap_or_default()) {
                 Ok(Some(round)) => {
-                    for (number, change, mut notes) in round.done {
-                        for note in &mut notes {
-                            note.place = note.place.map(|place| self.moves.true_place(place));
-                        }
-                        remarks.insert(number, (change, notes));
-                    }
-                    self.moves.add(&self.text, &round.edits);
-                    self.text = round.text;
-                    self.checked += round.checked;
-                    open = round.rest.into_iter().chain(open.into_iter().skip(count)).collect();
+                    let rest = self.take(round, &mut remarks);
+                    open = rest.into_iter().chain(open.into_iter().skip(count)).collect();
                 }
                 // the one with the problem is found with half of them
                 Ok(None) => most = (count / 2).max(1),
@@ -251,11 +250,34 @@ impl Editor<'_> {
                 }
             }
         }
+        self.remark(remarks);
+        Ok(self)
+    }
+
+    /// Takes over the text of a round. Returns the places that are left.
+    fn take(
+        &mut self,
+        round: toml::Round,
+        remarks: &mut BTreeMap<usize, (crate::change::Change, Vec<Note>)>,
+    ) -> Vec<usize> {
+        for (number, change, mut notes) in round.done {
+            for note in &mut notes {
+                note.place = note.place.map(|place| self.moves.true_place(place));
+            }
+            remarks.insert(number, (change, notes));
+        }
+        self.moves.add(&self.text, &round.edits);
+        self.text = round.text;
+        self.checked += round.checked;
+        round.rest
+    }
+
+    /// Adds the changes and the notes in the order of the places.
+    fn remark(&mut self, remarks: BTreeMap<usize, (crate::change::Change, Vec<Note>)>) {
         for (change, notes) in remarks.into_values() {
             self.changes.push(change);
             self.notes.extend(notes);
         }
-        Ok(self)
     }
 
     /// Like [`Editor::delete`] in several places, in all of them or in none. Items of a list need the order of [`crate::delete_order`].

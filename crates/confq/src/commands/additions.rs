@@ -176,11 +176,8 @@ impl Changing<'_> {
         }
         let is_merged = |(document, path): &Place| now.map_with_merge_key(*document, path).is_some();
         let (merged, others): (Vec<_>, Vec<_>) = places.into_iter().partition(is_merged);
-        // an earlier place can be in a map that a later one takes in
-        for (document, path) in merged.iter().rev() {
-            let result = editor.set_over_merge_key(*document, path, value, options).map(drop);
-            result.map_err(|problem| self.cannot_set(now, work, &merged, (*document, problem)))?;
-        }
+        let result = editor.set_over_merge_keys(&merged, value, options).map(drop);
+        result.map_err(|problem| self.cannot_set(now, work, &merged, problem))?;
         Ok(others)
     }
 

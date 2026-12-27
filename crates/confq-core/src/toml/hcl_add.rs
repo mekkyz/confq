@@ -2,10 +2,10 @@
 //! nothing is added.
 
 use super::data::Data;
-use super::edit::{Plan, Value, change, comma_behind, indent_of, root, wrapped};
+use super::edit::{Value, change, comma_behind, indent_of, wrapped};
 use super::hcl::{check_keys, comments_end, ends_with_mark, is_calculated, is_name, key_in_path, written};
 use super::{Dialect, Hcl, Origin, Statement};
-use crate::change::{Action, Edit};
+use crate::change::{Action, Change, Edit};
 use crate::lines::{first_break, is_blank_line, is_first_on_line, line_start_of_text, next_line, slice, text_start};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Note, Problem, Result};
@@ -67,13 +67,26 @@ struct Adding<'tree, 'text> {
     newline: &'text str,
 }
 
+/// What a new part does to the text.
+pub(super) struct Added {
+    pub(super) edits: Vec<Edit>,
+    pub(super) note: Note,
+    pub(super) change: Change,
+}
+
 /// Adds what is missing below a block, below the file, or `[+]` behind a block.
-pub(super) fn add(tree: &Tree, around: NodeId, missing: &[Step], value: &Value, problem: Problem) -> Result<Plan> {
+pub(super) fn add(
+    tree: &Tree,
+    around: NodeId,
+    missing: &[Step],
+    value: &Value,
+    problem: Problem,
+    expected: &mut Data,
+) -> Result<Added> {
     let adding = Adding {
         tree,
         newline: first_break(tree.text()),
     };
-    let mut expected = Data::of(tree, root(tree)?);
     let is_item = missing.first().and_then(Step::as_position) == Some(Position::End);
     let (container, new, above, path) = if is_item {
         let siblings = |statement: &&Statement| statement.is_header && tree.is_within(statement.node, around);
@@ -157,11 +170,10 @@ pub(super) fn add(tree: &Tree, around: NodeId, missing: &[Step], value: &Value, 
         (New::Pair(..), _) => ("key", 1),
     };
     let shown: Path = path.steps().iter().take(around + count).cloned().collect();
-    Ok(Plan {
+    Ok(Added {
         edits,
-        notes: vec![Note::new(format!("{shown} is a new {what}"))],
-        changes: vec![change(&path, Action::Add(value.text.clone()))],
-        expected,
+        note: Note::new(format!("{shown} is a new {what}")),
+        change: change(&path, Action::Add(value.text.clone())),
     })
 }
 

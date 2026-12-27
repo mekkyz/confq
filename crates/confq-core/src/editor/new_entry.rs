@@ -19,6 +19,7 @@ use crate::put::{
 use crate::text::{BYTE_ORDER_MARK, Span};
 use crate::tree::{Comment, Kind, NodeId, TokenKind, Tree};
 use crate::write::{Braces, Spot, parse_value, quoted_if_needed, written_tag};
+use std::cmp::Reverse;
 
 /// A key with its value, or a list item.
 #[derive(Clone, Debug)]
@@ -169,6 +170,36 @@ pub(crate) fn insert(
         } else {
             below(places, collection, entries, way, is_apart)
         }
+    })
+}
+
+/// Adds entries to several maps with something in them, and proves the whole text only once.
+pub(super) fn insert_in_each(places: &Places, all: &[(NodeId, Vec<NewEntry>)]) -> Result<(String, Checked)> {
+    let trees: Vec<_> = all
+        .iter()
+        .flat_map(|(collection, entries)| entries.iter().map(|entry| (*collection, entry)))
+        .map(|(collection, entry)| (collection, entry, parse_value(&entry.value, places.tree.syntax)))
+        .collect();
+    let mut expected = Expected::like(places);
+    for (collection, entry, tree) in &trees {
+        expected.add(*collection, entry.key.as_deref().map(Item::Key));
+        expected.add(*collection, [Item::whole(tree)]);
+        expected.comments.extend(tree.comment_texts());
+    }
+    // the end of an inner map comes before the end of the one around it
+    let mut all: Vec<_> = all.iter().collect();
+    all.sort_by_key(|(collection, _)| (places.end(*collection), Reverse(places.start(*collection))));
+    first_proven(places, &expected, |way| {
+        let mut edits = Vec::new();
+        for (collection, entries) in &all {
+            edits.extend(if places.is_flow(*collection) {
+                in_brackets(places, *collection, entries, way)?
+            } else {
+                below(places, *collection, entries, way, false)?
+            });
+        }
+        edits.sort_by_key(|edit| edit.span);
+        Ok(edits)
     })
 }
 

@@ -8,11 +8,13 @@ use crate::lines::{is_first_on_line, is_line_start, line_start_of_text, next_lin
 use crate::patch::{above_comments_in_brackets, place_before};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
+use crate::proof::mistake;
 use crate::put::{edit, no_way};
 use crate::settings;
 use crate::toml;
 use crate::tree::{Kind, NodeId, Tree};
 use crate::write::parse_value;
+use std::collections::HashMap;
 
 /// Where a new entry goes.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -70,12 +72,14 @@ impl Editor<'_> {
         value: &str,
         options: SetOptions,
     ) -> InDocument<Vec<Path>> {
-        let is_yaml = self.original.dialect().is_none() && self.settings().is_none();
-        if is_yaml && targets.len() > 1 {
+        if targets.len() > 1 {
+            // one after the other is another way, and says which one it is
+            let has_other_way = |problem: &Problem| problem.code == no_way().code || problem.hint == mistake();
             match self.set_together(targets, value, options) {
                 Ok(Some(paths)) => return Ok(paths),
-                Err(problem) if targets.len() > FEW => return Err(problem),
-                // one after the other says which one it is
+                Err((document, problem)) if targets.len() > FEW && !has_other_way(&problem) => {
+                    return Err((document, problem));
+                }
                 _ => {}
             }
         }
@@ -93,7 +97,7 @@ impl Editor<'_> {
         Ok(paths)
     }
 
-    /// `None` if one of the entries is the last one of its map or its list, or if it is not clear which text belongs to it.
+    /// `None` if it is not clear which text belongs to one of the entries.
     fn set_together(
         &mut self,
         targets: &[(usize, Path, Slot)],
@@ -101,59 +105,125 @@ impl Editor<'_> {
         options: SetOptions,
     ) -> InDocument<Option<Vec<Path>>> {
         let tree = self.tree().into_owned();
-        let mut slots = Vec::new();
-        for (document, path, slot) in targets {
-            let found = place_for(&tree, *document, path, slot).map_err(|problem| (*document, problem))?;
-            let Some(found) = found else { return Ok(None) };
-            slots.push((*document, found));
+        let (mut last, mut others, mut order) = (Vec::new(), Vec::new(), Vec::new());
+        for (number, (document, path, slot)) in targets.iter().enumerate() {
+            let place = place_for(&tree, *document, path, slot).map_err(|problem| (*document, problem))?;
+            match place {
+                Some(place) => others.push((number, *document, path, place)),
+                None => last.push((number, (*document, path.clone()))),
+            }
         }
+        let count = self.changes.len();
+        let mut trial = self.clone();
+        let mut paths = Vec::new();
+        // the usual place is the last one
+        if !last.is_empty() {
+            let (numbers, places): (Vec<usize>, Vec<(usize, Path)>) = last.into_iter().unzip();
+            trial.set_in_documents(&places, value, options)?;
+            let after = trial.tree();
+            paths.extend(
+                places
+                    .iter()
+                    .map(|(document, path)| after.with_last_items(*document, path)),
+            );
+            order.extend(numbers);
+        }
+        if !others.is_empty() {
+            order.extend(others.iter().map(|(number, ..)| *number));
+            let Some(more) = trial.put_together(others, value, options)? else {
+                return Ok(None);
+            };
+            paths.extend(more);
+        }
+        let changes = trial.changes.split_off(count);
+        if changes.len() != targets.len() {
+            return Ok(None);
+        }
+        let mut all: Vec<_> = order.into_iter().zip(paths.into_iter().zip(changes)).collect();
+        all.sort_by_key(|(number, _)| *number);
+        let (paths, changes): (Vec<Path>, Vec<Change>) = all.into_iter().map(|(_, both)| both).unzip();
+        trial.changes.extend(changes);
+        *self = trial;
+        Ok(Some(paths))
+    }
+
+    /// The same for entries that are not the last ones. Each one has its number, its document, its path and its place.
+    fn put_together(
+        &mut self,
+        targets: Vec<(usize, usize, &Path, (Path, Step, usize))>,
+        value: &str,
+        options: SetOptions,
+    ) -> InDocument<Option<Vec<Path>>> {
         let mut trial = self.clone();
         let places: Vec<(usize, Path)> = targets
             .iter()
-            .map(|(document, path, _)| (*document, path.clone()))
+            .map(|(_, document, path, _)| (*document, (*path).clone()))
             .collect();
         trial.set_in_documents(&places, value, options)?;
+        let first = places.first().map_or(0, |(document, _)| *document);
         let changes = trial.changes.get(self.changes.len()..).unwrap_or_default();
-        let mut written = Vec::new();
-        for ((document, (around, step, next)), change) in slots.into_iter().zip(changes) {
+        if changes.len() != targets.len() {
+            return Ok(None);
+        }
+        let (mut written, mut paths, mut names) = (Vec::new(), Vec::new(), HashMap::new());
+        for ((_, document, path, (around, step, next)), change) in targets.into_iter().zip(changes) {
             let is_same = change.document == document && change.path.steps().starts_with(around.steps());
             let Action::Add(value) = &change.action else {
                 return Ok(None);
             };
-            if !is_same || changes.len() != targets.len() {
+            if !is_same {
                 return Ok(None);
             }
-            let text = trial.text.as_str();
-            let written_one = Written {
-                text,
+            let one = Written {
+                text: trial.text.as_str(),
                 around,
                 step,
                 next,
             };
-            written.push((document, written_one, value.clone()));
+            paths.push(one.whole(path));
+            names.insert(change.path.to_string(), one.place().to_string());
+            written.push((document, one, value.clone()));
         }
-        let paths = written
-            .iter()
-            .zip(targets)
-            .map(|((_, one, _), (_, path, _))| one.whole(path));
-        let paths: Vec<Path> = paths.collect();
-        let notes = trial.notes.get(self.notes.len()..).unwrap_or_default().to_vec();
+        let mut notes = trial.notes.get(self.notes.len()..).unwrap_or_default().to_vec();
+        for note in &mut notes {
+            // such as the number of a new block
+            let end = note.message.find(" is a new ").unwrap_or(0);
+            if let Some((old, rest)) = note.message.split_at_checked(end)
+                && let Some(name) = names.get(old)
+            {
+                note.message = format!("{name}{rest}");
+            }
+        }
         let changes = written.iter().map(|(document, one, value)| Change {
             document: *document,
             path: one.place(),
             action: Action::Add(value.clone()),
         });
         let changes: Vec<Change> = changes.collect();
-        let first = targets.first().map_or(0, |(document, ..)| *document);
-        self.step_in_documents(|places| {
-            let (text, checked) = put_in_front(places, &written).map_err(|problem| (first, problem))?;
-            Ok(Done {
-                text,
-                checked,
-                changes,
-                notes,
-            })
-        })?;
+        let done = |(text, checked): (String, Checked)| Done {
+            text,
+            checked,
+            changes: changes.clone(),
+            notes: Vec::new(),
+        };
+        if self.original.dialect().is_none() && self.settings().is_none() {
+            let put = |places: &Places| put_in_front(places, &written).map(done);
+            self.step_in_documents(|places| put(places).map_err(|problem| (first, problem)))?;
+        } else {
+            let all: Vec<Written> = written.iter().map(|(_, one, _)| one.clone()).collect();
+            let (dialect, settings) = (self.original.dialect(), self.settings());
+            let put = |text: &str, _, _: &Path| {
+                let put = match (dialect, settings) {
+                    (Some(dialect), _) => toml::put_in_front(dialect, text, &all),
+                    (None, Some(settings)) => settings::put_in_front(settings, text, &all),
+                    (None, None) => Err(no_way()),
+                };
+                put.map(done)
+            };
+            self.step_in_lines(&[(first, Path::default())], put)?;
+        }
+        // their places are true already
+        self.notes.extend(notes);
         Ok(Some(paths))
     }
 
@@ -210,12 +280,14 @@ impl Editor<'_> {
         };
         let done = if let Some(dialect) = self.original.dialect() {
             let put = |text: &str, _, _: &Path| {
-                toml::put_in_front(dialect, text, &written).map(|(text, checked)| change(text, checked))
+                toml::put_in_front(dialect, text, std::slice::from_ref(&written))
+                    .map(|(text, checked)| change(text, checked))
             };
             self.step_in_lines(&[(document, path.clone())], put)
         } else if let Some(settings) = self.settings() {
             let put = |text: &str, _, _: &Path| {
-                settings::put_in_front(settings, text, &written).map(|(text, checked)| change(text, checked))
+                settings::put_in_front(settings, text, std::slice::from_ref(&written))
+                    .map(|(text, checked)| change(text, checked))
             };
             self.step_in_lines(&[(document, path.clone())], put)
         } else {
