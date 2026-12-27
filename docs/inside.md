@@ -68,6 +68,8 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
 
 ## How the promise is tested
 
+[How confq is tested](testing.md) is the short version for everybody. This is where each test is:
+
 - `confq-core/tests/promises.rs` changes difficult texts. It works out the expected data itself and does not ask the library.
 - The folders `tests/found` in `confq-core` and `confq` have every text that once broke something. A new one belongs there first, and then
   comes the repair.
@@ -77,6 +79,8 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
   for every program that reads YAML, TOML, JSON Schema and JSON Patch. On your computer, they only run if a variable names the folder with
   these tests, as in `TOML_TESTS=~/toml-test cargo test`. [test.yml](../.github/workflows/test.yml) brings all four.
 - `confq/tests/documentation.rs` runs the commands of these pages and compares the output.
+- `comparison/random_changes.py` changes random files with the finished program and lets PyYAML, ruamel.yaml, `tomllib`, bash and others read
+  them. It takes a minute.
 - The fuzz tests in `confq-core/fuzz` and `confq/fuzz` make their own texts and also compare with libyaml. Each night,
   [random-tests.yml](../.github/workflows/random-tests.yml) runs all of them for about 20 minutes, and the random tests above with other
   files. On your computer, they need [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):
