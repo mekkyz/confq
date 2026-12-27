@@ -285,15 +285,10 @@ fn by_name(items: &[Whole]) -> Option<BTreeMap<String, Whole>> {
     for item in items {
         let Whole::Map(map) = item else { return None };
         let (_, name) = map.iter().find(|(key, _)| key.contains("\"name\\\"\""))?;
-        // the tag is a part of the value and not of the name
-        let word = match name {
-            Whole::List(parts) => parts.last().unwrap_or(name),
-            name => name,
-        };
-        named
-            .insert(format!("{word:?}"), item.clone())
-            .is_none()
-            .then_some(())?;
+        // a tag is a part of the value and not of the name
+        let word = format!("{name:?}");
+        let word = word.split_once("\\\"").map_or(word.clone(), |(_, word)| word.into());
+        named.insert(word, item.clone()).is_none().then_some(())?;
     }
     Some(named)
 }

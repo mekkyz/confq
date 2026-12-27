@@ -351,6 +351,14 @@ pub(super) fn items_of_both<'text>(versions: [&Version<'text>; 3], open: &Open) 
     if open.is_comment || ours.head != theirs.head {
         return None;
     }
+    // items with another indentation would be no list together
+    let blanks = |items: &[Item]| {
+        let line = items.first()?.first()?;
+        Some(line.len() - line.trim_start().len())
+    };
+    if blanks(&ours.items) != blanks(&theirs.items) {
+        return None;
+    }
     let (ours_new, theirs_new) = (gaps(&old.items, &ours.items)?, gaps(&old.items, &theirs.items)?);
     let mut items: Vec<Item> = Vec::new();
     let mut old_items = old.items.iter();
