@@ -8,7 +8,7 @@ mod unmerged;
 mod written;
 
 pub(crate) use choices::{Choices, Solved, merge_with_choices, shown_place};
-pub(crate) use setup::{Report, Scope, file_with_lines, install, is_installed, uninstall};
+pub(crate) use setup::{Others, Report, Scope, file_with_lines, install, is_installed, uninstall};
 pub(crate) use unmerged::{State, state_of, unmerged_files, unmerged_versions};
 pub(crate) use written::Written;
 
@@ -18,7 +18,7 @@ use crate::output::one_line;
 use confq_core::program::PROGRAM;
 use confq_core::text::decode;
 use confq_core::three_way::{Change, Finding, Side, Style, judge_as, merge_as};
-use confq_core::{Json, Problem, Result};
+use confq_core::{Language, Problem, Result};
 use git::Git;
 use old_git::{Joined, Marks};
 use std::path::PathBuf;
@@ -72,7 +72,7 @@ impl Outcome {
 /// How the content of a file is read.
 #[derive(Clone, Copy)]
 pub(crate) enum Reading {
-    As(Json),
+    As(Language),
     /// The lines of git are enough, for this reason.
     NotAtAll(&'static str),
     /// A program writes the file again.
@@ -83,7 +83,10 @@ impl Reading {
     pub(crate) fn of(name: &str) -> Reading {
         match Written::of(name).filter(|written| written.is_left()) {
             Some(written) => Reading::Written(written),
-            None => Reading::As(language_of(name).json()),
+            None => match language_of(name) {
+                Language::Hcl(_) => Reading::NotAtAll(UNKNOWN),
+                language => Reading::As(language),
+            },
         }
     }
 }
@@ -122,8 +125,8 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>, readi
             outcome(reason)
         }
     };
-    let json = match reading {
-        Reading::As(json) => json,
+    let language = match reading {
+        Reading::As(language) => language,
         Reading::NotAtAll(_) | Reading::Written(_) => {
             let reason = match reading {
                 Reading::Written(written) => written.way_out(),
@@ -143,7 +146,7 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>, readi
     };
     let texts = read_texts([&base.content, &ours.content, &theirs.content, &joined.content]);
     let outcome = match texts {
-        Ok([base, ours, theirs, _]) if joined.has_conflict => match merge_as(base, ours, theirs, json) {
+        Ok([base, ours, theirs, _]) if joined.has_conflict => match merge_as(base, ours, theirs, language) {
             Ok(merged) => {
                 return Ok(Merged {
                     content: merged.text.into_bytes(),
@@ -152,7 +155,7 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>, readi
             }
             Err(problem) => Outcome::Conflict(problem.message),
         },
-        Ok([base, ours, theirs, text]) => match judge_as(base, ours, theirs, text, json) {
+        Ok([base, ours, theirs, text]) => match judge_as(base, ours, theirs, text, language) {
             Ok(None) => Outcome::Lines,
             Ok(Some(Finding::Look(place))) => Outcome::Look(place),
             Ok(Some(Finding::Mistake(mistake))) => Outcome::Mistake(mistake),
@@ -169,7 +172,7 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>, readi
 }
 
 const NOT_UTF8: &str = "it is not UTF-8 text";
-pub(crate) const UNKNOWN: &str = "merge only knows YAML and JSON so far";
+pub(crate) const UNKNOWN: &str = "merge does not know HCL so far";
 
 fn read_texts(contents: [&Vec<u8>; 4]) -> Result<[&str; 4]> {
     let [base, ours, theirs, joined] = contents;

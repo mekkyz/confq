@@ -13,6 +13,7 @@ mod edits;
 mod items;
 mod json;
 mod layout;
+mod lines;
 mod marks;
 mod open;
 mod order;
@@ -20,6 +21,7 @@ mod same;
 
 use crate::address::Address;
 use crate::compare::{Data, compare};
+use crate::language::Language;
 use crate::parser::{Json, parse, parse_as, template::has_marks};
 use crate::problem::{Problem, Result};
 use crate::tree::{Kind, NodeId, Tree};
@@ -52,6 +54,90 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Result<Merged> {
     let texts = [base, ours, theirs];
     check_length(texts)?;
     merge_blocks(texts, false).or_else(|problem| merge_layout(texts, Json::Never).ok_or(problem))
+}
+
+/// How a text becomes a block of YAML and back.
+#[derive(Clone, Copy, Debug)]
+enum Form {
+    Json(Json),
+    /// TOML, `.env` or INI.
+    Lines(Language),
+}
+
+impl Form {
+    /// `None` for YAML, which needs no other form.
+    fn of(texts: [&str; 3], language: Language) -> Option<Form> {
+        match language {
+            Language::Yaml(json) => are_json(texts, json).then_some(Form::Json(json)),
+            Language::Hcl(_) => None,
+            Language::Toml | Language::Settings(_) => {
+                // a text that is only valid as YAML is read as that
+                let is_own = |text: &str| {
+                    let tree = language.parse(text);
+                    tree.is_toml() || tree.is_settings()
+                };
+                texts.into_iter().any(is_own).then_some(Form::Lines(language))
+            }
+        }
+    }
+
+    fn block_of(self, text: &str, name: &str) -> Result<Block> {
+        let language = match self {
+            Form::Json(json) => return block_of(text, name, json),
+            Form::Lines(language) => language,
+        };
+        let tree = language.parse(text);
+        // the message of the problem can show a password
+        if let Some(problem) = tree.problems().first() {
+            let line = problem.place.map(|place| format!(" in line {}", place.line));
+            return Err(refuse(format!("{name} has a mistake{}", line.unwrap_or_default())));
+        }
+        if !tree.is_toml() && !tree.is_settings() {
+            return Err(refuse(format!("{name} is in another language")));
+        }
+        lines::read(text, language).map_err(|line| {
+            refuse(format!(
+                "line {} of {name} is written in a way that merge does not know",
+                line + 1
+            ))
+        })
+    }
+
+    /// The text for a block, if it is read as the same block again.
+    fn write(self, block: &str, base: &Block) -> Option<String> {
+        match self {
+            Form::Json(json) => {
+                let (text, _) = json::write(block, &base.indentation)?;
+                is_same_as_block(&text, block, json).then_some(text)
+            }
+            Form::Lines(language) => {
+                let text = lines::write(block)?;
+                let is_valid = language.parse(&text).problems().is_empty();
+                let is_same = lines::read(&text, language).is_ok_and(|read| read.text == block);
+                (is_valid && is_same).then_some(text)
+            }
+        }
+    }
+
+    /// An address of the block as it is in the file.
+    fn address(self, address: Address) -> Address {
+        match self {
+            Form::Json(_) => address,
+            Form::Lines(language) => lines::address(&address, language == Language::Toml),
+        }
+    }
+
+    fn message(self, message: &str) -> String {
+        match self {
+            Form::Json(_) => message.into(),
+            Form::Lines(language) => lines::message(message, language == Language::Toml),
+        }
+    }
+
+    /// True if the order of the keys means nothing to people.
+    fn is_json(self) -> bool {
+        matches!(self, Form::Json(_))
+    }
 }
 
 /// For a file in which one side has another layout, or everything on one line.
@@ -198,49 +284,66 @@ impl Settled {
 /// Like [`merge`], for a file that is read in this way.
 ///
 /// ```
-/// use confq_core::{Json, three_way::merge_as};
+/// use confq_core::{Json, Language, three_way::merge_as};
 ///
 /// let base = "{\n  \"a\": 1\n}\n";
 /// let ours = "{\n  \"a\": 1,\n  \"b\": 1\n}\n";
 /// let theirs = "{\n  \"a\": 1,\n  \"c\": 1\n}\n";
 /// let merged = merge_as(base, ours, theirs, Json::Expected)?;
 /// assert_eq!(merged.text, "{\n  \"a\": 1,\n  \"b\": 1,\n  \"c\": 1\n}\n");
+/// let merged = merge_as("a = 1\nb = 1\n", "a = 2\nb = 1\n", "a = 1\nb = 2\n", Language::Toml)?;
+/// assert_eq!(merged.text, "a = 2\nb = 2\n");
 /// # Ok::<(), confq_core::Problem>(())
 /// ```
-pub fn merge_as(base: &str, ours: &str, theirs: &str, json: Json) -> Result<Merged> {
+pub fn merge_as(base: &str, ours: &str, theirs: &str, language: impl Into<Language>) -> Result<Merged> {
     let texts = [base, ours, theirs];
-    if !are_json(texts, json) {
+    let language = language.into();
+    let Some(form) = Form::of(texts, language) else {
         return merge(base, ours, theirs);
-    }
+    };
     check_length(texts)?;
-    let merged = blocks(texts, json).and_then(|[base, ours, theirs]| {
-        let merged = merge_blocks([&base.text, &ours.text, &theirs.text], true);
-        let merged = merged.map_err(|problem| refuse(with_lines(&problem.message, [&base, &ours, &theirs, &base])))?;
-        as_json(merged, &base, json)
+    let merged = blocks(texts, form).and_then(|[base, ours, theirs]| {
+        let merged = merge_blocks([&base.text, &ours.text, &theirs.text], form.is_json());
+        let merged = merged.map_err(|problem| {
+            let message = with_lines(&problem.message, [&base, &ours, &theirs, &base]);
+            refuse(form.message(&message))
+        })?;
+        from_block(merged, &base, form)
     });
-    merged.or_else(|problem| merge_layout(texts, json).ok_or(problem))
+    merged.or_else(|problem| match form {
+        Form::Json(json) => merge_layout(texts, json).ok_or(problem),
+        Form::Lines(_) => Err(problem),
+    })
 }
 
-/// Makes JSON out of a merged block.
-fn as_json(merged: Merged, base: &Block, json: Json) -> Result<Merged> {
-    let text = json::write(&merged.text, &base.indentation).map(|(text, _)| text);
-    let text = text.filter(|text| is_same_as_block(text, &merged.text, json));
+/// Makes the text of the file out of a merged block.
+fn from_block(merged: Merged, base: &Block, form: Form) -> Result<Merged> {
+    let text = form.write(&merged.text, base);
+    let changes = merged.changes.into_iter().map(|change| Change {
+        place: form.message(&change.place),
+        by: change.by,
+    });
     Ok(Merged {
         text: text.ok_or_else(|| refuse("the changes of both sides do not fit together"))?,
-        changes: merged.changes,
+        changes: changes.collect(),
     })
 }
 
 /// The places that both sides changed in different ways, in the order of the texts. An error says why nobody can choose a side
 /// for each of them.
-pub fn open_places(base: &str, ours: &str, theirs: &str, json: Json) -> Result<Vec<OpenPlace>> {
+pub fn open_places(base: &str, ours: &str, theirs: &str, language: impl Into<Language>) -> Result<Vec<OpenPlace>> {
     let texts = [base, ours, theirs];
     check_length(texts)?;
-    if are_json(texts, json) {
-        find_places(blocks(texts, json)?.each_ref().map(|block| block.text.as_str()))
-    } else {
-        find_places(texts)
-    }
+    let Some(form) = Form::of(texts, language.into()) else {
+        return find_places(texts);
+    };
+    let places = find_places(blocks(texts, form)?.each_ref().map(|block| block.text.as_str()))?;
+    let in_file = |open: OpenPlace| OpenPlace {
+        place: form.address(open.place),
+        places: open.places.map(|place| form.address(place)),
+        ..open
+    };
+    Ok(places.into_iter().map(in_file).collect())
 }
 
 fn find_places(texts: [&str; 3]) -> Result<Vec<OpenPlace>> {
@@ -293,17 +396,20 @@ pub fn merge_with(
     base: &str,
     ours: &str,
     theirs: &str,
-    json: Json,
+    language: impl Into<Language>,
     side_of: impl Fn(&Address) -> Side,
 ) -> Result<Merged> {
     let texts = [base, ours, theirs];
     check_length(texts)?;
-    let merged = if are_json(texts, json) {
-        let [base, ours, theirs] = blocks(texts, json)?;
-        let merged = merge_chosen([&base.text, &ours.text, &theirs.text], true, &side_of);
-        merged.and_then(|merged| as_json(merged, &base, json))
-    } else {
-        merge_chosen(texts, false, &side_of)
+    let merged = match Form::of(texts, language.into()) {
+        Some(form) => {
+            let [base, ours, theirs] = blocks(texts, form)?;
+            let side_of = |place: &Address| side_of(&form.address(place.clone()));
+            let merged = merge_chosen([&base.text, &ours.text, &theirs.text], form.is_json(), &side_of);
+            let merged = merged.map_err(|problem| refuse(form.message(&problem.message)));
+            merged.and_then(|merged| from_block(merged, &base, form))
+        }
+        None => merge_chosen(texts, false, &side_of),
     };
     // the lines are the ones of texts that nobody has seen
     merged.map_err(|problem| refuse(problem.message.split(" (line").next().unwrap_or_default()))
@@ -379,32 +485,30 @@ pub fn merge_with_marks(
     base: &str,
     ours: &str,
     theirs: &str,
-    json: Json,
+    language: impl Into<Language>,
     side_of: impl Fn(&Address) -> Option<Side>,
     marks: &Marks,
 ) -> Result<String> {
     let texts = [base, ours, theirs];
     check_length(texts)?;
-    if !are_json(texts, json) {
+    let Some(form) = Form::of(texts, language.into()) else {
         return mark(texts, None, side_of, marks);
-    }
-    let [base, ours, theirs] = blocks(texts, json)?;
-    mark(
-        [&base.text, &ours.text, &theirs.text],
-        Some((&base, json)),
-        side_of,
-        marks,
-    )
+    };
+    let [base, ours, theirs] = blocks(texts, form)?;
+    let side_of = |place: &Address| side_of(&form.address(place.clone()));
+    let texts = [&base.text, &ours.text, &theirs.text].map(String::as_str);
+    mark(texts, Some((&base, form)), side_of, marks)
 }
 
-/// `json` is the block of the base, if the texts are blocks of JSON.
+/// `file` is the block of the base, if the texts are blocks of another language.
 fn mark(
     texts: [&str; 3],
-    json: Option<(&Block, Json)>,
+    file: Option<(&Block, Form)>,
     side_of: impl Fn(&Address) -> Option<Side>,
     marks: &Marks,
 ) -> Result<String> {
     let refused = || refuse("the marks around the open places would not be clear");
+    let is_json = file.is_some_and(|(_, form)| form.is_json());
     let mut reason = None;
     for settled in Settled::all(texts) {
         let versions = Version::all(settled.texts(), true)?;
@@ -414,7 +518,7 @@ fn mark(
         }
         let with = |missing: Side| {
             let side_of = |place: &Address| side_of(place).unwrap_or(missing);
-            merge_places(versions.each_ref(), &places, json.is_some(), &side_of).map(|merged| merged.text)
+            merge_places(versions.each_ref(), &places, is_json, &side_of).map(|merged| merged.text)
         };
         let [ours, theirs] = match [with(Side::Ours), with(Side::Theirs)] {
             [Ok(ours), Ok(theirs)] => [ours, theirs],
@@ -427,15 +531,12 @@ fn mark(
         };
         let blocks = Version::all([&settled.base, &ours, &theirs], true)?;
         let places = open::find_differences(blocks.each_ref()).ok_or_else(refused)?;
-        let Some((base, json)) = json else {
+        let Some((base, form)) = file else {
             return marks::write(&settled.base, [&ours, &theirs], &places, None, marks).ok_or_else(refused);
         };
         let written = |text: &str| -> Result<(Block, String)> {
-            let (written, _) = json::write(text, &base.indentation).ok_or_else(refused)?;
-            is_same_as_block(&written, text, json)
-                .then_some(())
-                .ok_or_else(refused)?;
-            Ok((block_of(&written, NAMES[0], json)?, written))
+            let written = form.write(text, base).ok_or_else(refused)?;
+            Ok((form.block_of(&written, NAMES[0])?, written))
         };
         let (base, ours, theirs) = (written(&settled.base)?, written(&ours)?, written(&theirs)?);
         let blocks = Some([&base.0, &ours.0, &theirs.0]);
@@ -461,11 +562,19 @@ pub fn judge(base: &str, ours: &str, theirs: &str, joined: &str) -> Result<Optio
 }
 
 /// Like [`judge`], for a file that is read in this way.
-pub fn judge_as(base: &str, ours: &str, theirs: &str, joined: &str, json: Json) -> Result<Option<Finding>> {
+pub fn judge_as(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    joined: &str,
+    language: impl Into<Language>,
+) -> Result<Option<Finding>> {
     let texts = [base, ours, theirs];
-    if !are_json(texts, json) {
-        return judge(base, ours, theirs, joined);
-    }
+    let json = match Form::of(texts, language.into()) {
+        Some(Form::Json(json)) => json,
+        Some(form) => return judge_lines(texts, joined, form),
+        None => return judge(base, ours, theirs, joined),
+    };
     check_length(texts)?;
     let tree = parse_as(joined, json);
     let first_mistake = |tree: &Tree| Some(tree.problems().first()?.place.map_or(1, |place| place.line));
@@ -478,7 +587,7 @@ pub fn judge_as(base: &str, ours: &str, theirs: &str, joined: &str, json: Json) 
         let mistake = format!("the result cannot be used: line {line} cannot be read");
         return Ok(Some(Finding::Mistake(mistake)));
     }
-    let blocks = blocks(texts, json);
+    let blocks = blocks(texts, Form::Json(json));
     let has_no_last_commas = |text: &&str| parse_as(text, json).last_commas().is_empty();
     if let Some(comma) = tree
         .last_commas()
@@ -512,6 +621,31 @@ pub fn judge_as(base: &str, ours: &str, theirs: &str, joined: &str, json: Json) 
     }))
 }
 
+fn judge_lines(texts: [&str; 3], joined: &str, form: Form) -> Result<Option<Finding>> {
+    check_length(texts)?;
+    let [base, ours, theirs] = blocks(texts, form)?;
+    let result = match form.block_of(joined, "the result") {
+        Ok(result) => result,
+        Err(problem) if problem.message.contains("has a mistake") => {
+            let line = problem
+                .message
+                .strip_prefix("the result has a mistake")
+                .unwrap_or_default();
+            return Ok(Some(Finding::Mistake(format!("the result cannot be read{line}"))));
+        }
+        Err(problem) => return Err(problem),
+    };
+    let blocks = [&base, &ours, &theirs, &result];
+    let shown = |message: String| form.message(&with_lines(&message, blocks));
+    let [base, ours, theirs, joined] = blocks.map(|block| block.text.as_str());
+    let found = judge(base, ours, theirs, joined).map_err(|problem| refuse(shown(problem.message)))?;
+    Ok(found.map(|finding| match finding {
+        Finding::Mistake(message) => Finding::Mistake(shown(message)),
+        Finding::Look(message) => Finding::Look(shown(message)),
+        Finding::NotAll(message) => Finding::NotAll(shown(message)),
+    }))
+}
+
 /// A `.json` file can have YAML in it, and a file with another name can have JSON.
 fn are_json(texts: [&str; 3], json: Json) -> bool {
     let is_json = |text: &&str| {
@@ -521,9 +655,9 @@ fn are_json(texts: [&str; 3], json: Json) -> bool {
     !matches!(json, Json::Never | Json::Lines) && texts.iter().all(is_json)
 }
 
-fn blocks(texts: [&str; 3], json: Json) -> Result<[Block; 3]> {
+fn blocks(texts: [&str; 3], form: Form) -> Result<[Block; 3]> {
     let [base, ours, theirs] = NAMES;
-    let block = |text, name| block_of(text, name, json);
+    let block = |text, name| form.block_of(text, name);
     let blocks = [block(texts[0], base)?, block(texts[1], ours)?, block(texts[2], theirs)?];
     let [base, sides @ ..] = &blocks;
     if sides.iter().any(|side| side.indentation != base.indentation) {

@@ -24,6 +24,12 @@ impl Default for Language {
     }
 }
 
+impl From<Json> for Language {
+    fn from(json: Json) -> Language {
+        Language::Yaml(json)
+    }
+}
+
 impl Language {
     /// Knows `.toml` and the names of [`Hcl::of_name`], [`Settings::of_name`] and [`Json::of_name`].
     pub fn of_name(name: &str) -> Language {

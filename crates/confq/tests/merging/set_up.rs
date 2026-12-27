@@ -406,3 +406,28 @@ fn a_linked_file_stays_a_link() {
     place.0.run(&["merge", "--uninstall", "--global"]).says(0, &[]);
     assert_eq!(everything(&place), before);
 }
+
+#[test]
+fn toml_has_a_flag_of_its_own() {
+    let base = "[a]\nx = 1\ny = 1\n";
+    let place = Place::with_branches("Cargo.toml", base, "[a]\nx = 2\ny = 1\n", "[a]\nx = 1\ny = 2\n");
+    // without the flag, TOML stays with git
+    place.git(&["merge", "other"]).says(1, &[]);
+    place.git(&["merge", "--abort"]).says(0, &[]);
+    place
+        .0
+        .run(&["merge", "--toml"])
+        .expect(2, "", &["--toml needs --install"]);
+    let ran = place.0.run(&["merge", "--install", "--toml"]);
+    ran.says(
+        0,
+        &["git now merges *.yml, *.yaml and *.toml with confq in this repository"],
+    );
+    assert!(ran.output.contains("+ *.toml merge=confq-toml\n"), "{}", ran.output);
+    place
+        .git(&["merge", "other"])
+        .says(0, &["Cargo.toml: solved a conflict of git"]);
+    assert_eq!(place.0.read("Cargo.toml"), "[a]\nx = 2\ny = 2\n");
+    let ran = place.0.run(&["merge", "--uninstall", "--global"]);
+    assert!(ran.output.contains("- *.toml merge=confq-toml\n"), "{}", ran.output);
+}

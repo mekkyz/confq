@@ -153,11 +153,11 @@ fn a_choice_that_means_nothing_is_wrong_use() {
     place.0.run(&["merge", "-"]).expect(2, "", &["OURS is missing"]);
     place
         .0
-        .write("a.toml", "<<<<<<< ours\na = 1\n=======\na = 2\n>>>>>>> theirs\n");
+        .write("a.tf", "<<<<<<< ours\na = 1\n=======\na = 2\n>>>>>>> theirs\n");
     place
         .0
-        .run(&["merge", "a.toml"])
-        .expect(2, "", &["this is TOML, and only get,"]);
+        .run(&["merge", "a.tf"])
+        .expect(2, "", &["this is HCL, and only"]);
     let place = Place::new(&[("a.yml", BASE)]);
     place
         .0
@@ -278,6 +278,18 @@ fn no_message_shows_a_value() {
         ("a.yml", texts, same(texts)),
         ("a.json", json, same(json)),
         ("a.yml", script, same(script)),
+        (
+            "a.toml",
+            "[x]\nk = \"hunter1\" # hunter1\n",
+            same("[x]\nk = \"hunter1\" # hunter1\n"),
+        ),
+        (
+            "a.toml",
+            "k = [\n  \"hunter1\",\n]\n",
+            same("k = [\n  \"hunter1\",\n]\n"),
+        ),
+        (".env", "K=hunter1\n", same("K=hunter1\n")),
+        ("a.ini", "[x]\nk = hunter1\n", same("[x]\nk = hunter1\n")),
         ("a.yml", anchors, same(anchors)),
         (
             "a.yml",
@@ -439,4 +451,25 @@ fn an_item_is_shown_where_it_is_in_each_version() {
     );
     let merged = "steps:\n  - uses: new@v1\n  - uses: a@v3\n  - run: make\n";
     run(&["--theirs", "steps[0]"]).expect(0, merged, &["steps[0].uses (theirs)"]);
+}
+
+#[test]
+fn a_conflict_in_toml_is_solved_with_a_side() {
+    let base = "[dependencies]\nserde = \"1.0\"\ntokio = \"1.0\"\n";
+    let ours = "[dependencies]\nserde = \"1.1\" # tested\ntokio = \"1.0\"\n";
+    let theirs = "[dependencies]\nserde = \"1.2\"\ntokio = \"1.3\"\n";
+    let place = Place::with_branches("Cargo.toml", base, ours, theirs);
+    place.git(&["merge", "other"]).says(1, &[]);
+    let list = "dependencies.serde: line 2 of ours, line 2 of theirs\n";
+    place
+        .0
+        .run(&["merge", "Cargo.toml"])
+        .expect(1, list, &["both sides changed 1 place"]);
+    let ran = place.0.run(&["merge", "Cargo.toml", "--theirs", "dependencies.serde"]);
+    ran.expect(
+        0,
+        "",
+        &["dependencies.serde (theirs), and all other changes are in the file: dependencies.tokio (theirs)"],
+    );
+    assert_eq!(place.0.read("Cargo.toml"), theirs);
 }

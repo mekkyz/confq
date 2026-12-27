@@ -15,7 +15,7 @@ use crate::writing::{past, write_named};
 use confq_core::program::PROGRAM;
 use confq_core::text::decode;
 use confq_core::three_way::{Change, OpenPlace, Side};
-use confq_core::{Address, Json, Kind, Tree, json, parse_as};
+use confq_core::{Address, Kind, Language, Tree, json};
 use std::path::Path;
 
 pub(super) fn choices(call: &Call) -> Result<Choices> {
@@ -36,7 +36,7 @@ pub(super) fn run_unmerged(call: &Call, file: &str) -> Result<Answer> {
     if file == STANDARD_INPUT {
         return Err(Failure::wrong_use("OURS is missing"));
     }
-    refuse_other_file(file)?;
+    refuse_unknown(file)?;
     let has_json = wants_json(call)?;
     let choices = choices(call)?;
     let is_trial = call.has("dry-run");
@@ -49,7 +49,7 @@ pub(super) fn run_unmerged(call: &Call, file: &str) -> Result<Answer> {
     }
     let output = call.value("output").filter(|output| output != STANDARD_INPUT);
     let solved = solve(file, (&versions, &now), state, &choices, output.as_deref(), is_trial)?;
-    let listing = Listing::new(file, &versions, language_of(file).json(), &solved);
+    let listing = Listing::new(file, &versions, language_of(file), &solved);
     listing.say_notes();
     let is_done = solved.merged.outcome.is_fine();
     if has_json {
@@ -60,6 +60,14 @@ pub(super) fn run_unmerged(call: &Call, file: &str) -> Result<Answer> {
         print_text(&listing.as_text(is_trial))?;
     }
     Ok(answer(&solved.merged))
+}
+
+/// Merge also knows TOML, `.env` and INI.
+fn refuse_unknown(file: &str) -> Result<()> {
+    if matches!(language_of(file), Language::Hcl(_)) {
+        return refuse_other_file(file);
+    }
+    Ok(())
 }
 
 fn say_ready(file: &str) {
@@ -175,7 +183,7 @@ pub(super) fn run_all(call: &Call) -> Result<Answer> {
 
 /// True if nothing is left to do in the file, and what a script gets about it.
 fn solve_one(call: &Call, file: &str, is_trial: bool, with_text: bool) -> Result<(bool, String)> {
-    refuse_other_file(file)?;
+    refuse_unknown(file)?;
     let versions = unmerged_versions(file)?;
     let now = read(call, file)?;
     let state = state_of(&versions, &now, Reading::of(file))?;
@@ -185,7 +193,7 @@ fn solve_one(call: &Call, file: &str, is_trial: bool, with_text: bool) -> Result
         return Ok((true, format!("{{\"file\": {}, {object}}}", json::string(file))));
     }
     let solved = solve(file, (&versions, &now), state, &Choices::default(), None, is_trial)?;
-    let listing = Listing::new(file, &versions, language_of(file).json(), &solved);
+    let listing = Listing::new(file, &versions, language_of(file), &solved);
     if with_text {
         print_text(&listing.as_text(is_trial))?;
     }
@@ -229,9 +237,14 @@ struct Part<'a> {
 }
 
 impl<'a> Listing<'a> {
-    pub(super) fn new(file: &'a str, versions: &'a [Version; 3], json: Json, solved: &'a Solved) -> Listing<'a> {
+    pub(super) fn new(
+        file: &'a str,
+        versions: &'a [Version; 3],
+        language: Language,
+        solved: &'a Solved,
+    ) -> Listing<'a> {
         let trees = ["base", "ours", "theirs"].into_iter().zip(versions);
-        let trees = trees.filter_map(|(name, version)| Some((name, parse_as(decode(&version.content).ok()?, json))));
+        let trees = trees.filter_map(|(name, version)| Some((name, language.parse(decode(&version.content).ok()?))));
         Listing {
             file,
             trees: trees.collect(),
@@ -419,7 +432,11 @@ fn part<'a>(tree: &Tree<'a>, place: &Address, is_comment: bool) -> Option<Part<'
     let last = if is_comment { line } else { tree.line(end).max(line) };
     let lines: Vec<&str> = tree.text().lines().collect();
     let is_comment = |line: &&&str| {
-        let marks = if tree.is_json() { &["//", "/*", "*"][..] } else { &["#"] };
+        let marks = match () {
+            () if tree.is_json() => &["//", "/*", "*"][..],
+            () if tree.is_settings() => &["#", ";"],
+            () => &["#"],
+        };
         marks.iter().any(|mark| line.trim_start().starts_with(mark))
     };
     let above = lines.get(..line - 1)?.iter().rev().take_while(is_comment).count();

@@ -5,18 +5,18 @@ use super::{Entry, Group, dry_run, file_word, json_format, language, option, swi
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
-use crate::input::{STANDARD_INPUT, check_input, explain, is_same_file, read, refuse_other_languages, shown_name};
+use crate::input::{STANDARD_INPUT, check_input, explain, is_same_file, read, shown_name};
 use crate::merging::{
-    Choices, Merged, Outcome, Reading, Report, Scope, Solved, UNKNOWN, Version, Written, file_with_lines, install,
+    Choices, Merged, Others, Outcome, Reading, Report, Scope, Solved, Version, Written, file_with_lines, install,
     is_installed, merge_with_choices, show_changes, uninstall,
 };
 use crate::output::{plural, print_bytes, print_text, say, say_note, say_tip};
 use crate::writing::{STOPPING, listen, past, private_mode, write_named};
 use clap::{Arg, ArgAction, Command, ValueHint};
-use confq_core::Json;
 use confq_core::program::PROGRAM;
 use confq_core::text::visible;
 use confq_core::three_way::Side;
+use confq_core::{Json, Language};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -45,13 +45,15 @@ goes to standard output, with the marks of git (<<<<<<<) if a conflict is left.
 confq also names a place that neither side wrote, such as a key that is there
 twice. The exit code is 1 then, and if a conflict is left.
 
-In JSON, each entry has to be on a line of its own. The comments stay.
+It reads YAML, JSON, TOML, .env and INI, and the comments stay. For a file that
+a program writes, such as Cargo.lock, it names the command that does it again.
 
 --install lets git merge *.yml and *.yaml with confq in this repository, with
---json also *.json and *.jsonc, with --global in all of yours. Your own rules in
+--json also *.json and *.jsonc, with --toml also *.toml, with --global in all of
+yours. Your own rules in
 .gitattributes still count. Every line that changes is shown, and --uninstall
 takes the settings back.",
-    usage: "[--dry-run]\nFILE [--ours PATH]... [--theirs PATH]... [--both PATH]...\nBASE OURS THEIRS [-o FILE]\n--install [--json] | --uninstall [--global]",
+    usage: "[--dry-run]\nFILE [--ours PATH]... [--theirs PATH]... [--both PATH]...\nBASE OURS THEIRS [-o FILE]\n--install [--json] [--toml] | --uninstall [--global]",
     examples: "
   confq merge
   confq merge compose.yml
@@ -100,6 +102,7 @@ fn define(command: Command) -> Command {
         .arg(switch("install", "Let git merge YAML files with confq"))
         .arg(switch("uninstall", "Let git merge them alone again"))
         .arg(switch("json", "With --install, JSON files too"))
+        .arg(switch("toml", "With --install, TOML files too"))
         .arg(switch("global", "In all repositories of yours"))
         .arg(dry_run("Write nothing, only show what is open or would change"))
         // base, ours, theirs, the length of the marks, the name of the file and the labels
@@ -117,8 +120,11 @@ fn run(call: &Call) -> Result<Answer> {
         return run_for_git(call);
     }
     call.only_one("install", "uninstall")?;
-    if call.has("json") && !call.has("install") {
-        return Err(Failure::wrong_use("--json needs --install"));
+    if let Some(flag) = ["json", "toml"]
+        .iter()
+        .find(|flag| call.has(flag) && !call.has("install"))
+    {
+        return Err(Failure::wrong_use(format!("--{flag} needs --install")));
     }
     if call.has("install") || call.has("uninstall") {
         return set_up(call);
@@ -154,14 +160,7 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::new("standard input is empty, so nothing was merged")
             .tip("look at the command in front of the |, it could have failed"));
     }
-    let is_unknown = |(name, version): (&String, &Version)| {
-        std::str::from_utf8(&version.content).is_ok_and(|text| refuse_other_languages(name, text).is_err())
-    };
-    let reading = if names.iter().zip(&versions).any(is_unknown) {
-        Reading::NotAtAll(UNKNOWN)
-    } else {
-        reading_of(&names)
-    };
+    let reading = reading_of(&names);
     // a copy for git would stay if a signal ended the program
     let has_copies = versions.iter().any(|version| version.file.is_none());
     let stop = has_copies.then(|| listen(STOPPING));
@@ -178,11 +177,11 @@ fn run(call: &Call) -> Result<Answer> {
         ""
     };
     say(format!("{}: {}{others}{tip}", one_line(name), told(&merged.outcome)));
-    let json = match reading_of(&names) {
-        Reading::As(json) => json,
-        Reading::NotAtAll(_) | Reading::Written(_) => Json::Never,
+    let language = match reading {
+        Reading::As(language) => language,
+        Reading::NotAtAll(_) | Reading::Written(_) => Language::default(),
     };
-    let listing = Listing::new(name, &versions, json, &solved);
+    let listing = Listing::new(name, &versions, language, &solved);
     listing.say_notes();
     if let Some(tip) = choice_tip(call, &solved) {
         say_tip(tip);
@@ -237,12 +236,15 @@ fn choice_tip(call: &Call, solved: &Solved) -> Option<String> {
     Some(format!("take ours there: {command}{more}"))
 }
 
+/// For a name that says nothing.
+const USUAL: Reading = Reading::As(Language::Yaml(Json::IfClear));
+
 /// The first name that says something, because the base can have any name.
 fn reading_of([base, ours, theirs]: &[String; 3]) -> Reading {
     let readings = [ours, theirs, base].map(|name| Reading::of(name));
-    let is_known = |reading: &&Reading| !matches!(reading, Reading::As(Json::IfClear));
+    let is_known = |reading: &&Reading| !matches!(reading, Reading::As(Language::Yaml(Json::IfClear)));
     let known = readings.iter().find(is_known);
-    known.copied().unwrap_or(Reading::As(Json::IfClear))
+    known.copied().unwrap_or(USUAL)
 }
 
 pub(super) fn answer(merged: &Merged) -> Answer {
@@ -457,7 +459,11 @@ fn set_up(call: &Call) -> Result<Answer> {
         }
         return Ok(Answer::Fine);
     }
-    let installed = install(scope, call.has("json"), is_trial)?;
+    let others = Others {
+        json: call.has("json"),
+        toml: call.has("toml"),
+    };
+    let installed = install(scope, others, is_trial)?;
     show(&installed.reports)?;
     if is_trial && !installed.reports.is_empty() {
         say("nothing was changed, this only shows it");
