@@ -579,7 +579,7 @@ impl Changing<'_> {
                     let found = request.choice.several(call, source, (now, tree), wanted, creates)?;
                     deleted.check_new(source.shown_name(), &found)?;
                     let options = self.options_for(&found, value);
-                    let (found, there) = self.only_missing(now, found, value, options, &editor)?;
+                    let (found, there) = self.only_missing((now, &added), found, (value, options), &editor)?;
                     self.say_there(&there);
                     for (document, path) in &found {
                         check_value(call, source, now, (*document, path), wanted, value, options)?;
@@ -652,14 +652,16 @@ impl Changing<'_> {
         options: SetOptions,
         editor: &mut Editor,
     ) -> Result<Vec<(usize, Path)>> {
-        let mut added = Vec::new();
+        let mut targets = Vec::new();
         for (document, path) in &places {
             let exact = slot.exact(now, work.wanted(), (*document, path));
-            let result = exact.and_then(|slot| editor.set_at(*document, path, value, options, Some(&slot)));
-            let place = result.map_err(|problem| self.cannot_set(now, work, &places, (*document, problem)))?;
-            added.push((*document, place));
+            let exact = exact.map_err(|problem| self.cannot_set(now, work, &places, (*document, problem)))?;
+            targets.push((*document, path.clone(), exact));
         }
-        Ok(added)
+        let paths = editor.set_each_at(&targets, value, options);
+        let paths = paths.map_err(|problem| self.cannot_set(now, work, &places, problem))?;
+        let documents = places.iter().map(|(document, _)| *document);
+        Ok(documents.zip(paths).collect())
     }
 
     /// Two items about one package are allowed, with different markers, but often only one is meant.

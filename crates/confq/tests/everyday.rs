@@ -202,6 +202,14 @@ fn if_missing_adds_nothing_twice() {
         }
         becomes(name, text, &["set", path, new, "--if-missing"], expected);
     }
+    // a single block is an item too
+    let block = "r \"b\" \"c\" {\n  t {\n    n = 1\n  }\n}\n";
+    becomes(
+        "a.tf",
+        block,
+        &["set", "r.b.c.t[+].n", "1", "--create", "--if-missing"],
+        block,
+    );
     // a folder needs --create for a new key, as always
     let place = Workplace::new(&[("k/a.yml", "kind: A\n"), ("k/b.yml", "kind: A\nv: 1\n")]);
     let set = ["set", "k", "v", "5", "--if-missing", "--create", "--where", "kind=A"];
@@ -240,6 +248,12 @@ fn if_exists_forgives_only_what_is_gone() {
         &["did you mean confq delete s.yml services.web.image --if-exists"],
     );
     stops("s.yml", "a: [1\n", &["delete", "b", "--if-exists"], &["s.yml"]);
+    stops(
+        "s.yml",
+        SHOP,
+        &["delete", "gone", "--document", "7", "--if-exists"],
+        &["there is no document 7"],
+    );
     stops(
         "s.yml",
         "a: 1\na: 2\n",
@@ -377,6 +391,24 @@ fn a_new_entry_goes_where_it_is_wanted() {
 }
 
 #[test]
+fn many_new_entries_find_their_places_at_once() {
+    let text = |line: &str| -> String {
+        let service = |number| format!("  k{number}:\n{line}    ports: [1, 2] # {number}\n");
+        (0..2000).map(service).collect()
+    };
+    let start = std::time::Instant::now();
+    let (ran, after) = change(
+        "a.yml",
+        &format!("s:\n{}", text("")),
+        &["set", "s[*].tty", "5", "--create", "--first"],
+    );
+    assert_eq!(ran.code, 0, "{}", ran.messages);
+    assert_eq!(after, format!("s:\n{}", text("    tty: 5\n")));
+    let seconds = start.elapsed().as_secs_f32();
+    assert!(seconds < 40.0, "{seconds} seconds");
+}
+
+#[test]
 fn a_place_is_only_for_something_new_beside_another_entry() {
     let text = "a: 1\nl: [1, 2]\nm: {b: 1}\n";
     for (arguments, message) in [
@@ -503,6 +535,21 @@ fn create_adds_an_item_with_its_name() {
         &["set", "containers[name=new]", "{image: x}", "--create"],
         &["needs the key name with this value"],
     );
+    // in a folder, a container of this name is not added to every object without one
+    let other = "kind: D\nc: [{name: log}]\n";
+    let place = Workplace::new(&[("k/a.yml", "kind: D\nc: [{name: web}]\n"), ("k/b.yml", other)]);
+    let set = ["set", "k", "c[name=web].tty", "true", "--create", "--where", "kind=D"];
+    place.run(&set).says(0, &["1 value in 1 file changed", "k/b.yml"]);
+    assert_eq!(place.read("k/b.yml"), other);
+    // --if-missing takes all of the new item
+    let whole = [
+        "set",
+        "containers[name=new]",
+        "{name: new, image: c}",
+        "--create",
+        "--if-missing",
+    ];
+    becomes("s.yml", SHOP, &whole, &end("  - {name: new, image: c}\n"));
     // a list of texts gets no map
     stops(
         "p.yml",
@@ -510,6 +557,15 @@ fn create_adds_an_item_with_its_name() {
         &["set", "l[name=c].x", "1", "--create"],
         &["there is nothing at l[name=c]"],
     );
+}
+
+#[test]
+fn the_list_of_changes_names_new_items() {
+    let text = "s:\n  a: {l: [{name: q}]}\n  c: {}\n";
+    let (ran, _) = change("a.yml", text, &["set", "s[*].l[name=b].v", "1", "--create"]);
+    for place in ["s.a.l[1].name", "s.c.l[0].name", "s.a.l[1].v", "s.c.l[0].v"] {
+        assert!(ran.messages.contains(place), "{}", ran.messages);
+    }
 }
 
 #[test]

@@ -20,7 +20,9 @@ impl Changing<'_> {
         let Work::Set { wanted, value, form } = work else {
             return Ok(Vec::new());
         };
-        let Some(address) = wanted.address().filter(|_| self.request.options.creates_path) else {
+        // in several files, an object without this item is another one, and nobody wants the item in all of them
+        let can_add = self.request.options.creates_path && !self.is_one_of_several;
+        let Some(address) = wanted.address().filter(|_| can_add) else {
             return Ok(Vec::new());
         };
         let mut added = Vec::new();
@@ -39,23 +41,32 @@ impl Changing<'_> {
             let mut count = Count::new(self.request);
             // no path of the call has this number
             let places = self.find(usize::MAX, &find, Some(&now), editor, &mut Seen::default(), &mut count)?;
+            let mut ways: Vec<(ReadAs, Vec<Place>)> = Vec::new();
             for (document, place) in places {
                 let Some((list, _)) = place.split_last() else { continue };
                 let Some(read_as) = way_for_new_name(&now, document, &list, (&key, &name)) else {
                     continue;
                 };
                 let path = place.join(Step::Key(key.clone()));
+                match ways.iter_mut().find(|(way, _)| *way == read_as) {
+                    Some((_, places)) => places.push((document, path)),
+                    None => ways.push((read_as, vec![(document, path)])),
+                }
+            }
+            for (read_as, places) in ways {
                 let options = SetOptions {
                     read_as,
                     creates_path: true,
                 };
-                let wrong = |problem| self.cannot_set(&now, work, &[(document, path.clone())], (document, problem));
-                let slot = match &self.request.rules.slot {
-                    Some(slot) => Some(slot.exact(&now, wanted, (document, &path)).map_err(wrong)?),
-                    None => None,
-                };
-                let path = editor.set_at(document, &path, &name, options, slot.as_ref());
-                added.push((document, path.map_err(wrong)?));
+                if let Some(slot) = &self.request.rules.slot {
+                    added.extend(self.set_at((&now, slot), work, places, &name, options, editor)?);
+                    continue;
+                }
+                let result = editor.set_in_documents(&places, &name, options).map(drop);
+                result.map_err(|problem| self.cannot_set(&now, work, &places, problem))?;
+                let after = self.tree.read_again(editor.text());
+                let exact = |(document, path): Place| (document, after.with_last_items(document, &path));
+                added.extend(places.into_iter().map(exact));
             }
         }
         Ok(added)
@@ -85,22 +96,36 @@ impl Changing<'_> {
         )))
     }
 
-    /// With `--if-missing`, only the places where nothing is yet, and the others.
+    /// With `--if-missing`, only the places where nothing is yet, and the others. What this step has `added` has only a name.
     pub(super) fn only_missing(
         &self,
-        now: &Tree,
+        (now, added): (&Tree, &[Place]),
         places: Vec<Place>,
-        value: &str,
-        options: SetOptions,
+        (value, options): (&str, SetOptions),
         editor: &Editor,
     ) -> Result<(Vec<Place>, Vec<Place>)> {
         if !self.request.rules.if_missing {
             return Ok((places, Vec::new()));
         }
+        let is_new = |step: &Step| step.as_position() == Some(Position::End);
+        let with_item = |(_, path): &&Place| path.steps().iter().any(is_new);
+        let items: Vec<Place> = places.iter().filter(with_item).cloned().collect();
+        let written = |places: &[Place]| {
+            let mut trial = editor.clone();
+            // whatever stops here also stops the change itself
+            let is_done = trial.set_in_documents(places, value, options).is_ok();
+            is_done.then(|| trial.text().to_string())
+        };
+        let all = written(&items);
+        let after = all.as_ref().map(|text| now.read_again(text));
         let (mut missing, mut there) = (Vec::new(), Vec::new());
         for (document, path) in places {
-            let is_new = |step: &Step| step.as_position() == Some(Position::End);
+            let is_only_a_name = added.iter().any(|(other, name)| {
+                let item = name.split_last().map(|(item, _)| item);
+                *other == document && item.as_ref() == Some(&path)
+            });
             let is_there = match path.steps().iter().position(is_new) {
+                _ if is_only_a_name => false,
                 None => match now.find(document, &path) {
                     Ok(_) => true,
                     Err(problem) if problem.is_missing() => false,
@@ -108,10 +133,9 @@ impl Changing<'_> {
                 },
                 Some(depth) => {
                     let list: Path = path.steps().iter().take(depth).cloned().collect();
-                    let mut trial = editor.clone();
-                    // whatever stops here also stops the change itself
-                    let is_written = trial.set(document, &path, value, options).is_ok();
-                    is_written && has_twin(now, &now.read_again(trial.text()), document, &list)
+                    after
+                        .as_ref()
+                        .is_some_and(|after| has_twin(now, after, document, &list))
                 }
             };
             if is_there { &mut there } else { &mut missing }.push((document, path));
@@ -164,7 +188,7 @@ impl Changing<'_> {
     pub(super) fn or_nothing(&self, work: &Work, found: Result<Vec<Place>>) -> Result<Vec<Place>> {
         let is_asked = self.request.rules.if_exists && matches!(work, Work::Delete { .. });
         match found {
-            Err(failure) if is_asked && can_be_gone(&failure) => {
+            Err(failure) if is_asked && can_be_gone(&failure) && !self.lacks_document(&failure) => {
                 let Some(address) = work.wanted().address() else {
                     return Err(failure);
                 };
@@ -178,6 +202,12 @@ impl Changing<'_> {
             }
             found => found,
         }
+    }
+
+    /// True if `--document` names one that is not there.
+    fn lacks_document(&self, failure: &Failure) -> bool {
+        let is_about_it = |one: &Message| one.cause.code == "no-such-document";
+        self.request.choice.has_document() && failure.messages.iter().any(is_about_it)
     }
 
     /// With `--deep`, also the maps inside of the ones that are named.
@@ -267,9 +297,12 @@ fn way_for_new_name(tree: &Tree, document: usize, list: &Path, (key, name): (&st
 fn has_twin(before: &Tree, after: &Tree, document: usize, list: &Path) -> bool {
     let items = |tree: &Tree| {
         let found = tree.find(document, list).and_then(|found| tree.resolve(found.value));
-        found
-            .map(|list| tree.children(list).collect::<Vec<_>>())
-            .unwrap_or_default()
+        match found {
+            // a single block of HCL is the only item
+            Ok(list) if tree.is_hcl() && tree.node(list).kind == Kind::Map => vec![list],
+            Ok(list) => tree.children(list).collect::<Vec<_>>(),
+            Err(_) => Vec::new(),
+        }
     };
     let (old, new) = (items(before), items(after));
     if new.len() <= old.len() {
