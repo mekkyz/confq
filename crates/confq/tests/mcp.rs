@@ -694,6 +694,40 @@ fn all_requests_are_answered_after_the_input_has_ended() {
 }
 
 #[test]
+fn settings_of_git_do_not_change_wherever_they_are() {
+    let config = "[core]\n\tbare = true\n";
+    let files = [
+        "shop.git/config",
+        ".gitconfig",
+        "home/.GITCONFIG",
+        ".gitmodules",
+        ".config/git/config",
+    ];
+    let place = Workplace::new(&files.map(|name| (name, config)));
+    place.write("shop.git/HEAD", "ref: refs/heads/main\n");
+    place.write("shop.git/objects/x", "");
+    place.write("shop.git/hooks/a.yml", "a: 1\n");
+    // only looks like one
+    place.write("web/config", "a: 1\n");
+    place.write("web/HEAD", "x\n");
+    let mut app = App::start(&place, &["--write"]);
+    let before = place.all();
+    for file in files {
+        app.call("change", &set(file, "core.fsmonitor", "\"touch x\""))
+            .fails("no settings of git");
+    }
+    app.call("change", &set("shop.git/hooks/a.yml", "a", "2"))
+        .fails("no settings of git");
+    let mut inside = App::start(&place, &["--folder", "shop.git", "--write"]);
+    inside
+        .call("change", &set("hooks/a.yml", "a", "2"))
+        .fails("no settings of git");
+    assert_eq!(place.all(), before);
+    let changed = app.call("change", &set("web/config", "a", "2"));
+    assert!(!changed.is_error, "{changed:?}");
+}
+
+#[test]
 fn it_needs_a_folder() {
     let place = Workplace::new(&[("a.yml", "a: 1\n")]);
     place.run(&["mcp"]).says(2, &["--folder is missing"]);

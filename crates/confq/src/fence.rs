@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 
 const OUTSIDE: &str = "it is outside of the folder that confq mcp was started with";
 const OF_GIT: &str = "confq mcp changes nothing in the folder .git, because git runs commands from there";
+const SETTINGS_OF_GIT: &str = "confq mcp changes no settings of git, because git runs commands that stand there";
 
 /// The real path of the folder. Without one, everything is as in a terminal.
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
@@ -46,7 +47,31 @@ pub(crate) fn check_writing(place: &Path) -> Result<()> {
     if below.components().any(is_of_git) {
         return Err(Error::other(OF_GIT));
     }
+    if is_named_for_git(&real)
+        || real
+            .ancestors()
+            .take_while(|around| around.starts_with(folder))
+            .any(is_repository)
+    {
+        return Err(Error::other(SETTINGS_OF_GIT));
+    }
     Ok(())
+}
+
+/// Such as `.gitconfig` and `~/.config/git/config`.
+fn is_named_for_git(place: &Path) -> bool {
+    const NAMES: [&str; 4] = [".gitconfig", "gitconfig", ".gitmodules", ".lfsconfig"];
+    let mut parts = place
+        .components()
+        .rev()
+        .map(|part| part.as_os_str().to_string_lossy().to_lowercase());
+    let (name, around) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+    NAMES.contains(&name.as_str()) || around == "git" && name == "config"
+}
+
+/// A folder as git makes it, whatever its name is, such as `shop.git` on a server.
+fn is_repository(folder: &Path) -> bool {
+    folder.join("HEAD").is_file() && folder.join("objects").is_dir()
 }
 
 fn is_below(folder: &Path, place: &Path) -> bool {
