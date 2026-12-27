@@ -281,7 +281,7 @@ fn wrong_use_changes_nothing() {
     let mut place = place();
     let before = place.0.all();
     for (arguments, messages) in [
-        (vec!["merge"], vec!["BASE is missing"]),
+        (vec!["merge"], vec!["this folder is in no git repository"]),
         (vec!["merge", "base.yml", "ours.yml"], vec!["THEIRS is missing"]),
         (
             vec!["merge", "-", "-", "ours.yml"],

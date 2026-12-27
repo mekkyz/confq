@@ -67,9 +67,15 @@ pub(super) enum ItemName {
     New { key: String, value: String },
 }
 
-/// The names of the items, if [`pair`](super::pairs::pair) has found some. They come from other texts, so they are no data.
+/// What [`pair`](super::pairs::pair) has found out about the items of a list. It comes from other texts, so it is no data.
 #[derive(Clone, Eq, Default, Debug)]
-pub(super) struct Known(pub(super) Option<Vec<ItemName>>);
+pub(super) enum Known {
+    #[default]
+    Nothing,
+    Names(Vec<ItemName>),
+    /// The list is one piece, because both sides changed which items there are.
+    Piece,
+}
 
 impl PartialEq for Known {
     fn eq(&self, _: &Known) -> bool {
@@ -255,10 +261,14 @@ impl Data {
         else {
             return None;
         };
-        known.0.clone().or_else(|| {
-            let names = names(items, "name")?;
-            Some(names.into_iter().map(|name| ItemName::Name(name.into())).collect())
-        })
+        match known {
+            Known::Nothing => {
+                let names = names(items, "name")?;
+                Some(names.into_iter().map(|name| ItemName::Name(name.into())).collect())
+            }
+            Known::Names(names) => Some(names.clone()),
+            Known::Piece => None,
+        }
     }
 
     /// The items of a list, and their names.
@@ -323,7 +333,12 @@ impl Data {
     pub(super) fn is_open(&self) -> bool {
         match self {
             Data::Text { .. } | Data::Unclear => false,
-            Data::List { tag, items, known } => tag.is_none() && (known.0.is_some() || names(items, "name").is_some()),
+            Data::List { tag, items, known } => match known {
+                _ if tag.is_some() => false,
+                Known::Nothing => names(items, "name").is_some(),
+                Known::Names(_) => true,
+                Known::Piece => false,
+            },
             Data::Map { tag, entries, .. } => tag.is_none() && !entries.is_empty(),
         }
     }

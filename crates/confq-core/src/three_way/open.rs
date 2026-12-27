@@ -4,6 +4,7 @@
 //! its proof are the usual ones.
 
 use super::edits::{DEEPEST, Entry, Name, Version, starts_below};
+use super::same;
 use crate::address::Address;
 use crate::path::{Step, Typed};
 use crate::tree::{Kind, NodeId};
@@ -18,6 +19,8 @@ pub struct OpenPlace {
     pub place: Address,
     /// True if only its comment is open: the lines directly above its key, or what stands behind the key of a block.
     pub is_comment: bool,
+    /// True for a list to which both sides only added items, so [`Side::Both`] can be chosen for it.
+    pub can_take_both: bool,
     /// Where it is in the base, in ours and in theirs. An item of a list can have another number there than in `place`, which counts
     /// the items of the base.
     pub places: [Address; 3],
@@ -57,6 +60,22 @@ fn find_places(versions: [&Version; 3], with_all: bool) -> Option<Vec<Open>> {
     finder
         .compare([base, ours, theirs], [0; 3], &Default::default())
         .then_some(finder.found)
+}
+
+/// Ours and theirs with the new items of both at the places with this choice. `None` if one of these is no list where both sides only
+/// added items.
+pub(super) fn settle_both(versions: [&Version; 3], places: &[&Open]) -> Option<[String; 2]> {
+    let [_, ours, theirs] = versions;
+    let mut changes: [Vec<(Range<usize>, Vec<&str>)>; 2] = Default::default();
+    for open in places {
+        let lines = same::items_of_both(versions, open)?;
+        let [_, one, two] = open.lines.clone();
+        let [our_changes, their_changes] = &mut changes;
+        our_changes.push((one?, lines.clone()));
+        their_changes.push((two?, lines));
+    }
+    let [our_changes, their_changes] = changes;
+    Some([ours.with(our_changes)?, theirs.with(their_changes)?])
 }
 
 /// The three texts after a choice for each place. `None` if the first key behind a dash would have to go.

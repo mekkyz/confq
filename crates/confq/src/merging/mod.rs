@@ -8,7 +8,7 @@ mod unmerged;
 
 pub(crate) use choices::{Choices, Solved, merge_with_choices, shown_place};
 pub(crate) use setup::{Report, Scope, file_with_lines, install, is_installed, uninstall};
-pub(crate) use unmerged::{State, state_of, unmerged_versions};
+pub(crate) use unmerged::{State, state_of, unmerged_files, unmerged_versions};
 
 use crate::editor::PrivateFile;
 use crate::input::language_of;

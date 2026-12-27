@@ -2542,7 +2542,14 @@ b: 1
 -> theirs
 a: 1
 c: 1
--> like git: the base has no data
+-> merged
+a: 1
+b: 1
+c: 1
+-> merged the other way round
+a: 1
+c: 1
+b: 1
 === one side empties the file, the other one changes it
 a: 1
 b: 1

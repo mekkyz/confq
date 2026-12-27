@@ -1,6 +1,6 @@
 //! `confq merge`: two changed versions of a file into one, by hand or for git.
 
-use super::merge_open::{Listing, choices, run_unmerged};
+use super::merge_open::{Listing, choices, run_all, run_unmerged};
 use super::{Entry, Group, dry_run, file_word, json_format, language, option, switch, wants_json};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
@@ -34,7 +34,11 @@ In the middle of a git conflict, give it only the file. confq looks at the
 entries and takes the changes of both sides, if it can prove that they do not
 touch each other. Otherwise it names the places where both sides changed the
 same, and writes nothing until --ours PATH or --theirs PATH says what to take for
-each of them. In a rebase, theirs is your own commit.
+each of them. --both PATH is for a list to which both sides only added items. In
+a rebase, theirs is your own commit.
+
+Without a file, it does this for every file with a conflict that it can read,
+and lists what is open in each of them.
 
 With three files, BASE is the version that OURS and THEIRS come from. The result
 goes to standard output, with the marks of git (<<<<<<<) if a conflict is left.
@@ -47,8 +51,9 @@ In JSON, each entry has to be on a line of its own. The comments stay.
 --json also *.json and *.jsonc, with --global in all of yours. Your own rules in
 .gitattributes still count. Every line that changes is shown, and --uninstall
 takes the settings back.",
-    usage: "FILE [--ours PATH]... [--theirs PATH]...\nBASE OURS THEIRS [-o FILE]\n--install [--json] | --uninstall [--global]",
+    usage: "[--dry-run]\nFILE [--ours PATH]... [--theirs PATH]... [--both PATH]...\nBASE OURS THEIRS [-o FILE]\n--install [--json] | --uninstall [--global]",
     examples: "
+  confq merge
   confq merge compose.yml
   confq merge compose.yml --theirs services.web.image --ours services.db
   confq merge base.yml ours.yml theirs.yml -o ours.yml
@@ -85,6 +90,11 @@ fn define(command: Command) -> Command {
                 .long("theirs")
                 .action(ArgAction::Append),
         )
+        .arg(
+            option("take-both", "PATH", "Take the new items of both for a list")
+                .long("both")
+                .action(ArgAction::Append),
+        )
         .arg(json_format("How to show the open places"))
         .arg(language())
         .arg(switch("install", "Let git merge YAML files with confq"))
@@ -116,8 +126,10 @@ fn run(call: &Call) -> Result<Answer> {
     if call.has("global") {
         return Err(Failure::wrong_use("--global needs --install or --uninstall"));
     }
-    if let (Some(file), None) = (call.value("base"), call.value("ours")) {
-        return run_unmerged(call, &file);
+    match (call.value("base"), call.value("ours")) {
+        (Some(file), None) => return run_unmerged(call, &file),
+        (None, _) => return run_all(call),
+        _ => {}
     }
     let (has_json, is_trial, choices) = (wants_json(call)?, call.has("dry-run"), choices(call)?);
     let [base, ours, theirs] =

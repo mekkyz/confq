@@ -448,3 +448,89 @@ fn the_merge_of_two_common_versions_is_left_to_git() {
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "called\n");
     assert!(place.0.read("f.yml").contains("\na: 3\n=======\na: 2\n"));
 }
+
+/// A repository in the middle of a merge, with a conflict in each of these files. A version of `None` is no file.
+fn stopped_with(files: &[(&str, [Option<&str>; 3])]) -> Place {
+    let place = Place::new(&[]);
+    place.git(&["init", "-q", "-b", "main"]).says(0, &[]);
+    place.git(&["config", "core.autocrlf", "false"]).says(0, &[]);
+    let write = |version: usize| {
+        for (name, versions) in files {
+            match versions[version] {
+                Some(text) => place.0.write(name, text),
+                None => drop(std::fs::remove_file(place.0.path(name))),
+            }
+        }
+        place.0.write("version", &version.to_string());
+        place.commit(&version.to_string());
+    };
+    write(0);
+    place.git(&["checkout", "-q", "-b", "other"]).says(0, &[]);
+    write(2);
+    place.git(&["checkout", "-q", "main"]).says(0, &[]);
+    write(1);
+    place.git(&["merge", "other"]).says(1, &[]);
+    place.0.write("version", "3");
+    place.git(&["add", "version"]).says(0, &[]);
+    place
+}
+
+#[test]
+fn without_a_name_all_files_with_a_conflict_are_solved() {
+    let files = [
+        (
+            "k8s/a.yml",
+            [Some("a: 1\nb: 1\n"), Some("a: 2\nb: 1\n"), Some("a: 1\nb: 2\n")],
+        ),
+        ("b.yml", [Some("x: 1\n"), Some("x: 2\n"), Some("x: 3\n")]),
+        ("gone.yml", [Some("x: 1\n"), None, Some("x: 3\n")]),
+        ("text.md", [Some("one\n"), Some("two\n"), Some("three\n")]),
+        ("new.yml", [None, Some("v: 1\na: 1\n"), Some("v: 1\nb: 1\n")]),
+        ("fixed.yml", [Some("x: 1\n"), Some("x: 2\n"), Some("x: 3\n")]),
+    ];
+    let place = stopped_with(&files);
+    place.0.write("fixed.yml", "x: 4\n");
+    let before = place.0.all();
+    let told = [
+        "a.yml: solved a conflict of git",
+        "../new.yml: solved a conflict of git",
+        "../gone.yml is gone in ours",
+        "../b.yml: both sides changed 1 place in different ways",
+        "../fixed.yml: no mark of a conflict is left in it",
+    ];
+    let run = |more: &[&str]| {
+        let arguments = [&["merge"], more].concat();
+        let mut command = place.0.command(&arguments);
+        place
+            .0
+            .finish(command.current_dir(place.0.path("k8s")).output().unwrap())
+    };
+    let ran = run(&["--dry-run"]);
+    ran.says(1, &[&told[..], &["3 files would be solved, 3 files left"]].concat());
+    assert!(ran.output.contains("  theirs    1 | x: 3\n"), "{}", ran.output);
+    let ran = run(&["-n", "--format", "json"]);
+    ran.says(1, &[]);
+    for part in [
+        "{\n  \"files\": [\n    {\"file\": \"../b.yml\", \"written\": false, \"open\": [{\"file\": \"../b.yml\", \"path\": \"x\",",
+        "{\"file\": \"../gone.yml\", \"written\": false, \"open\": [], \"reason\": \"../gone.yml is gone in ours\", \"changes\": []}",
+        "\"changes\": [{\"place\": \"a\", \"by\": \"ours\"}, {\"place\": \"b\", \"by\": \"theirs\"}]}",
+    ] {
+        assert!(ran.output.contains(part), "{part} is not in {}", ran.output);
+    }
+    assert_eq!(place.0.all(), before);
+
+    run(&[]).expect(
+        1,
+        "x: line 1 of ours, line 1 of theirs\n",
+        &["3 files solved, 3 files left"],
+    );
+    assert_eq!(place.0.read("k8s/a.yml"), "a: 2\nb: 2\n");
+    assert_eq!(place.0.read("new.yml"), "v: 1\na: 1\nb: 1\n");
+    assert!(place.0.read("b.yml").contains("<<<<<<<"));
+    run(&["--ours", "x"]).expect(2, "", &["--ours needs the name of the file"]);
+    run(&["-o", "x"]).expect(2, "", &["-o needs the name of the file"]);
+
+    place.git(&["checkout", "--ours", "b.yml", "text.md"]).says(0, &[]);
+    place.git(&["add", "-A"]).says(0, &[]);
+    run(&[]).expect(0, "", &["git has no conflict in this repository"]);
+}

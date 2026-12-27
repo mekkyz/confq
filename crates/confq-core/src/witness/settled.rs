@@ -182,32 +182,131 @@ pub(crate) fn check_base([base, ours, theirs]: [&str; 3], new: &str) -> Result<(
     check_removed([b, o, t], &names)
 }
 
+/// `new` is ours and theirs after both got the items of the other one. Only one list may be another one, with all old items and with
+/// each new one once, in the order of its side.
+pub(crate) fn check_added([base, ours, theirs]: [&str; 3], new: [&str; 2]) -> Result<(), Doubt> {
+    for (old, new) in [ours, theirs].into_iter().zip(new) {
+        let mut texts = each([base, ours, theirs, new].map(Text::with_data))?;
+        pair(texts.each_mut().map(|text| &mut text.documents));
+        let mut old = Text::with_data(old)?;
+        let mut again = [base, ours, theirs].map(Text::with_data).into_iter().flatten();
+        if let (Some(mut base), Some(mut ours), Some(mut theirs)) = (again.next(), again.next(), again.next()) {
+            pair([
+                &mut base.documents,
+                &mut ours.documents,
+                &mut theirs.documents,
+                &mut old.documents,
+            ]);
+        }
+        let mut names = Names::default();
+        let [base, ours, theirs, new] = texts.each_ref();
+        let mut tables = |text| Tables::of(text, false, true, &mut names);
+        let [b, o, t, n, old] = [
+            tables(base)?,
+            tables(ours)?,
+            tables(theirs)?,
+            tables(new)?,
+            tables(&old)?,
+        ];
+        for place in names.all() {
+            let is_same = old.values.get(&place) == n.values.get(&place)
+                && old.lines.get(&place) == n.lines.get(&place)
+                && old.above.get(&place) == n.above.get(&place);
+            if !is_same && !has_added([&b, &o, &t, &n], place) {
+                return Err(Doubt::new(format!(
+                    "both sides can only be taken for a list where each one only added items, and {} is not like that",
+                    names.show(place)
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// True if the last text has the items of all three at this place.
+fn has_added(tables: [&Tables; 4], place: Place) -> bool {
+    let [
+        Some((_, base)),
+        Some((head, ours)),
+        Some((other_head, theirs)),
+        Some((new_head, new)),
+    ] = tables.map(|tables| parts(tables, place))
+    else {
+        return false;
+    };
+    let is_inside = |items: &[String]| {
+        let mut all = new.iter();
+        items.iter().all(|item| all.any(|other| other == item))
+    };
+    let is_list = tables.iter().skip(1).all(|tables| {
+        let value = tables.values.get(&place);
+        matches!(value, Some(Value::Whole(Data::List { .. })))
+    });
+    let counts = count_each([base.iter(), ours.iter(), theirs.iter(), new.iter()]);
+    let is_right = |[base, ours, theirs, new]: &[usize; 4]| base <= ours && base <= theirs && new == ours.max(theirs);
+    is_list
+        && head == other_head
+        && head == new_head
+        && counts.values().all(is_right)
+        && [&base, &ours, &theirs].into_iter().all(|items| is_inside(items))
+        && !has_same_name(tables, place)
+}
+
+/// True if both sides added an item with the same name, and these are not the same.
+fn has_same_name([base, ours, theirs, _]: [&Tables; 4], place: Place) -> bool {
+    let new = |tables: &Tables| -> HashMap<(String, String), Data> {
+        let old: HashSet<_> = items_of(base, place).collect();
+        let new = items_of(tables, place).filter(|item| !old.contains(item));
+        let named = new.filter_map(|item| {
+            let (key, name) = item.about(&["name", "id"])?;
+            ["name", "id"]
+                .contains(&key)
+                .then(|| ((key.into(), name.into()), item.clone()))
+        });
+        named.collect()
+    };
+    let (ours, theirs) = (new(ours), new(theirs));
+    ours.iter()
+        .any(|(name, item)| theirs.get(name).is_some_and(|other| other != item))
+}
+
+fn items_of<'a>(tables: &Tables<'a>, place: Place) -> impl Iterator<Item = &'a Data> {
+    let items = match tables.values.get(&place) {
+        Some(Value::Whole(data)) => data.items(),
+        _ => &[],
+    };
+    items.iter()
+}
+
+/// The lines in front of the items of a list or of a text over several lines, and the ones of each item. Nothing if it is not there.
+fn parts(tables: &Tables<'_>, place: Place) -> Option<(Vec<String>, Vec<String>)> {
+    let Some(lines) = tables.lines.get(&place) else {
+        return Some(Default::default());
+    };
+    let Value::Whole(data) = tables.values.get(&place)? else {
+        return None;
+    };
+    let items = tables.items.iter().filter(|((around, _), _)| *around == place);
+    let items: Vec<String> = match data {
+        Data::List { .. } => items.map(|(_, lines)| lines.join("\n")).collect(),
+        Data::Text { value, .. } if value.contains('\n') => {
+            let count = lines
+                .len()
+                .checked_sub(value.trim_end_matches('\n').split('\n').count())?;
+            lines.iter().skip(count).map(ToString::to_string).collect()
+        }
+        _ => return None,
+    };
+    let count: usize = items.iter().map(|item| item.split('\n').count()).sum();
+    let head = lines.get(..lines.len().checked_sub(count)?)?;
+    Some((head.iter().map(ToString::to_string).collect(), items))
+}
+
 /// True if the other side has every item or line that this one added, none that it took out, and the same order.
 fn has_all(base: &Tables, side: &Tables, other: &Tables, place: Place) -> bool {
-    let parts = |tables: &Tables<'_>| -> Option<(Vec<String>, Vec<String>)> {
-        let Some(lines) = tables.lines.get(&place) else {
-            return Some(Default::default());
-        };
-        let data = match tables.values.get(&place)? {
-            Value::Whole(data) => *data,
-            _ => return None,
-        };
-        let items = tables.items.iter().filter(|((around, _), _)| *around == place);
-        let items: Vec<String> = match data {
-            Data::List { .. } => items.map(|(_, lines)| lines.join("\n")).collect(),
-            Data::Text { value, .. } if value.contains('\n') => {
-                let count = lines
-                    .len()
-                    .checked_sub(value.trim_end_matches('\n').split('\n').count())?;
-                lines.iter().skip(count).map(ToString::to_string).collect()
-            }
-            _ => return None,
-        };
-        let count: usize = items.iter().map(|item| item.split('\n').count()).sum();
-        let head = lines.get(..lines.len().checked_sub(count)?)?;
-        Some((head.iter().map(ToString::to_string).collect(), items))
-    };
-    let [Some((_, old)), Some((head, own)), Some((other_head, more))] = [base, side, other].map(parts) else {
+    let [Some((_, old)), Some((head, own)), Some((other_head, more))] =
+        [base, side, other].map(|tables| parts(tables, place))
+    else {
         return false;
     };
     let counts = count_each([old.iter(), own.iter(), more.iter()]);

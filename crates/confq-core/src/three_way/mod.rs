@@ -60,7 +60,12 @@ fn merge_blocks(texts: [&str; 3], is_json: bool) -> Result<Merged> {
         Err(problem) => problem,
     };
     // the first reason is about the texts that somebody has seen
-    let mut reason = first;
+    let is_new = texts[0].trim().is_empty() && texts.iter().skip(1).all(|text| !text.trim().is_empty());
+    let mut reason = if is_new {
+        refuse("both sides added the file with different entries")
+    } else {
+        first
+    };
     for settled in Settled::all(texts) {
         match merge_settled(texts, &settled, is_json) {
             Ok(merged) => return Ok(merged),
@@ -209,25 +214,35 @@ fn as_json(merged: Merged, base: &Block, json: Json) -> Result<Merged> {
 pub fn open_places(base: &str, ours: &str, theirs: &str, json: Json) -> Result<Vec<OpenPlace>> {
     let texts = [base, ours, theirs];
     check_length(texts)?;
-    let find = |texts: [&str; 3]| find_open(Version::all(Settled::of(texts)?.texts(), true)?.each_ref());
-    let places = if are_json(texts, json) {
-        find(blocks(texts, json)?.each_ref().map(|block| block.text.as_str()))?
+    if are_json(texts, json) {
+        find_places(blocks(texts, json)?.each_ref().map(|block| block.text.as_str()))
     } else {
-        find(texts)?
-    };
+        find_places(texts)
+    }
+}
+
+fn find_places(texts: [&str; 3]) -> Result<Vec<OpenPlace>> {
+    let settled = Settled::of(texts)?;
+    let versions = Version::all(settled.texts(), true)?;
     let mut found: Vec<OpenPlace> = Vec::new();
-    for Open {
-        place,
-        is_comment,
-        places,
-        ..
-    } in places
-    {
+    for open in find_open(versions.each_ref())? {
+        let can_take_both = open::settle_both(versions.each_ref(), &[&open])
+            .is_some_and(|new| witness::check_added(settled.texts(), new.each_ref().map(String::as_str)).is_ok());
+        let Open {
+            place,
+            is_comment,
+            places,
+            ..
+        } = open;
         match found.iter_mut().find(|known| known.place == place) {
-            Some(known) => known.is_comment &= is_comment,
+            Some(known) => {
+                known.is_comment &= is_comment;
+                known.can_take_both = false;
+            }
             None => found.push(OpenPlace {
                 place,
                 is_comment,
+                can_take_both,
                 places,
             }),
         }
@@ -263,21 +278,21 @@ pub fn merge_with(
     check_length(texts)?;
     let merged = if are_json(texts, json) {
         let [base, ours, theirs] = blocks(texts, json)?;
-        let merged = merge_chosen([&base.text, &ours.text, &theirs.text], true, side_of);
+        let merged = merge_chosen([&base.text, &ours.text, &theirs.text], true, &side_of);
         merged.and_then(|merged| as_json(merged, &base, json))
     } else {
-        merge_chosen(texts, false, side_of)
+        merge_chosen(texts, false, &side_of)
     };
     // the lines are the ones of texts that nobody has seen
     merged.map_err(|problem| refuse(problem.message.split(" (line").next().unwrap_or_default()))
 }
 
-fn merge_chosen(texts: [&str; 3], is_json: bool, side_of: impl Fn(&Address) -> Side) -> Result<Merged> {
+fn merge_chosen(texts: [&str; 3], is_json: bool, side_of: &dyn Fn(&Address) -> Side) -> Result<Merged> {
     let mut reason = None;
     for settled in Settled::all(texts) {
         let versions = Version::all(settled.texts(), true)?;
         let places = find_open(versions.each_ref())?;
-        match merge_places(versions.each_ref(), &places, is_json, &side_of) {
+        match merge_places(versions.each_ref(), &places, is_json, side_of) {
             Ok(merged) => return Ok(merged),
             Err(problem) => reason = reason.or(Some(problem)),
         }
@@ -289,12 +304,42 @@ fn merge_places(
     versions: [&Version; 3],
     places: &[Open],
     is_json: bool,
-    side_of: impl Fn(&Address) -> Side,
+    side_of: &dyn Fn(&Address) -> Side,
 ) -> Result<Merged> {
     let sides: Vec<_> = places.iter().map(|open| side_of(&open.place)).collect();
+    let both = places.iter().zip(&sides).filter(|(_, side)| **side == Side::Both);
+    let both: Vec<_> = both.map(|(open, _)| open).collect();
+    if let Some(first) = both.first() {
+        return merge_items(versions, &both, is_json, side_of).ok_or_else(|| {
+            let is_other = |open: &&&Open| open::settle_both(versions, &[*open]).is_none();
+            let place = &both.iter().find(is_other).unwrap_or(first).place;
+            refuse(format!(
+                "both sides can only be taken for a list where each one only added items, and {place} is not like that"
+            ))
+        })?;
+    }
     let texts = open::settle(versions, places, &sides);
     let texts = texts.ok_or_else(|| refuse("the first key of an item cannot be taken from one side"))?;
     merge_blocks(texts.each_ref().map(String::as_str), is_json)
+}
+
+/// Puts the new items of both sides into these lists, and merges the rest. `None` if one of them is another change.
+fn merge_items(
+    versions: [&Version; 3],
+    places: &[&Open],
+    is_json: bool,
+    side_of: &dyn Fn(&Address) -> Side,
+) -> Option<Result<Merged>> {
+    let [base, ours, theirs] = versions.map(|version| version.text);
+    let new = open::settle_both(versions, places)?;
+    witness::check_added([base, ours, theirs], new.each_ref().map(String::as_str)).ok()?;
+    let [ours, theirs] = &new;
+    let side_of = |place: &Address| match side_of(place) {
+        // the list is the same on both sides now
+        Side::Both if places.iter().any(|open| open.place == *place) => Side::Ours,
+        side => side,
+    };
+    Some(merge_chosen([base, ours, theirs], is_json, &side_of))
 }
 
 /// A text with all changes that can be joined, and with marks around the places that `side_of` gives no side.
@@ -347,7 +392,7 @@ fn mark(
         }
         let with = |missing: Side| {
             let side_of = |place: &Address| side_of(place).unwrap_or(missing);
-            merge_places(versions.each_ref(), &places, json.is_some(), side_of).map(|merged| merged.text)
+            merge_places(versions.each_ref(), &places, json.is_some(), &side_of).map(|merged| merged.text)
         };
         let merged = with(Side::Ours).and_then(|ours| Ok([ours, with(Side::Theirs)?]));
         let [ours, theirs] = match merged {
