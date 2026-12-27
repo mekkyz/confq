@@ -154,7 +154,7 @@ impl Tree<'_> {
     }
 
     /// How many comments stand directly above this line, without an empty line between them.
-    fn count_above(&self, first: usize, mut line: usize) -> usize {
+    pub(crate) fn count_above(&self, first: usize, mut line: usize) -> usize {
         let above = self.all_comments().get(..first).unwrap_or_default();
         // in YAML, a comment that is deeper belongs to the entry above
         let column = above

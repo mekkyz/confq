@@ -136,7 +136,14 @@ impl Operation<'_> {
         let mut place = self.place.clone();
         for other in later {
             let is_lost = match other.action {
-                Action::Add(_) | Action::Rename(_) | Action::Sort | Action::Move(_) => false,
+                // a patch has none of the last three
+                Action::Add(_)
+                | Action::Rename(_)
+                | Action::Sort
+                | Action::Move(_)
+                | Action::Comment
+                | Action::SwitchOff
+                | Action::SwitchOn => false,
                 Action::Replace(_) => other.is_around(&place),
                 Action::Delete => other.is_around(&place) || !is_removed && other.place == place,
             };
