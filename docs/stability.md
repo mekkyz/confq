@@ -35,6 +35,12 @@ It may also write a changed value in another form, such as `|`, `>` or quotes. W
 
 A bug that damages or loses data is fixed right away, even if somebody relies on it.
 
+Version 1.8 changed two things that a script can notice:
+
+- In TOML and HCL, quotes around a new value in place of a text are no longer written into it, as in `'"1.5.0"'`. `--text` keeps them.
+- `set --tag` also changes images that are a map, such as `repository` and `tag` in the values of Helm. Before, it left them out without a
+  word.
+
 Before something is removed, a minor version says on standard error what to use instead, and the [changelog](../CHANGELOG.md) lists it
 under "Deprecated". It keeps working until the next major version.
 
