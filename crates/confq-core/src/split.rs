@@ -949,6 +949,13 @@ mod tests {
                 "line 1 and line 2 give the same file a.yml",
             ),
             (
+                "a key without a name",
+                "\"\":\n  a: 1\nb: 2\n",
+                None,
+                options,
+                "the key \"\" gives no usable file name",
+            ),
+            (
                 "name with a line break",
                 "a: 1\n\"b\\nc\": 2\n",
                 None,

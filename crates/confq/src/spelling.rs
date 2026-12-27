@@ -12,6 +12,7 @@ use confq_core::suggest::{
     address_without_slips, address_without_typing_mistakes, closest_address, corrected_alike, from_other_tools,
     needs_language, with_forgotten_star, with_star_for_any_depth,
 };
+use confq_core::with_double_quotes;
 use confq_core::{Address, Kind, Path, Step, Tree, json, parse};
 
 /// A path or a condition on the command line.
@@ -198,6 +199,10 @@ pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> 
         }
         call.did_you_mean(&format!("{typed}{end}"), &format!("{right}{end}"))
     };
+    let in_double = with_double_quotes(typed);
+    if let Some(right) = in_double.parse().ok().filter(|_| in_double != typed) {
+        return Err(failure.tip(tip(&right)));
+    }
     let with_dot = with_quoted_dot(typed);
     // the whole file
     let other = from_other_tools(typed).or_else(|| (typed == ".").then(Address::default));

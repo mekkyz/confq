@@ -116,7 +116,7 @@ impl PartFormat {
     /// `None` if the key gives no usable name, such as an empty one.
     pub(crate) fn file_name(self, key: &str, is_text: bool) -> Option<String> {
         if self == PartFormat::Yaml {
-            return Some(file_name(key, is_text));
+            return (!key.is_empty()).then(|| file_name(key, is_text));
         }
         let last = key.rsplit('/').next().unwrap_or(key);
         let name = clean(key);

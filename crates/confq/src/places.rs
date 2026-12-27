@@ -6,6 +6,7 @@ use crate::failure::{Cause, Failure, Result};
 use crate::files::read_content;
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
 use crate::language::{is_toml_name, telling_name};
+use crate::output::say_note;
 use crate::spelling::{
     Word, as_condition, corrected_everywhere, has_entries, instead_of, no_language, read_path, with_other_start,
 };
@@ -126,6 +127,38 @@ pub(crate) fn with_quotes_for(file: &str, typed: &str) -> String {
         with_list_names(typed)
     } else {
         typed.to_string()
+    }
+}
+
+/// The path with `"` in place of `'` if it leads to a value then, or to a map that can get one.
+fn in_double_quotes(tree: &Tree, document: usize, typed: &str) -> Option<Address> {
+    let right = with_double_quotes(typed);
+    let address: Address = right.parse().ok().filter(|_| right != typed)?;
+    let has_map = || {
+        let path: Path = right.parse().ok()?;
+        let (around, _) = path.split_last()?;
+        tree.find(document, &around).ok().filter(|_| !around.is_empty())
+    };
+    (has_entries(tree, document, &address) || has_map().is_some()).then_some(address)
+}
+
+/// Quotes make a key of `1`, but a list has no keys, so `ports."1"` is its second item.
+fn say_number_in_quotes(typed: &str, path: &Path) {
+    let is_item = |digits: &&str| {
+        let number = digits
+            .parse()
+            .ok()
+            .filter(|_| digits.bytes().all(|byte| byte.is_ascii_digit()));
+        let is_whole_key = typed
+            .split('.')
+            .any(|key| key.split('[').next() == Some(&format!("\"{digits}\"")));
+        is_whole_key && number.is_some_and(|number| path.steps().contains(&Step::Index(number)))
+    };
+    let mut quoted = typed.split('"').skip(1).step_by(2);
+    if let Some(digits) = quoted.find(is_item) {
+        say_note(format!(
+            "\"{digits}\" in the path is the item [{digits}], because this is a list and has no keys"
+        ));
     }
 }
 
@@ -540,7 +573,11 @@ impl Choice {
         let wrong = |problem| self.explain(call, source, tree, wanted, problem);
         let document = self.document.as_deref();
         let (typed, found) = match wanted {
-            Wanted::Path { address, .. } => return tree.choose(address, document).map_err(wrong),
+            Wanted::Path { address, typed } => {
+                let found = tree.choose(address, document).map_err(wrong)?;
+                say_number_in_quotes(typed, &found.1);
+                return Ok(found);
+            }
             Wanted::Line {
                 typed,
                 line,
@@ -762,6 +799,12 @@ impl Choice {
             return Failure::from(Problem { hint, ..problem }).in_file(name);
         }
         let similar = match wanted {
+            Wanted::Path { typed, .. }
+                if problem.is_missing()
+                    && let Some(right) = in_double_quotes(tree, self.document_of(tree, &Address::default()), typed) =>
+            {
+                vec![instead_of(call, typed, &right)]
+            }
             Wanted::Path { typed, .. }
                 if problem.is_missing()
                     && let Some(right) = from_other_tools(typed)

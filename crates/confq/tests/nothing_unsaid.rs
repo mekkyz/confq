@@ -122,7 +122,7 @@ fn a_note_names_the_comments_that_go_with_an_old_value() {
 
 #[test]
 fn a_comment_that_sounds_like_another_note_is_named_too() {
-    let text = "x:\n  a: 1\n  b: 2\n  # c is a new key\n\n  c: 3\n";
+    let text = "x:\n  a: 1\n  b: 2\n    # c is a new key\n\n  c: 3\n";
     let place = Workplace::new(&[("f.yml", text)]);
     let note = "note: f.yml: line 4: the comment below x.b goes with it: # c is a new key\n";
     place.run(&["delete", "f.yml", "[*].b"]).says(0, &[note]);
@@ -332,5 +332,66 @@ db: {password: shop, users: [{name: shop}], keys: {shop: shop}}
                 assert!(!ran.messages.contains(secret), "{path} {}", ran.messages);
             }
         }
+    }
+}
+
+/// A sentence above an empty line is the heading of what follows, and a line of a file is a switched-off entry.
+#[test]
+fn a_heading_below_a_deleted_entry_stays() {
+    let place = Workplace::new(&[("f.yml", "")]);
+    for (file, text, path, expected) in [
+        (
+            "f.yml",
+            "a: 1\n# Settings for the database\n\nb: 2\n",
+            "a",
+            "# Settings for the database\n\nb: 2\n",
+        ),
+        (
+            "f.yml",
+            "l:\n  - a\n  # --- all others ---\n  # port 80 is open here\n\n  - b\n",
+            "l[0]",
+            "l:\n  # --- all others ---\n  # port 80 is open here\n\n  - b\n",
+        ),
+        (
+            "f.toml",
+            "[a]\nx = 1\n# Settings for the database\n\n[b]\ny = 1\n",
+            "a",
+            "# Settings for the database\n\n[b]\ny = 1\n",
+        ),
+    ] {
+        place.write(file, text);
+        let ran = place.run(&["delete", file, path]);
+        ran.says(0, &[]);
+        assert!(!ran.messages.contains("note"), "{}", ran.messages);
+        assert_eq!(place.read(file), expected);
+    }
+    for (file, text) in [
+        ("f.yml", "a: 1\n# old: 2\n\nb: 2\n"),
+        ("f.yml", "a: 1\n# the old one:\n# old: 2\n\nb: 2\n"),
+        ("f.yml", "b: 2\na: 1\n# Words about the last one\n"),
+        ("f.toml", "[a]\nx = 1\n# y = 2\n\n[b]\ny = 1\n"),
+    ] {
+        place.write(file, text);
+        place
+            .run(&["delete", file, "a"])
+            .says(0, &["the comment below a goes with it"]);
+        assert!(!place.read(file).contains('#'), "{}", place.read(file));
+    }
+}
+
+#[test]
+fn a_value_in_place_of_an_alias_is_named() {
+    let text = "a: &x 1\nb: *x\nc: *x\n";
+    let place = Workplace::new(&[("f.yml", text)]);
+    let note = "note: f.yml: line 2: the new value takes the place of the alias *x\n";
+    place.run(&["set", "f.yml", "b", "2"]).expect(0, "", &[note]);
+    assert_eq!(place.read("f.yml"), text.replacen("*x", "2", 1));
+    // the aliases stay here
+    for arguments in [["[*]", "5"], ["c", "*x"]] {
+        place.write("f.yml", text);
+        let ran = place.run(&[&["set", "f.yml", "--yaml"], &arguments[..]].concat());
+        ran.says(0, &[]);
+        assert!(!ran.messages.contains("takes the place"), "{}", ran.messages);
+        assert!(place.read("f.yml").ends_with("c: *x\n"));
     }
 }

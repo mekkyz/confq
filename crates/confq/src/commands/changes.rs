@@ -311,7 +311,9 @@ pub(super) struct After {
 }
 
 impl After {
-    pub(super) fn new(source: &Source, tree: &Tree, changed: Changed) -> Result<After> {
+    pub(super) fn new(source: &Source, tree: &Tree, mut changed: Changed) -> Result<After> {
+        let replaced = replaced_aliases(tree, &changed.changes);
+        changed.notes.extend(replaced);
         Ok(After {
             warnings: warnings_of(tree, &changed),
             text: source.with_yaml(&changed.text)?,
@@ -322,6 +324,25 @@ impl After {
             names: String::new(),
         })
     }
+}
+
+/// The other places with this anchor stay together, and this one changes alone from now on.
+fn replaced_aliases(tree: &Tree, changes: &[Change]) -> Vec<Note> {
+    if !tree.text().contains('*') {
+        return Vec::new();
+    }
+    let note = |change: &Change| {
+        let Action::Replace(new) = &change.action else {
+            return None;
+        };
+        let old = tree.find(change.document, &change.path).ok()?.value;
+        if tree.node(old).kind != Kind::Alias || new.starts_with('*') {
+            return None;
+        }
+        let message = format!("the new value takes the place of the alias *{}", tree.alias(old));
+        Some(Note::new(message).at(tree.place(tree.node(old).span.start)))
+    };
+    changes.iter().filter_map(note).collect()
 }
 
 /// Saves the new text, prints it for standard input, or only shows what would change.

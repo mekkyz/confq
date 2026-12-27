@@ -110,7 +110,12 @@ pub(crate) fn explain(call: &Call, name: &str, error: &Error) -> Failure {
         );
         return Failure::new(format!("{shown} is a folder")).tip(paths);
     }
+    let is_link = || std::fs::symlink_metadata(name).is_ok_and(|found| found.file_type().is_symlink());
     match error.kind() {
+        ErrorKind::NotFound if fence::is_open(Path::new(name)) && is_link() => {
+            let message = format!("{shown} is a symbolic link that leads to nothing");
+            Failure::new(message).tip(format!("ls -l {} shows where it leads", shell_word(name)))
+        }
         ErrorKind::NotFound => {
             let failure = Failure::new(format!("there is no file {shown}"));
             let language = Language::of_name(name);

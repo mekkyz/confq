@@ -181,3 +181,48 @@ fn a_wrong_file_or_document_has_a_way_on() {
         ],
     );
 }
+
+#[test]
+fn a_key_in_single_quotes_gets_a_tip() {
+    let place = Workplace::new(&[("a.yml", "a b:\n  c.d: 1\n"), ("a.toml", "[\"a b\"]\n\"c.d\" = 1\n")]);
+    place.run(&["get", "a.toml", "'a b'.'c.d'"]).expect(0, "1\n", &[]);
+    let tip = "did you mean confq get a.yml '\"a b\".\"c.d\"'";
+    place.run(&["get", "a.yml", "'a b'.'c.d'"]).expect(2, "", &[tip]);
+    let new = place.run(&["set", "a.yml", "'a b'.x", "2"]);
+    new.expect(2, "", &["did you mean confq set a.yml '\"a b\".x' 2"]);
+    let broken = place.run(&["get", "a.yml", "'a[b'.x"]);
+    broken.expect(2, "", &["did you mean confq get a.yml '\"a[b\".x'"]);
+    // nothing there fits
+    let other = place.run(&["get", "a.yml", "'z'.x"]);
+    assert!(!other.messages.contains("did you mean"), "{}", other.messages);
+}
+
+#[test]
+fn a_number_in_quotes_is_an_item_of_a_list_and_a_note_says_so() {
+    let place = Workplace::new(&[("a.yml", "l: [a, b]\nm: {\"1\": c}\n")]);
+    let note = "note: \"1\" in the path is the item [1], because this is a list and has no keys\n";
+    place.run(&["get", "a.yml", "l.\"1\""]).expect(0, "b\n", &[note]);
+    for (path, expected) in [("m.\"1\"", "c\n"), ("m.1", "c\n"), ("l.1", "b\n"), ("l[1]", "b\n")] {
+        let ran = place.run(&["get", "a.yml", path]);
+        assert_eq!((ran.output.as_str(), ran.messages.as_str()), (expected, ""), "{path}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_broken_link_is_named_as_one() {
+    let place = Workplace::new(&[("a.yml", "a: 1\n")]);
+    std::os::unix::fs::symlink("gone.yml", place.path("link.yml")).unwrap();
+    for command in ["get", "delete"] {
+        let ran = place.run(&[command, "link.yml", "a"]);
+        ran.expect(
+            2,
+            "",
+            &[
+                "link.yml is a symbolic link that leads to nothing",
+                "ls -l link.yml shows",
+            ],
+        );
+        assert!(!ran.messages.contains("did you mean"), "{}", ran.messages);
+    }
+}
