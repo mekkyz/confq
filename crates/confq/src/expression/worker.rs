@@ -168,9 +168,7 @@ fn in_words(problem: &Value) -> String {
         };
     };
     if message.starts_with("invalid path expression with input ") {
-        return "the left side of a change has to be a path such as .a[0].b, and a calculated value or a function such as \
-                first(...) is none"
-            .into();
+        return "the left side of a change has to be a path such as .a[0].b, and a calculated value is none".into();
     }
     let used = message
         .strip_prefix("cannot use ")
