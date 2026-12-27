@@ -326,6 +326,11 @@ fn add_places(
             return add_places(&Value(item.clone()), before, rest, places);
         }
     }
+    if value.as_text().is_some() {
+        return Err(wrong(format!(
+            "{value} is a text, and only a key of a map or an item of a list can be deleted"
+        )));
+    }
     let inside = value.clone().index(&key)?;
     before.push(key.0);
     add_places(&inside, before, rest, places)

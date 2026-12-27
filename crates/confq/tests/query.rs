@@ -217,6 +217,7 @@ fn a_mistake_in_an_expression_has_its_place_and_a_tip() {
         (".version.x", vec!["1.10 has no keys, so \"x\" cannot be looked up"]),
         (".services[0]", vec!["the key of a map is a text, and 0 is none"]),
         ("1 / 0", vec!["cannot divide 1 by 0"]),
+        ("del(.services.web.image[0:1])", vec!["is a text, and only a key"]),
         ("[nan]", vec!["infinite or no number"]),
         ("error(\"why\")", vec!["shop.yml: why"]),
         ("test(1)", vec!["this needs a text"]),
