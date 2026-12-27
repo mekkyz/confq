@@ -176,6 +176,8 @@ jobs:
       - run: python3 packaging/test_licences.py
       - name: install.sh with good, wrong and broken downloads
         run: packaging/test-install.sh
+      - name: The last check of a release, with a stand-in for GitHub
+        run: packaging/test-release.sh
       - name: Both container images, and a job in the one with a shell
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-unknown-linux-musl --no-self-update

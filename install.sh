@@ -1,5 +1,7 @@
 #!/bin/sh
 # Installs confq into ~/.local/bin. CONFQ_VERSION=1.2.3 and CONFQ_FOLDER=/some/folder choose another version and folder.
+# CONFQ_SHA256 is the checksum that the archive for this system has to have, also if somebody changes the release.
+# CONFQ_VERIFY is a program that gets the archive and its version, and nothing is installed if it fails.
 set -eu
 
 version=${CONFQ_VERSION:-}
@@ -39,6 +41,14 @@ checksum() { # FILE
 # Called in the last line, so that a half downloaded script does nothing.
 main() {
   folder=${CONFQ_FOLDER:-${HOME:?}/.local/bin}
+  # set and empty is a mistake, such as a variable of a build server that is not there
+  pinned=${CONFQ_SHA256-none}
+  if [ "$pinned" != none ]; then
+    [ -n "$version" ] || fail "CONFQ_SHA256 needs CONFQ_VERSION too, because each version has its own checksum"
+    pinned=$(printf %s "$pinned" | tr 'A-F' 'a-f')
+    case $pinned in *[!0-9a-f]*) pinned= ;; esac
+    [ ${#pinned} = 64 ] || fail "CONFQ_SHA256 is no checksum, it needs 64 digits and letters from a to f"
+  fi
 
   ending=tar.gz suffix=
   case $(uname -s) in
@@ -78,7 +88,13 @@ main() {
 
   echo "Loading $archive"
   load "$address/$archive" "$temporary/$archive"
-  [ "$(checksum "$temporary/$archive")" = "$expected" ] || fail "the checksum of $archive is wrong, nothing was installed"
+  found=$(checksum "$temporary/$archive")
+  [ "$found" = "$expected" ] || fail "the checksum of $archive is wrong, nothing was installed"
+  [ "$pinned" = none ] || [ "$found" = "$pinned" ] ||
+    fail "the checksum of $archive is $found and not the one in CONFQ_SHA256, nothing was installed"
+  if [ -n "${CONFQ_VERIFY:-}" ]; then
+    "$CONFQ_VERIFY" "$temporary/$archive" "$version" || fail "$archive did not pass the check of CONFQ_VERIFY, nothing was installed"
+  fi
 
   case $ending in
     # The tar of Windows can read zip files, the one of Git cannot.

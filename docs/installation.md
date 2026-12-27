@@ -18,6 +18,17 @@ and delete the program to remove it. You can also choose the version and the fol
 curl -fsSL https://confq.dev/install.sh | CONFQ_VERSION=1.7.2 CONFQ_FOLDER=~/bin sh
 ```
 
+On a build server, you can also pin the checksum of the archive. Then nobody can give you another file, even if they change the release:
+
+<!-- not run: loads from the internet, packaging/test-install.sh tries it with a small server -->
+```sh
+curl -fsSL https://confq.dev/install.sh |
+  CONFQ_VERSION=1.7.2 CONFQ_SHA256=THE_CHECKSUM sh
+```
+
+It is in the `checksums.txt` of the release, in the line of the archive for your system, such as `linux-x86_64.tar.gz`. Each version and each
+system has its own.
+
 ### Command not found
 
 If your shell says `command not found` after the installation, add the line that the script printed to `~/.bashrc` or `~/.zshrc` and open a
@@ -180,6 +191,16 @@ Each file is signed on GitHub while it is built. [gh](https://cli.github.com) te
 ```sh
 gh attestation verify confq-1.7.2-linux-x86_64.tar.gz --repo mekkyz/confq
 ```
+
+The container images are signed too, except those of the oldest releases:
+
+<!-- not run: needs a release -->
+```sh
+gh attestation verify oci://ghcr.io/mekkyz/confq:latest --repo mekkyz/confq
+```
+
+This proves that the file or the image comes from this repository. To be sure that it is also the version that you want, add
+`--source-ref refs/tags/v1.7.2` with your version.
 
 You can also [build the same file yourself or look for known vulnerabilities](../SECURITY.md#check-what-is-in-a-release).
 

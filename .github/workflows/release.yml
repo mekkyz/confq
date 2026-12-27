@@ -112,6 +112,12 @@ jobs:
           diff "$RUNNER_TEMP/first.txt" "$RUNNER_TEMP/second.txt"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with: { subject-checksums: files/checksums.txt }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: source }
+      - name: Each file is signed for the commit of the tag
+        run: source/packaging/check-release.sh files "$VERSION_TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   crates:
     needs: sign
@@ -201,6 +207,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # signs without a stored key
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -217,6 +225,7 @@ jobs:
           echo "VERSION=${VERSION_TAG#v}" >> "$GITHUB_ENV"
       - run: packaging/test-image.sh image
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: image
         with:
           context: image
           file: Dockerfile
@@ -224,6 +233,7 @@ jobs:
           push: true
           tags: "ghcr.io/mekkyz/confq:${{ env.VERSION }}\nghcr.io/mekkyz/confq:latest"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: alpine
         with:
           context: image
           file: Dockerfile
@@ -233,6 +243,17 @@ jobs:
           tags: |
             ghcr.io/mekkyz/confq:${{ env.VERSION }}-alpine
             ghcr.io/mekkyz/confq:alpine
+      # The digest is the one of the list with the images for both processors.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: { subject-name: ghcr.io/mekkyz/confq, subject-digest: "${{ steps.image.outputs.digest }}" }
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: { subject-name: ghcr.io/mekkyz/confq, subject-digest: "${{ steps.alpine.outputs.digest }}" }
+      - name: Both images are signed for the commit of the tag
+        run: packaging/check-release.sh "oci://ghcr.io/mekkyz/confq@$IMAGE" "oci://ghcr.io/mekkyz/confq@$ALPINE" "$VERSION_TAG"
+        env:
+          IMAGE: ${{ steps.image.outputs.digest }}
+          ALPINE: ${{ steps.alpine.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
 
   github:
     needs: [sign, crates, pypi, npm, image]
@@ -244,6 +265,15 @@ jobs:
     permissions:
       contents: write # makes the draft public
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # The tag can have moved since the first job, and somebody can have changed a file of the draft.
+      - name: The files of the draft are signed for the commit of the tag
+        run: |
+          gh release download "$VERSION_TAG" --repo "$GITHUB_REPOSITORY" --dir draft
+          packaging/check-release.sh draft "$VERSION_TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: gh release edit "$VERSION_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
         env:
           GH_TOKEN: ${{ github.token }}

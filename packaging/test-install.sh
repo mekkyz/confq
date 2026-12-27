@@ -107,6 +107,43 @@ try 1 "could not load" "a version that does not exist" good sh CONFQ_VERSION=9.9
 rm -rf "$home"
 try 1 "the checksum of confq-1.0.0-linux-x86_64.tar.gz is wrong" "a changed file" changed sh
 nothing
+
+# a pinned checksum, which also finds a release whose checksums.txt was changed together with the file
+sum=$(sed -n 's/ .*linux-x86_64.*//p' "$release/checksums.txt")
+other=$(sed -n 's/ .*darwin-x86_64.*//p' "$release/checksums.txt")
+try 1 "is $sum and not the one in CONFQ_SHA256" "another checksum than the pinned one" good sh CONFQ_VERSION=1.0.0 "CONFQ_SHA256=$other"
+try 1 "is no checksum" "a pinned checksum that is empty" good sh CONFQ_VERSION=1.0.0 CONFQ_SHA256=
+try 1 "is no checksum" "a pinned checksum that is too short" good sh CONFQ_VERSION=1.0.0 "CONFQ_SHA256=${sum%?}"
+try 1 "needs CONFQ_VERSION" "a pinned checksum without a version" good sh "CONFQ_SHA256=$sum"
+nothing
+try 0 "confq 1.0.0 is now in" "the pinned checksum" good sh CONFQ_VERSION=1.0.0 "CONFQ_SHA256=$(printf %s "$sum" | tr a-f A-F)"
+installed linux-x86_64 "$home/.local/bin/confq"
+
+# the signature, with stand-ins for gh
+check=$(dirname "$script")/packaging/check-download.sh
+gh() { # EXIT_CODE ANSWER
+  printf '#!/bin/sh\necho "$@" >> "%s"\necho "%s"\nexit %s\n' "$work/asked" "$2" "$1" > "$work/fake/gh"
+  chmod +x "$work/fake/gh"
+  rm -f "$work/asked"
+}
+signed() { try "$1" "$2" "$3" good sh "CONFQ_VERIFY=$check" GH_TOKEN=x PAUSE=0; }
+rm -rf "$home"
+for answer in "Error: HTTP 404: Not Found" "Error: expected SourceRepositoryRef to be a, got b" "Error: verifying with issuer"; do
+  gh 1 "$answer"
+  signed 1 "was not signed by the release of version 1.0.0" "a signature that is wrong or missing: $answer"
+done
+nothing
+gh 0 fine
+signed 0 "is right" "the right signature"
+grep -q -- "linux-x86_64.tar.gz --repo mekkyz/confq .*--source-ref refs/tags/v1.0.0 --deny-self-hosted-runners$" "$work/asked" ||
+  problem "gh was asked something else"
+installed linux-x86_64 "$home/.local/bin/confq"
+gh 1 "error connecting to api.github.com"
+signed 0 "The signature was not checked" "no way to GitHub"
+[ "$(wc -l < "$work/asked")" = 3 ] || problem "gh was not asked again"
+try 0 "there is no token" "no token for gh" good sh "CONFQ_VERIFY=$check"
+rm "$work/fake/gh"
+rm -rf "$home"
 try 1 "could not load" "a download that breaks off" broken sh
 nothing
 

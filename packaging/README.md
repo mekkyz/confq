@@ -33,6 +33,16 @@ python3.12 comparison/compare.py --write-page comparison/target/comparison/resul
 python3.12 comparison/merge.py --write-page merges/results.json
 ```
 
+The release signs each file and both container images. [check-release.sh](check-release.sh) looks at them before anything else is published, and
+again at the files of the draft before it becomes public: each signature has to name this workflow, the tag and the commit of the tag. So do
+not move a tag while its release runs. It also works afterwards, for a folder with the files of a release, and stops if the tag names another
+commit now than the one that was built:
+
+<!-- not run: needs the files of a release -->
+```sh
+packaging/check-release.sh FOLDER v1.2.3
+```
+
 If a job of the release fails, press "Re-run failed jobs". It skips what is already public.
 
 ## Places
