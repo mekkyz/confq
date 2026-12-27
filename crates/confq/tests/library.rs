@@ -428,7 +428,7 @@ fn a_change_of_the_type_or_of_a_whole_map_needs_change_type() {
         ("n", "4.5", "n: 4.5\n"),
         ("w", "null", "w: null\n"),
         ("t", "6", "t: 6\n"),
-        ("m", "{\"c\": 1}", "m:\n  c: 1\n"),
+        ("m", "{\"c\": 1}", "m: {c: 1}\n"),
         ("l", "[]", "l: []\n"),
     ] {
         let answer = change(text, &[set(path, value)], "");
@@ -657,15 +657,13 @@ fn an_update_gives_several_keys_their_values() {
     let all = r#"{"image": "a:2", "size": 1.1, "restart": "no", "env": {"A": "x", "B": "y"}, "ports": [80], "pass": "PASS",
                   "a.b": {"k": [1, "2"]}, "version": "3.10"}"#;
     let answer = update(WEB, r#""web""#, all, "");
-    let new = "PASS\n  a.b:\n    k:\n      - 1\n      - \"2\"\n  version: \"3.10\"\n";
+    let new = "PASS\n  a.b: {k: [1, \"2\"]}\n  version: \"3.10\"\n";
     assert_eq!(answer.at("text"), WEB.replace("a:1", "a:2").replace("PASS\n", new));
     let notes = ["a.yml: web.\"a.b\" is a new key", "a.yml: web.version is a new key"];
     assert_eq!(answer.messages(), notes);
     // a map in it is replaced and not joined
     let answer = update(WEB, r#"["web"]"#, r#"{"env": {"A": "z"}, "pass": "geheim"}"#, "");
-    let expected = WEB
-        .replace(" {A: x, B: y}  # two", "  # two\n    A: z")
-        .replace("PASS", "geheim");
+    let expected = WEB.replace("{A: x, B: y}", "{A: z}").replace("PASS", "geheim");
     assert_eq!(answer.at("text"), expected);
     assert!(
         answer
@@ -837,7 +835,7 @@ fn an_update_gives_an_alias_its_own_value() {
     let text = "base: &a\n  restart: always\nweb:\n  <<: *a\n  image: x\n";
     let values = r#"{"base": {"restart": "never"}, "web": {"restart": "always", "image": "x"}}"#;
     let answer = update(text, "[]", values, "").at("text");
-    assert_eq!(get(&answer, "").at("value"), values);
+    assert_eq!(answer, text.replacen("always", "never", 1) + "  restart: always\n");
     // the last one is a key that only << has brought
     for (text, values) in [
         (
@@ -975,7 +973,7 @@ fn a_map_that_is_there_already_stays_as_it_is() {
     }
     // another order is another text
     let changed = change("a: {b: 1, c: 2}\n", &[set("a", r#"{"c": 2, "b": 1}"#)], "");
-    assert_eq!(changed.at("text"), "a:\n  c: 2\n  b: 1\n");
+    assert_eq!(changed.at("text"), "a: {c: 2, b: 1}\n");
 }
 
 #[test]

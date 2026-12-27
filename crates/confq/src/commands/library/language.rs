@@ -1,5 +1,8 @@
 //! The language of the script that asks.
 
+use super::request::parse_json;
+use confq_core::ReadAs;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Language {
     Python,
@@ -12,6 +15,22 @@ impl Language {
             "python" => Some(Language::Python),
             "javascript" => Some(Language::JavaScript),
             _ => None,
+        }
+    }
+
+    /// How a new value in JSON is read. The keys of a dict have an order, but an object in JavaScript puts keys such as `80` first.
+    pub(super) fn reads(self, json: &str) -> ReadAs {
+        let tree = parse_json(json);
+        let maps = tree.documents().first().and_then(|document| document.root);
+        let keys = maps
+            .into_iter()
+            .flat_map(|root| tree.below(root))
+            .flat_map(|map| tree.entries(map));
+        let is_number = |key| tree.value(key).parse::<u32>().is_ok();
+        if self == Language::JavaScript && keys.into_iter().any(|(key, _)| is_number(key)) {
+            ReadAs::Data
+        } else {
+            ReadAs::OrderedData
         }
     }
 

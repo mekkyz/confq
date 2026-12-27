@@ -874,7 +874,10 @@ impl Changing<'_> {
         let in_file = |problem: Problem| Failure::from(problem).in_file(self.source.shown_name());
         let is_json = form == Form::Json;
         if let Some(settings) = now.settings().filter(|_| is_json) {
-            let is_single = !value.starts_with(['{', '[']) && value != "null";
+            if value.starts_with('{') {
+                return Ok((value.to_string(), read_as(ReadAs::Data)));
+            }
+            let is_single = !value.starts_with('[') && value != "null";
             let message = format!("{} holds only single texts", settings.language());
             let failure = || Failure::new(message).in_file(self.source.shown_name());
             return is_single
@@ -888,7 +891,7 @@ impl Changing<'_> {
         Ok(match form {
             Form::Json => {
                 let path = places.first().map(|(_, path)| path.to_string()).unwrap_or_default();
-                (written(now, &path, value).map_err(in_file)?, read_as(ReadAs::Yaml))
+                (written(now, &path, value).map_err(in_file)?, read_as(ReadAs::Data))
             }
             Form::Text if !places.iter().any(is_other) => {
                 let (value, way) = as_written(now, value).map_err(in_file)?;

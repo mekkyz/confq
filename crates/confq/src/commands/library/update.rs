@@ -1,5 +1,6 @@
 //! Gives keys of a map their values, as `update` of a dict does. All of them are one change with one proof.
 
+use super::language::Language;
 use super::request::{Request, Value, Way};
 use super::value::is_same;
 use super::words::is_key_with_dot;
@@ -58,7 +59,7 @@ impl Request {
             if is_first {
                 check_keys(call, source, &tree, &new, &same, way)?;
             }
-            write(&mut editor, &now, &new, &same, way).map_err(explain)?;
+            write(&mut editor, &now, (&new, &same), way, self.language).map_err(explain)?;
             for part in new.iter().filter(|_| is_first) {
                 let place = (part.place.0, &part.place.1);
                 if !way.changes_type {
@@ -272,9 +273,15 @@ fn check_keys(call: &Call, source: &Source, tree: &Tree, new: &[Part], same: &[P
 }
 
 /// If an anchor goes with an old value, its aliases have to get the values that they keep.
-fn write(editor: &mut Editor, now: &Tree, new: &[Part], same: &[Part], way: Way) -> confq_core::Result<()> {
+fn write(
+    editor: &mut Editor,
+    now: &Tree,
+    (new, same): (&[Part], &[Part]),
+    way: Way,
+    language: Language,
+) -> confq_core::Result<()> {
     let before = editor.clone();
-    let Err(problem) = write_parts(editor, now, new.iter().collect(), way) else {
+    let Err(problem) = write_parts(editor, now, new.iter().collect(), way, language) else {
         return Ok(());
     };
     let has_alias = |part: &&Part| {
@@ -286,11 +293,17 @@ fn write(editor: &mut Editor, now: &Tree, new: &[Part], same: &[Part], way: Way)
         return Err(problem);
     }
     *editor = before;
-    write_parts(editor, now, new.iter().chain(aliases).collect(), way).map_err(|_| problem)
+    write_parts(editor, now, new.iter().chain(aliases).collect(), way, language).map_err(|_| problem)
 }
 
 /// An alias stands behind its anchor, so the last value goes first. New keys come in their order.
-fn write_parts(editor: &mut Editor, tree: &Tree, parts: Vec<&Part>, way: Way) -> confq_core::Result<()> {
+fn write_parts(
+    editor: &mut Editor,
+    tree: &Tree,
+    parts: Vec<&Part>,
+    way: Way,
+    language: Language,
+) -> confq_core::Result<()> {
     let (mut old, new): (Vec<&Part>, Vec<&Part>) = parts.into_iter().partition(|part| part.start.is_some());
     old.sort_by_key(|part| Reverse(part.start));
     if !tree.text().contains('&') {
@@ -301,7 +314,10 @@ fn write_parts(editor: &mut Editor, tree: &Tree, parts: Vec<&Part>, way: Way) ->
     for part in old.into_iter().chain(new) {
         let (text, read_as) = match part.value {
             Value::Text(text) => as_written(tree, text)?,
-            Value::Word(json) | Value::Several(json) => (written(tree, &part.place.1.to_string(), json)?, ReadAs::Yaml),
+            Value::Word(json) | Value::Several(json) => {
+                let read_as = language.reads(json);
+                (written(tree, &part.place.1.to_string(), json)?, read_as)
+            }
         };
         texts.push((read_as, (part.place.clone(), text)));
     }

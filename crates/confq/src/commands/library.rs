@@ -221,9 +221,9 @@ impl Request {
             }
         }
         if let Some(settings) = tree.settings() {
-            // PORT=8080 is a text in every program
+            // PORT=8080 is a text in every program, and a dict holds the names of a section
             let is_text = match value {
-                Some(Value::Several(_)) => false,
+                Some(Value::Several(_)) => !settings.is_env() || step.path.is_empty(),
                 Some(Value::Word(json)) => json != "null",
                 _ => !way.is_yaml,
             };
@@ -280,7 +280,7 @@ impl Request {
                         value,
                         form: Form::Asked,
                     },
-                    ReadAs::Yaml,
+                    self.language.reads(json),
                 )
             }
         };
@@ -405,8 +405,11 @@ impl Request {
 }
 
 /// The text of a new value for the editor. In TOML it stays JSON, because then confq chooses its form, and a date that comes back as a
-/// text stays a date.
+/// text stays a date. The names of a section in INI stay JSON too.
 pub(super) fn written(tree: &Tree, path: &str, json: &str) -> confq_core::Result<String> {
+    if tree.is_settings() {
+        return Ok(json.to_string());
+    }
     let text = tree.write_json(&parse_json(json)).map_err(|problem| {
         let message = format!("{path}: {}", problem.message);
         Problem { message, ..problem }
@@ -422,7 +425,7 @@ fn because(message: String, code: &'static str) -> Failure {
 pub(super) fn as_written(tree: &Tree, text: &str) -> confq_core::Result<(String, ReadAs)> {
     if tree.is_hcl() && (text.contains("${") || text.contains("%{")) {
         let written = tree.write_json(&parse_json(&json::string(text)))?;
-        return Ok((written, ReadAs::Yaml));
+        return Ok((written, ReadAs::Data));
     }
     Ok((text.to_string(), ReadAs::Text))
 }
