@@ -1,9 +1,9 @@
 //! `confq set`: change or add values.
 
-use super::changes::{Form, Request, Work, change};
+use super::changes::{Form, Request, Rules, WantedSlot, Work, change};
 use super::image_tag::NewTag;
 use super::json_changes::wants_json_of_changes;
-use super::{Entry, Group, dry_run, json_format, language, switch, yaml_file};
+use super::{Entry, Group, check, dry_run, json_format, language, option, switch, yaml_file};
 use crate::command_line::{Call, HIDDEN_VALUE, completion, example};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, read};
@@ -12,7 +12,7 @@ use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
 use clap::{Arg, Command};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::from_other_tools;
-use confq_core::{ReadAs, SetOptions};
+use confq_core::{Address, ReadAs, SetOptions, parse};
 use std::io::IsTerminal;
 
 pub(super) const ENTRY: Entry = Entry {
@@ -62,12 +62,44 @@ fn define(command: Command) -> Command {
                 .help("Pairs of a path and a value"),
         )
         .arg(dry_run("Show the changed lines, write nothing"))
+        .arg(check())
         .arg(switch("text", "Write every VALUE as a text, exactly as given"))
         .arg(switch("yaml", "Read every VALUE as YAML, or as it is in TOML and HCL"))
         .arg(switch("tag", "A new tag for images, VALUE is such as 'shop/*:2.1'"))
         .arg(switch("stdin", "Take the VALUE from standard input, as a text"))
-        .arg(switch("create", "Add all that is missing, also a key like a typo"));
+        .arg(switch("create", "Add all that is missing, also a key like a typo"))
+        .arg(switch("if-missing", "Only add what is not there yet"))
+        .arg(switch("override", "Write a key into the map that has it from <<"))
+        .arg(switch("first", "Put what is new in front of all others"))
+        .arg(beside("before", "In front of this entry of the same map or list"))
+        .arg(beside("after", "Behind this entry"));
     Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()))
+}
+
+fn beside(name: &'static str, help: &'static str) -> Arg {
+    option(name, "PATH", help).add(completion::path_completer())
+}
+
+/// Where the flags want the new entry.
+fn wanted_slot(call: &Call, count: usize) -> Result<Option<WantedSlot>> {
+    for (one, two) in [("first", "before"), ("first", "after"), ("before", "after")] {
+        call.only_one(one, two)?;
+    }
+    let read = |flag: &str| -> Result<Option<Address>> {
+        let wanted = call.value(flag).map(|typed| Wanted::path(call, &typed)).transpose()?;
+        Ok(wanted.and_then(|wanted| wanted.address().cloned()))
+    };
+    let (flag, slot) = match (read("before")?, read("after")?) {
+        (Some(other), _) => ("before", WantedSlot::Before(other)),
+        (None, Some(other)) => ("after", WantedSlot::After(other)),
+        (None, None) if call.has("first") => ("first", WantedSlot::First),
+        (None, None) => return Ok(None),
+    };
+    call.only_one(flag, "tag")?;
+    if count > 1 {
+        return Err(Failure::wrong_use(format!("--{flag} is for one PATH with its VALUE")));
+    }
+    Ok(Some(slot))
 }
 
 fn run(call: &Call) -> Result<Answer> {
@@ -116,11 +148,12 @@ fn run(call: &Call) -> Result<Answer> {
         });
     }
     call.only_one("text", "yaml")?;
+    let count = steps.len();
     let steps = with_new_tag(call, steps)?;
     let read_as = match (call.has("text"), call.has("yaml")) {
-        _ if is_secret => ReadAs::Text,
-        (true, _) => ReadAs::Text,
         (_, true) => ReadAs::Yaml,
+        (true, _) => ReadAs::Text,
+        _ if is_secret => ReadAs::Text,
         _ => ReadAs::LikeBefore,
     };
     let request = Request {
@@ -130,18 +163,22 @@ fn run(call: &Call) -> Result<Answer> {
             read_as,
             creates_path: call.has("create"),
         },
-        is_trial: call.has("dry-run"),
+        is_trial: call.has("dry-run") || call.has("check"),
         has_json: wants_json_of_changes(call, &named.file)?,
         is_secret,
+        rules: Rules {
+            slot: wanted_slot(call, count)?,
+            if_missing: call.has("if-missing"),
+            overrides: call.has("override"),
+            ..Rules::of(call)
+        },
     };
     change(call, &named.file, &request)
 }
 
 /// The text from a pipe or a file, without its last line break. A message never repeats it.
 fn value_from_input(call: &Call, named: &Named, count: usize) -> Result<String> {
-    for other in ["yaml", "tag"] {
-        call.only_one("stdin", other)?;
-    }
+    call.only_one("stdin", "tag")?;
     if named.file == STANDARD_INPUT {
         let message = "standard input can be the file or the value, not both";
         return Err(Failure::wrong_use(message));
@@ -174,7 +211,18 @@ fn value_from_input(call: &Call, named: &Named, count: usize) -> Result<String> 
         let failure = Failure::new("standard input is empty, so there is no value");
         return Err(failure.tip("'' as VALUE and without --stdin writes an empty text"));
     }
+    if !call.has("yaml") && !call.has("text") && is_collection(text) {
+        say_note("the text from standard input could also be a map or a list, --yaml reads it as one");
+    }
     Ok(text.to_string())
+}
+
+fn is_collection(text: &str) -> bool {
+    let tree = parse(text);
+    let root = tree.documents().first().and_then(|document| document.root);
+    tree.problems().is_empty()
+        && tree.documents().len() == 1
+        && root.is_some_and(|root| tree.node(root).is_collection())
 }
 
 fn with_new_tag(call: &Call, steps: Vec<Work>) -> Result<Vec<Work>> {
@@ -186,7 +234,7 @@ fn with_new_tag(call: &Call, steps: Vec<Work>) -> Result<Vec<Work>> {
         });
         return Ok(steps);
     }
-    for other in ["text", "yaml", "create"] {
+    for other in ["text", "yaml", "create", "if-missing", "override"] {
         if call.has(other) {
             return Err(Failure::wrong_use(format!("use --tag or --{other}, not both")));
         }

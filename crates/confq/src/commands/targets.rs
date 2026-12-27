@@ -111,7 +111,8 @@ impl Changing<'_> {
         }
         let mut known = HashSet::new();
         let is_needed = |target: &Target| {
-            if !target.is_shared {
+            let is_own = || tree.map_with_merge_key(target.document, &target.path).is_some();
+            if !target.is_shared || self.request.rules.overrides && is_own() {
                 return true;
             }
             let is_first = known.insert(place(target));

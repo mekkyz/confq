@@ -1,9 +1,9 @@
 //! `confq rename`: give keys another name.
 
-use super::changes::{Request, Work, change};
+use super::changes::{Request, Rules, Work, change};
 use super::json_changes::wants_json_of_changes;
 use super::many::is_several;
-use super::{Entry, Group, dry_run, json_format, language, yaml_file};
+use super::{Entry, Group, check, dry_run, json_format, language, yaml_file};
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::language::is_toml_name;
@@ -62,7 +62,8 @@ fn define(command: Command) -> Command {
                 .add(completion::path_completer())
                 .help("The key to rename, and its new name"),
         )
-        .arg(dry_run("Show the changed lines, write nothing"));
+        .arg(dry_run("Show the changed lines, write nothing"))
+        .arg(check());
     Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()))
 }
 
@@ -126,9 +127,10 @@ fn run(call: &Call) -> Result<Answer> {
         }],
         choice: Choice::of_changes(call)?,
         options: SetOptions::default(),
-        is_trial: call.has("dry-run"),
+        is_trial: call.has("dry-run") || call.has("check"),
         has_json: wants_json_of_changes(call, &named.file)?,
         is_secret: false,
+        rules: Rules::of(call),
     };
     change(call, &named.file, &request)
 }

@@ -1,10 +1,10 @@
 //! `confq delete`: remove entries.
 
-use super::changes::{After, ChangedValue, Request, Work, change, finish};
+use super::changes::{After, ChangedValue, Request, Rules, Work, change, finish};
 use super::json_changes::{Report, wants_json_of_changes};
 use super::many::is_several;
 use super::one_file::FileChange;
-use super::{Entry, Group, dry_run, json_format, language, switch, yaml_file};
+use super::{Entry, Group, check, dry_run, json_format, language, switch, yaml_file};
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, settle};
@@ -62,8 +62,10 @@ fn define(command: Command) -> Command {
                 .add(completion::path_completer())
                 .help("The entries to remove"),
         )
+        .arg(switch("if-exists", "Exit code 0 for a path that is not there"))
         .arg(switch("whole", "Remove the whole document of --document"))
-        .arg(dry_run("Show the changed lines, write nothing"));
+        .arg(dry_run("Show the changed lines, write nothing"))
+        .arg(check());
     let command = Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()));
     command.mut_args(|flag| match flag.get_id().as_str() {
         "document" => flag.action(ArgAction::Append),
@@ -101,16 +103,21 @@ fn run(call: &Call) -> Result<Answer> {
         steps: wanted.into_iter().map(|wanted| Work::Delete { wanted }).collect(),
         choice: Choice::of_changes(call)?,
         options: SetOptions::default(),
-        is_trial: call.has("dry-run"),
+        is_trial: call.has("dry-run") || call.has("check"),
         has_json: wants_json_of_changes(call, &named.file)?,
         is_secret: false,
+        rules: Rules {
+            if_exists: call.has("if-exists"),
+            ..Rules::of(call)
+        },
     };
     change(call, &named.file, &request)
 }
 
 /// Deletes one of several documents with the comments in it.
 fn delete_document(call: &Call, name: &str) -> Result<Answer> {
-    let (is_trial, has_json) = (call.has("dry-run"), wants_json_of_changes(call, name)?);
+    let is_trial = call.has("dry-run") || call.has("check");
+    let (is_trial, has_json) = (is_trial, wants_json_of_changes(call, name)?);
     if call.values("document").len() > 1 {
         // the numbers of the others can change with each one that goes
         let message = "--document is there more than once, delete one document at a time";

@@ -1,8 +1,8 @@
 //! `confq sort`: put the entries of maps and lists in order.
 
-use super::changes::{Request, Work, change};
+use super::changes::{Request, Rules, Work, change};
 use super::json_changes::wants_json_of_changes;
-use super::{Entry, Group, dry_run, json_format, language, yaml_file};
+use super::{Entry, Group, check, dry_run, json_format, language, switch, yaml_file};
 use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
@@ -68,7 +68,9 @@ fn define(command: Command) -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Also sort a list of single values"),
         )
-        .arg(dry_run("Show the changed lines, write nothing"));
+        .arg(switch("deep", "Also sort the maps inside, at any depth"))
+        .arg(dry_run("Show the changed lines, write nothing"))
+        .arg(check());
     Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()))
 }
 
@@ -77,6 +79,8 @@ fn run(call: &Call) -> Result<Answer> {
     let words = call.values("words");
     refuse_files_as_paths(call, &word, &words)?;
     call.only_one("by", "values")?;
+    call.only_one("deep", "by")?;
+    call.only_one("deep", "values")?;
     let by = call.value("by");
     let options = SortOptions {
         by: by.as_deref().map(read_key).transpose()?,
@@ -98,9 +102,13 @@ fn run(call: &Call) -> Result<Answer> {
         steps: wanted.into_iter().map(work).collect(),
         choice: Choice::of_changes(call)?,
         options: SetOptions::default(),
-        is_trial: call.has("dry-run"),
+        is_trial: call.has("dry-run") || call.has("check"),
         has_json: wants_json_of_changes(call, &named.file)?,
         is_secret: false,
+        rules: Rules {
+            is_deep: call.has("deep"),
+            ..Rules::of(call)
+        },
     };
     change(call, &named.file, &request)
 }

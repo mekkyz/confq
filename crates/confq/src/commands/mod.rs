@@ -1,5 +1,6 @@
 //! The list of all commands. Each one has a file of its own.
 
+mod additions;
 mod again;
 pub(crate) mod built_in;
 mod changes;
@@ -189,6 +190,11 @@ fn no_values() -> Arg {
 
 fn dry_run(help: &'static str) -> Arg {
     switch("dry-run", help).short('n')
+}
+
+/// For a build server, with the exit code of a difference.
+fn check() -> Arg {
+    switch("check", "Write nothing, exit code 1 if something would change")
 }
 
 fn force(help: &'static str) -> Arg {

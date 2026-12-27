@@ -1,5 +1,6 @@
 //! Changes of values, for `set` and `delete`.
 
+use super::additions::can_be_gone;
 use super::again::Again;
 use super::generated::{is_generated, say_generated};
 use super::image_tag::NewTag;
@@ -22,7 +23,7 @@ use confq_core::program::PROGRAM;
 use confq_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use confq_core::{
     Action, Address, Change, Changed, Editor, Kind, Language, NodeId, Note, OwnComment, Path, Problem, ReadAs,
-    SetOptions, Settings, SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action,
+    SetOptions, Settings, Slot, SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action,
     is_package_in_toml, is_text_with_lines, json, parse, shown_action, still_named,
 };
 use std::cmp::Reverse;
@@ -142,11 +143,71 @@ pub(super) struct Request {
     pub(super) has_json: bool,
     /// The new value is from `--stdin`, so it can be a password.
     pub(super) is_secret: bool,
+    pub(super) rules: Rules,
+}
+
+/// What the flags of single commands ask for.
+#[derive(Clone, Default)]
+pub(super) struct Rules {
+    /// Only what is not there yet is added, and what is there stays.
+    pub(super) if_missing: bool,
+    /// What is not there needs no deletion.
+    pub(super) if_exists: bool,
+    /// A key gets a value of its own in place of the one from a merge key.
+    pub(super) overrides: bool,
+    /// For `--check` without `--dry-run`: nothing is written, and no value is shown.
+    pub(super) is_check: bool,
+    /// Sort all maps in the ones that are named.
+    pub(super) is_deep: bool,
+    pub(super) slot: Option<WantedSlot>,
+}
+
+impl Rules {
+    /// What all commands with changes know.
+    pub(super) fn of(call: &Call) -> Rules {
+        Rules {
+            is_check: call.has("check") && !call.has("dry-run"),
+            ..Rules::default()
+        }
+    }
+}
+
+/// Where a new entry goes, as it was typed.
+#[derive(Clone)]
+pub(super) enum WantedSlot {
+    First,
+    Before(Address),
+    After(Address),
+}
+
+impl WantedSlot {
+    /// Each `[*]` is the same entry as in the path of the new one.
+    pub(super) fn exact(
+        &self,
+        tree: &Tree,
+        wanted: &Wanted,
+        (document, path): (usize, &Path),
+    ) -> confq_core::Result<Slot> {
+        let beside = |other: &Address| {
+            let pattern = wanted.address().cloned().unwrap_or_default();
+            tree.locate(document, &other.with_entries_of(&pattern, path))
+        };
+        Ok(match self {
+            WantedSlot::First => Slot::First,
+            WantedSlot::Before(other) => Slot::Before(beside(other)?),
+            WantedSlot::After(other) => Slot::After(beside(other)?),
+        })
+    }
 }
 
 impl Request {
     pub(super) fn has_star(&self) -> bool {
         self.steps.iter().any(Work::has_star)
+    }
+
+    /// Only for `--dry-run`, because `--check` often writes into the public log of a build server.
+    pub(super) fn shows_values(&self) -> bool {
+        self.is_trial && !self.rules.is_check
     }
 
     pub(super) fn has_tag(&self) -> bool {
@@ -180,6 +241,7 @@ impl Request {
             is_trial: self.is_trial,
             has_json: self.has_json,
             is_secret: self.is_secret,
+            rules: self.rules.clone(),
         }
     }
 
@@ -360,6 +422,11 @@ pub(super) fn finish(call: &Call, source: &Source, mut after: After, is_trial: b
         NewKeys::default().look(Some(&from_disk(call)), &source.name, texts, &after.changes)
     };
     let save = if after.hides_values { save_unseen } else { save };
+    let is_check = call.is_on("check");
+    let answer = match is_check && after.text != source.text {
+        true => Answer::Different,
+        false => Answer::Fine,
+    };
     if after.report.is_some() {
         if !is_trial {
             save(&source.name, &source.text, &after.text)?;
@@ -369,9 +436,13 @@ pub(super) fn finish(call: &Call, source: &Source, mut after: After, is_trial: b
         report.add_unknown(&unknown);
         report.print(!is_trial && after.text != source.text)?;
         new_keys::say(&unknown);
-        return Ok(Answer::Fine);
+        return Ok(answer);
     }
-    if is_trial && after.hides_values {
+    if is_check && !call.has("dry-run") {
+        if answer == Answer::Different {
+            say(format!("{} would change", source.shown_name()));
+        }
+    } else if is_trial && after.hides_values {
         print_bytes(after.names.as_bytes())?;
         say("dry run, nothing was written");
     } else if is_trial {
@@ -382,7 +453,7 @@ pub(super) fn finish(call: &Call, source: &Source, mut after: After, is_trial: b
         save(&source.name, &source.text, &after.text)?;
     }
     new_keys::say(&unknown());
-    Ok(Answer::Fine)
+    Ok(answer)
 }
 
 /// The second parser reads no templates, so its own reason would only confuse.
@@ -424,7 +495,14 @@ impl Changing<'_> {
             return After::new(source, tree, changed);
         }
         let change = self.prepare(&mut count)?;
-        Failure::all(count.failures(call, request, (&source.name, None)))?;
+        let failures = Failure::all(count.failures(call, request, (&source.name, None)));
+        if let Err(failure) = failures {
+            if !request.rules.if_exists || !can_be_gone(&failure) {
+                return Err(failure);
+            }
+            // a mistake in a path with a star has stopped before
+            failure.messages.iter().for_each(|message| say_note(&message.text));
+        }
         count.check_images(call, request, &source.name)?;
         count.say_idle(request, source.shown_name());
         count.say_lacking_in_file(request, source.shown_name());
@@ -435,9 +513,9 @@ impl Changing<'_> {
         };
         if request.has_json {
             let mut report = Report::default();
-            report.add(&change, request.is_trial);
+            report.add(&change, request.shows_values());
             change.after.report = Some(report);
-        } else if !request.is_trial {
+        } else if !request.shows_values() {
             many::say_changes(std::slice::from_ref(&change));
         } else if change.hides_values {
             change.after.names = many::names(std::slice::from_ref(&change));
@@ -460,7 +538,8 @@ impl Changing<'_> {
         let Ok(found) = tree.find(document, path) else {
             return Ok(());
         };
-        if !self.request.is_secret || tree.children(found.value).next().is_none() {
+        let is_password = self.request.is_secret && self.request.options.read_as != ReadAs::Yaml;
+        if !is_password || tree.children(found.value).next().is_none() {
             return Ok(());
         }
         let what = if tree.node(found.value).kind == Kind::Map {
@@ -491,31 +570,43 @@ impl Changing<'_> {
         for (number, step) in request.steps.iter().enumerate() {
             match step {
                 Work::Set { wanted, value, .. } => {
+                    let added = self.add_items(step, &mut editor)?;
                     // an earlier step may have added the place of this one
                     let text = editor.text().to_string();
-                    let again = (number > 0).then(|| tree.read_again(&text));
+                    let again = (number > 0 || !added.is_empty()).then(|| tree.read_again(&text));
                     let now = again.as_ref().unwrap_or(tree);
                     let creates = step.creates(request);
                     let found = request.choice.several(call, source, (now, tree), wanted, creates)?;
                     deleted.check_new(source.shown_name(), &found)?;
                     let options = self.options_for(&found, value);
+                    let (found, there) = self.only_missing(now, found, value, options, &editor)?;
+                    self.say_there(&there);
                     for (document, path) in &found {
                         check_value(call, source, now, (*document, path), wanted, value, options)?;
                         self.check_secret(now, *document, path)?;
                     }
                     say_typed_break(source, now, &found, value, options);
+                    if let Some(slot) = request.rules.slot.as_ref().filter(|_| added.is_empty()) {
+                        self.set_at((now, slot), step, found, value, options, &mut editor)?;
+                        continue;
+                    }
+                    let found = self.set_over_merge_keys((now, step), found, value, options, &mut editor)?;
                     let result = editor.set_in_documents(&found, value, options).map(drop);
                     result.map_err(|place| self.cannot_set(now, step, &found, place))?;
+                    self.check_items(step, &added, &editor)?;
                 }
                 // a new tag goes through `prepare`
                 Work::Tag { .. } => {}
                 // paths to delete belong to the old text
                 Work::Delete { wanted } => {
-                    let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
+                    let found = request.choice.several(call, source, (tree, tree), wanted, false);
+                    let found = self.or_nothing(step, found)?;
                     for (document, path) in found {
-                        deleted
-                            .add(tree, document, path, wanted)
-                            .map_err(|problem| request.choice.explain(call, source, tree, wanted, problem))?;
+                        let added = deleted.add(tree, document, path, wanted);
+                        if let Err(problem) = added {
+                            let failure = request.choice.explain(call, source, tree, wanted, problem);
+                            self.or_nothing(step, Err(failure))?;
+                        }
                     }
                 }
                 Work::Rename { wanted, name } => {
@@ -527,7 +618,8 @@ impl Changing<'_> {
                     self.move_entries(wanted, &found, to, &mut editor)?;
                 }
                 Work::Sort { wanted, .. } => {
-                    sorted.extend(request.choice.several(call, source, (tree, tree), wanted, false)?);
+                    let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
+                    sorted.extend(self.with_deeper(found));
                 }
             }
         }
@@ -548,6 +640,26 @@ impl Changing<'_> {
         }
         changed.notes.extend(deleted.still_there(tree, &changed.text));
         Ok(changed)
+    }
+
+    /// Adds something new at the place that the call names. Returns the path of each one.
+    pub(super) fn set_at(
+        &self,
+        (now, slot): (&Tree, &WantedSlot),
+        work: &Work,
+        places: Vec<(usize, Path)>,
+        value: &str,
+        options: SetOptions,
+        editor: &mut Editor,
+    ) -> Result<Vec<(usize, Path)>> {
+        let mut added = Vec::new();
+        for (document, path) in &places {
+            let exact = slot.exact(now, work.wanted(), (*document, path));
+            let result = exact.and_then(|slot| editor.set_at(*document, path, value, options, Some(&slot)));
+            let place = result.map_err(|problem| self.cannot_set(now, work, &places, (*document, problem)))?;
+            added.push((*document, place));
+        }
+        Ok(added)
     }
 
     /// Two items about one package are allowed, with different markers, but often only one is meant.
@@ -698,11 +810,21 @@ impl Changing<'_> {
         } else if places.iter().any(|(other, _)| *other != document) {
             problem.message = format!("document {}: {}", document + 1, problem.message);
         }
-        let tip = (problem.code == "through-alias")
+        let is_shared = problem.code == "through-alias";
+        let tip = is_shared
             .then(|| own_value_tip(source, now, places, (document, &problem)))
             .flatten();
+        let mut own = places.iter().filter(|(other, _)| is_shared && *other == document);
+        let is_merged = own.any(|(_, path)| now.map_with_merge_key(document, path).is_some());
+        let takes_flag = is_merged && call.name() == "set" && !call.has("tag") && !request.rules.overrides;
+        let override_it = takes_flag.then(|| {
+            let command = call.with("--override");
+            example(format!("{command} writes it into the map itself, the other one stays"))
+        });
         let failure = request.choice.explain(call, source, now, wanted, problem);
-        failure.tip(tip.unwrap_or_default())
+        failure
+            .tip(override_it.unwrap_or_default())
+            .tip(tip.unwrap_or_default())
     }
 }
 

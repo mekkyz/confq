@@ -55,6 +55,11 @@ impl Call {
         self.matches.get_flag(flag)
     }
 
+    /// The same for a flag that only some commands know.
+    pub(crate) fn is_on(&self, flag: &str) -> bool {
+        self.matches.try_contains_id(flag).is_ok() && self.has(flag)
+    }
+
     /// Also for a flag with a value.
     pub(crate) fn is_given(&self, flag: &str) -> bool {
         self.matches.value_source(flag) == Some(ValueSource::CommandLine)

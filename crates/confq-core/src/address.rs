@@ -172,6 +172,24 @@ impl Address {
         Address([around, &[Typed::Step(Step::Key(key.into()))]].concat())
     }
 
+    /// Each `[name=web]` with a value: the list, the key and the value, and if something follows.
+    pub fn named_items(&self) -> Vec<(Address, String, String, bool)> {
+        let steps = self.0.iter().enumerate();
+        let item = |(at, typed): (usize, &Typed)| match typed {
+            Typed::Item { key, value } if !value.is_empty() => {
+                let list = Address(self.0.iter().take(at).cloned().collect());
+                Some((list, key.clone(), value.clone(), at + 1 < self.0.len()))
+            }
+            _ => None,
+        };
+        steps.filter_map(item).collect()
+    }
+
+    /// A new item of the list at this address.
+    pub fn with_new_item(&self) -> Address {
+        Address([self.0.as_slice(), &[Typed::Step(Step::NewItem)]].concat())
+    }
+
     /// Every entry of the map or the list at this address.
     pub fn with_every_entry(&self) -> Address {
         Address([self.0.as_slice(), &[Typed::Every]].concat())

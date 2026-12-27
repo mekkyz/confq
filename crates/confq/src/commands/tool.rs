@@ -1,7 +1,7 @@
 //! `confq --tool NAME`: one call of a tool of `confq mcp`, which starts it in the folder of the user. It is no command and can change with
 //! every version.
 
-use super::changes::{Form, Request, Work, change};
+use super::changes::{Form, Request, Rules, Work, change};
 use super::{ALL, Entry};
 use crate::command_line::{Call, read_call, run_entry};
 use crate::failure::{Answer, Failure, Result};
@@ -258,6 +258,7 @@ fn change_all(arguments: Arguments) -> Result<String> {
         is_trial,
         has_json: true,
         is_secret: false,
+        rules: Rules::default(),
     };
     change(&call, &file, &request)?;
     let text = take_output();
