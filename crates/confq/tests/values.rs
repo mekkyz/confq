@@ -1825,7 +1825,7 @@ fn the_last_item_is_shown_and_a_whole_document_goes() {
     )]);
     let delete = ["delete", "k8s.yml", "--document", "Service/web", "--whole"];
     let last = place.run(&["get", "k8s.yml", "ports[-1]"]);
-    last.expect(2, "", &["confq get --path k8s.yml 'ports[*]' lists them"]);
+    last.expect(0, "443\n", &[]);
     let note = "note: k8s.yml: document 2, Service/web, is deleted\n";
     let trial = place.run(&[&delete[..], &["-n"]].concat());
     trial.says(0, &[note, "dry run, nothing was written (4 lines removed"]);

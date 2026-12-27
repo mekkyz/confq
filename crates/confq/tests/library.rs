@@ -1190,8 +1190,8 @@ fn an_error_names_the_way_out_in_words_of_python() {
         "null",
         false,
     );
-    get("l: [1, 2]\n", "l[-1]").fails(
-        "a.yml: the path l[-1] needs a number such as [0] in place of [-1], items cannot be counted from the end",
+    get("l: [1, 2]\n", "l[-0]").fails(
+        "a.yml: the path l[-0] needs a number such as [0] in place of [-0]",
         "null",
         false,
     );

@@ -279,18 +279,6 @@ fn operators_of_other_programs_are_no_conditions() {
     for (flag, condition, operator, right) in [
         (
             "--where",
-            "services[*].restart!=always",
-            "!=",
-            "--without 'services[*].restart=always'",
-        ),
-        (
-            "--without",
-            "services[*].restart!=no",
-            "!=",
-            "--where 'services[*].restart=no'",
-        ),
-        (
-            "--where",
             "services[*].restart==no",
             "==",
             "--where 'services[*].restart=no'",
@@ -300,18 +288,6 @@ fn operators_of_other_programs_are_no_conditions() {
             "services[*].restart == no",
             "==",
             "--without 'services[*].restart=no'",
-        ),
-        (
-            "--where",
-            "services[*].cpus>=2",
-            ">=",
-            "https://github.com/mikefarah/yq can do this",
-        ),
-        (
-            "--where",
-            "services[*].cpus<2",
-            "<",
-            "https://github.com/mikefarah/yq can do this",
         ),
     ] {
         let message = format!("{flag} compares with = and knows no {operator}\n");
@@ -330,6 +306,7 @@ fn operators_of_other_programs_are_no_conditions() {
             }
         }
     }
+    // such a key counts before the signs != and >=
     for (condition, expected) in [("a!=1", "1\n"), ("b==2", "1\n"), ("c>=3", "1\n"), ("c>", "1\n")] {
         place
             .run(&["get", "odd.yml", "a!", "--where", condition])
@@ -640,11 +617,9 @@ fn a_path_for_yq_gets_the_one_for_confq() {
             vec!["did you mean confq get compose.yml ''"],
         ),
         (
-            vec!["get", "compose.yml", "services.web.ports[-1]"],
-            "the path services.web.ports[-1] needs a number such as [0] in place of [-1]",
-            vec![
-                "items count from the first one, which is [0], and confq get --path compose.yml 'services.web.ports[*]' lists them",
-            ],
+            vec!["get", "compose.yml", "services.web.ports[-0]"],
+            "the path services.web.ports[-0] needs a number such as [0] in place of [-0]",
+            vec!["the first item is [0], and the last one is [-1]"],
         ),
     ] {
         let ran = place.run(&arguments);
@@ -1050,7 +1025,6 @@ fn a_tip_for_another_operator_has_no_quotes_of_the_other_language() {
         ("==", "\"always\"", "--where", "x\n"),
         (" == ", "\"always\"", "--where", "x\n"),
         ("==", "'always'", "--where", "x\n"),
-        (" != ", "\"always\"", "--without", "y\n"),
         ("==", "always", "--where", "x\n"),
     ] {
         let condition = format!("services[*].restart{operator}{value}");
