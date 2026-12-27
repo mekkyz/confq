@@ -248,6 +248,38 @@ fn an_alias_follows_its_anchor_and_goes_only_if_it_has_to() {
 }
 
 #[test]
+fn many_values_of_different_kinds_give_the_same_as_single_ones() {
+    let text = "a: x # c\nb: 'y'\nc: !Ref z\nd: 1.10\ne: |\n  one\nf: [no]\n";
+    let keys = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+    let values = [
+        "\"no\"",
+        "2",
+        "\"w\"",
+        "true",
+        "\"one\\ntwo\\n\"",
+        "[1]",
+        "\"010\"",
+        "7",
+        "\"a: b\"",
+        "null",
+        "\"\"",
+        "{\"x\": 1}",
+    ];
+    let pairs: Vec<_> = keys.iter().zip(values).collect();
+    let tree = crate::parse(text);
+    let mut one_by_one = Editor::new(&tree).unwrap();
+    for (key, value) in &pairs {
+        one_by_one.assign(0, &key.parse().unwrap(), value).unwrap();
+    }
+    let mut at_once = Editor::new(&tree).unwrap();
+    let place = |(key, value): &(&&str, &str)| ((0, key.parse().unwrap()), value.to_string());
+    at_once
+        .assign_each(&pairs.iter().map(place).collect::<Vec<_>>())
+        .unwrap();
+    assert_eq!(at_once.text(), one_by_one.text());
+}
+
+#[test]
 fn quotes_that_somebody_typed_stay() {
     for (value, read_as, expected) in [
         ("'x'", ReadAs::Yaml, "- \"a\"\n- 'x'\n"),

@@ -10,9 +10,12 @@ use crate::commands::changes::{After, already_there, check_value};
 use crate::failure::{Failure, Result};
 use crate::input::Source;
 use crate::places::{Choice, Wanted};
-use confq_core::{Address, Editor, Kind, NodeId, Path, Position, Problem, ReadAs, SetOptions, Step, Tree};
+use confq_core::{Address, Editor, Kind, NodeId, Path, Position, Problem, ReadAs, SetOptions, Step, Tree, json};
 use std::cmp::Reverse;
 use std::collections::HashSet;
+
+/// With more changes from texts to other values, all are read in the same way, because each group reads the whole file again.
+const FEW: usize = 8;
 
 /// A document and the path of a map in it.
 type Place = (usize, Path);
@@ -320,6 +323,15 @@ fn write_parts(
             }
         };
         texts.push((read_as, (part.place.clone(), text)));
+    }
+    let count = texts.chunk_by(|one, other| one.0 == other.0).count();
+    if count > FEW && !tree.is_settings() {
+        for (read_as, ((document, path), text)) in &mut texts {
+            if *read_as == ReadAs::Text && tree.find(*document, path).is_err() {
+                *text = written(tree, "", &json::string(text))?;
+                *read_as = ReadAs::OrderedData;
+            }
+        }
     }
     for alike in texts.chunk_by(|one, other| one.0 == other.0) {
         let options = SetOptions {

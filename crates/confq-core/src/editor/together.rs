@@ -30,7 +30,7 @@ type Result<T> = std::result::Result<T, (usize, Problem)>;
 type Change<'c> = &'c dyn Fn(&Places, &Target) -> crate::Result<Done>;
 
 /// So many places change one after the other.
-const FEW: usize = 8;
+pub(super) const FEW: usize = 8;
 
 /// True for `"text"` and `'text'`.
 fn is_in_quotes(value: &str) -> bool {
@@ -99,7 +99,7 @@ struct Form {
 }
 
 /// What a step did besides the text, sorted by the number of its target at the end.
-type Remarks = BTreeMap<usize, Done>;
+pub(super) type Remarks = BTreeMap<usize, Done>;
 
 impl Editor<'_> {
     /// Like [`Editor::set`] in several places, in all of them or in none.
@@ -208,7 +208,12 @@ impl Editor<'_> {
         };
         // the new key in a merged map would look like one that is there in the others
         let order = |tree: &Tree| merge_depths(tree, &step.places);
-        self.step_in_places(&step.places, &change, FEW, &order)?;
+        let before = self.clone();
+        let added = self.add_new_keys(&step, &values);
+        if let Err(problem) = self.step_beside(added, &step.places, &change, FEW, &order) {
+            *self = before;
+            return Err(problem);
+        }
         if let Some(sets) = &mut self.sets {
             sets.push(step);
         }
@@ -340,6 +345,18 @@ impl Editor<'_> {
         few: usize,
         order: &dyn Fn(&Tree) -> Vec<usize>,
     ) -> Result<&mut Self> {
+        self.step_beside(Remarks::new(), places, change, few, order)
+    }
+
+    /// The same without the places that are done already.
+    fn step_beside(
+        &mut self,
+        mut remarks: Remarks,
+        places: &[(usize, Path)],
+        change: Change,
+        few: usize,
+        order: &dyn Fn(&Tree) -> Vec<usize>,
+    ) -> Result<&mut Self> {
         self.refuse_other_languages().map_err(|problem| (0, problem))?;
         let tree = (places.len() > 1).then(|| self.tree());
         let text = tree.as_deref().map(Places::new);
@@ -361,12 +378,15 @@ impl Editor<'_> {
         };
         let depths = tree.as_deref().map(order).unwrap_or_default();
         let mut groups: BTreeMap<Reverse<usize>, Vec<Target>> = BTreeMap::new();
-        for target in places.iter().enumerate().map(target) {
+        let open = places
+            .iter()
+            .enumerate()
+            .filter(|(number, _)| !remarks.contains_key(number));
+        for target in open.map(target) {
             let depth = depths.get(target.number).copied().unwrap_or(0);
             groups.entry(Reverse(depth)).or_default().push(target);
         }
         let before = self.clone();
-        let mut remarks = Remarks::new();
         let mut stopped = None;
         let steps = || {
             for mut open in groups.into_values() {
@@ -1276,6 +1296,56 @@ mod tests {
                 assert!(of_whole.get() <= 2, "{value:?}: {} at {path} in {text}", of_whole.get());
             }
         }
+    }
+
+    /// The text, all changes and all notes have to be the same as with one step for each key.
+    #[test]
+    fn many_new_keys_in_one_map_are_the_same_at_once() {
+        const VALUES: [&str; 5] = ["7", "no", "[1, x]", "{b: 1}", "a b"];
+        let (mut at_once, mut single) = (0, 0);
+        for text in TEXTS {
+            let tree = read(text).valid().unwrap();
+            for id in tree.roots().flat_map(|root| tree.below(root)) {
+                if tree.node(id).kind != Kind::Map {
+                    continue;
+                }
+                let (document, map) = tree.locate_value(id);
+                let mut places: Vec<_> = (0..12)
+                    .map(|number| (document, map.join(Step::Key(format!("k{number}")))))
+                    .collect();
+                if let Some(key) = tree.entries(id).next().and_then(|(key, _)| tree.key_name(key)) {
+                    places.insert(5, (document, map.join(Step::Key(key.into_owned()))));
+                }
+                let value = |number: usize| VALUES[number % VALUES.len()].to_string();
+                let step = SetStep {
+                    values: (0..places.len()).map(value).collect(),
+                    places: places.clone(),
+                    options: OPTIONS,
+                };
+                let values: Vec<_> = step.values.iter().map(|value| value.as_str().into()).collect();
+                let set = |text: &Places, target: &Target| {
+                    let value = &values[target.number];
+                    set(text, target.document, &target.path, value, OPTIONS)
+                };
+                let change: Change = &set;
+                let run = |is_at_once: bool| {
+                    let mut editor = Editor::new(&tree).unwrap();
+                    let added = if is_at_once {
+                        editor.add_new_keys(&step, &values)
+                    } else {
+                        Remarks::new()
+                    };
+                    let count = added.len();
+                    let done = editor.step_beside(added, &places, change, usize::MAX, &|_| Vec::new());
+                    let done = done.map(|_| ()).map_err(|(_, problem)| problem.to_string());
+                    (count, done.map(|()| (editor.text, editor.changes, editor.notes)))
+                };
+                let ((count, now), (_, expected)) = (run(true), run(false));
+                *if count > 0 { &mut at_once } else { &mut single } += 1;
+                assert_eq!(now, expected, "{map} in {text}");
+            }
+        }
+        assert!(at_once > 80, "{at_once} at once and {single} not");
     }
 
     #[test]

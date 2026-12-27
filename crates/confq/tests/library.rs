@@ -747,6 +747,27 @@ fn an_update_does_everything_or_nothing() {
     assert!(answer.at("text").contains("  size: \"5\"\n") && answer.at("text").contains("  ports: 5"));
 }
 
+/// One step for each of them reads the whole file again.
+#[test]
+fn many_new_keys_with_texts_and_numbers_are_quick() {
+    let text = format!("a:\n{}", "  - {b: 1, c: [x, y]} # c\n".repeat(3000));
+    let value = |number: usize| match number % 3 {
+        0 => format!("\"{number}\""),
+        1 => "\"no\"".to_string(),
+        _ => number.to_string(),
+    };
+    let entries: Vec<String> = (0..300)
+        .map(|number| format!("\"k{number}\": {}", value(number)))
+        .collect();
+    let start = std::time::Instant::now();
+    let answer = update(&text, "[]", &format!("{{{}}}", entries.join(", ")), "");
+    let expected = |number| format!("k{number}: {}\n", value(number));
+    let expected: String = (0..300).map(expected).collect();
+    assert_eq!(answer.at("text"), format!("{text}{expected}"));
+    let seconds = start.elapsed().as_secs();
+    assert!(seconds < 40, "{seconds} seconds");
+}
+
 #[test]
 fn an_update_changes_one_map_of_one_document() {
     let values = r#"{"k": 5, "m": 6}"#;

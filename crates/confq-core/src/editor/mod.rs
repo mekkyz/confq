@@ -4,6 +4,7 @@ mod hidden;
 mod kept_aliases;
 mod new_entry;
 mod new_item;
+mod new_keys;
 mod new_value;
 mod same_comments;
 mod same_form;
@@ -730,85 +731,114 @@ fn add_in_gap(
     value: &Given,
     options: SetOptions,
 ) -> Result<Done> {
-    let missing = path.steps().get(gap.depth..).unwrap_or_default();
-    let here: Path = path.steps().iter().take(gap.depth + 1).cloned().collect();
-    if missing.len() > 1 && !options.creates_path {
-        let message = format!("{}. The rest of the path is missing too", gap.problem.message);
-        return Err(Problem {
-            code: "missing-steps",
-            message,
-            ..gap.problem
-        });
-    }
-    let beside = Beside {
-        around: gap.collection,
-        old,
-        is_deeper: missing.len() > 1,
-        is_target: true,
-    };
-    let (mut content, mut notes) = new_value(places, beside, value, options.read_as)?;
-    if missing.iter().any(|step| step.as_key() == Some("<<")) {
-        notes.push(unsaid::quoted_merge_key(places, gap.collection));
-    }
-    for step in missing.iter().skip(1).rev() {
-        content = wrapped(places, document, step, &content).map_err(|problem| problem.during(path))?;
-    }
-    let Some(step) = missing.first() else {
-        return Err(gap.problem);
-    };
-    let key = step_key(step, gap.collection.map(|id| places.node(id).kind))?;
-    let new_key = key.clone();
-    let entry = NewEntry {
-        key,
-        value: content,
-        is_ready: missing.len() == 1,
-    };
-    let written_value = entry.value.clone();
-    let number = gap.collection.map_or(0, |id| places.tree.children(id).count());
-    let (text, checked) = match gap.collection {
+    let new = Addition::new(places, (document, path), gap, old, value, options)?;
+    let (text, checked) = match new.collection {
         Some(collection) => {
             template::check_collection(
                 places,
                 collection,
-                &path.steps().iter().take(gap.depth).cloned().collect(),
+                &path.steps().iter().take(new.depth).cloned().collect(),
             )?;
-            insert(places, collection, &[entry], false)
+            insert(places, collection, &[new.entry], false)
         }
         None => {
             template::check_empty(places)?;
-            first_in_document(places, &entry)
+            first_in_document(places, &new.entry)
         }
     }
     .map_err(|problem| problem.during(format!("{path} cannot be added")))?;
-    if new_key.is_some() {
-        notes.insert(0, Note::new(format!("{} is a new key", places.true_path.of(&here))));
-    }
-    notes.extend(
-        gap.collection
-            .into_iter()
-            .flat_map(|id| alias_notes(places, id, new_key.as_deref())),
-    );
-    let path = if new_key.is_some() {
-        here
-    } else {
-        path.steps()
-            .iter()
-            .take(gap.depth)
-            .cloned()
-            .chain([Step::Index(number)])
-            .collect()
-    };
-    let changes = vec![Change {
-        document,
-        path,
-        action: Action::Add(written_value),
-    }];
     Ok(Done {
         text,
         checked,
-        changes,
-        notes,
+        changes: vec![new.change],
+        notes: new.notes,
     })
+}
+
+/// A new entry before it is in the text.
+struct Addition {
+    /// `None` for a text without a document.
+    collection: Option<NodeId>,
+    depth: usize,
+    entry: NewEntry,
+    change: Change,
+    notes: Vec<Note>,
+}
+
+impl Addition {
+    fn new(
+        places: &Places,
+        (document, path): (usize, &Path),
+        gap: Gap,
+        old: Option<NodeId>,
+        value: &Given,
+        options: SetOptions,
+    ) -> Result<Addition> {
+        let missing = path.steps().get(gap.depth..).unwrap_or_default();
+        let here: Path = path.steps().iter().take(gap.depth + 1).cloned().collect();
+        if missing.len() > 1 && !options.creates_path {
+            let message = format!("{}. The rest of the path is missing too", gap.problem.message);
+            return Err(Problem {
+                code: "missing-steps",
+                message,
+                ..gap.problem
+            });
+        }
+        let beside = Beside {
+            around: gap.collection,
+            old,
+            is_deeper: missing.len() > 1,
+            is_target: true,
+        };
+        let (mut content, mut notes) = new_value(places, beside, value, options.read_as)?;
+        if missing.iter().any(|step| step.as_key() == Some("<<")) {
+            notes.push(unsaid::quoted_merge_key(places, gap.collection));
+        }
+        for step in missing.iter().skip(1).rev() {
+            content = wrapped(places, document, step, &content).map_err(|problem| problem.during(path))?;
+        }
+        let Some(step) = missing.first() else {
+            return Err(gap.problem);
+        };
+        let key = step_key(step, gap.collection.map(|id| places.node(id).kind))?;
+        let new_key = key.clone();
+        let entry = NewEntry {
+            key,
+            value: content,
+            is_ready: missing.len() == 1,
+        };
+        let number = gap.collection.map_or(0, |id| places.tree.children(id).count());
+        if new_key.is_some() {
+            notes.insert(0, Note::new(format!("{} is a new key", places.true_path.of(&here))));
+        }
+        notes.extend(
+            gap.collection
+                .into_iter()
+                .flat_map(|id| alias_notes(places, id, new_key.as_deref())),
+        );
+        let path = if new_key.is_some() {
+            here
+        } else {
+            path.steps()
+                .iter()
+                .take(gap.depth)
+                .cloned()
+                .chain([Step::Index(number)])
+                .collect()
+        };
+        let change = Change {
+            document,
+            path,
+            action: Action::Add(entry.value.clone()),
+        };
+        Ok(Addition {
+            collection: gap.collection,
+            depth: gap.depth,
+            entry,
+            change,
+            notes,
+        })
+    }
 }
 
 impl Tree<'_> {

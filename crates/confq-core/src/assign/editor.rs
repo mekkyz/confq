@@ -1,6 +1,7 @@
 //! [`Editor::assign`] for every language.
 
 use crate::editor::{Editor, InDocument, ReadAs, SetOptions};
+use crate::json;
 use crate::parser::{Json, parse_as};
 use crate::path::{Path, Step};
 use crate::problem::{Problem, Result};
@@ -12,6 +13,9 @@ use std::collections::HashSet;
 
 /// A document, a path in it, and the text of the new value.
 type NewText = ((usize, Path), String);
+
+/// With more changes from texts to other values, all are read in the same way.
+const FEW: usize = 8;
 
 impl Editor<'_> {
     /// Gives a place new data and writes only what is different. `value` is JSON or YAML, whatever the language of the file is.
@@ -77,7 +81,14 @@ impl Editor<'_> {
     }
 
     /// Those of one kind that follow each other are written at once.
-    fn write_texts(&mut self, texts: Vec<(ReadAs, NewText)>) -> InDocument<()> {
+    fn write_texts(&mut self, mut texts: Vec<(ReadAs, NewText)>) -> InDocument<()> {
+        let count = texts.chunk_by(|one, other| one.0 == other.0).count();
+        if count > FEW && self.original().dialect().is_none() && self.settings().is_none() {
+            // each group reads the whole file again
+            for (read_as, (_, text)) in texts.iter_mut().filter(|(read_as, _)| *read_as == ReadAs::Text) {
+                (*read_as, *text) = (ReadAs::Data, json::string(text));
+            }
+        }
         for alike in texts.chunk_by(|one, other| one.0 == other.0) {
             let options = SetOptions {
                 read_as: alike.first().map(|(read_as, _)| *read_as).unwrap_or_default(),
