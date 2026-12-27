@@ -146,10 +146,11 @@ fn word(places: &Places, beside: Beside, (new, id): (&Tree, NodeId), given: Give
     if beside.old.is_some_and(|old| is_text(places, old) && keeps_tag(old)) {
         return NewText::Text(text.into_owned());
     }
-    if let Some(quoted) = quotes_beside(places, beside, &text).filter(|_| is_one_line) {
+    let is_quoted = matches!(node.style, Style::Single | Style::Double);
+    let follows = is_one_line && !(is_typed && is_quoted);
+    if let Some(quoted) = quotes_beside(places, beside, &text).filter(|_| follows) {
         return NewText::Written(quoted);
     }
-    let is_quoted = matches!(node.style, Style::Single | Style::Double);
     if is_typed && is_one_line && (is_quoted || means_the_same_beside(places, beside, new, id)) {
         return NewText::Written(raw.into());
     }

@@ -190,6 +190,27 @@ fn new_entries_look_like_the_ones_beside_them() {
 }
 
 #[test]
+fn quotes_that_somebody_typed_stay() {
+    for (value, read_as, expected) in [
+        ("'x'", ReadAs::Yaml, "- \"a\"\n- 'x'\n"),
+        ("'x'", ReadAs::LikeBefore, "- \"a\"\n- 'x'\n"),
+        ("'x'", ReadAs::Data, "- \"a\"\n- \"x\"\n"),
+        ("x", ReadAs::Yaml, "- \"a\"\n- x\n"),
+        ("x", ReadAs::LikeBefore, "- \"a\"\n- \"x\"\n"),
+        ("x", ReadAs::Text, "- \"a\"\n- \"x\"\n"),
+    ] {
+        let tree = crate::parse("- \"a\"\n");
+        let mut editor = Editor::new(&tree).unwrap();
+        let options = SetOptions {
+            read_as,
+            creates_path: false,
+        };
+        editor.set(0, &"[+]".parse().unwrap(), value, options).unwrap();
+        assert_eq!(editor.finish().unwrap().text, expected, "{value} {read_as:?}");
+    }
+}
+
+#[test]
 fn json_keeps_its_lines_and_its_comments() {
     let text =
         "{\n  // one\n  \"a\": {\n    \"b\": 1.10 // two\n  },\n  \"l\": [1, 2],\n  /* three */\n  \"c\": \"x\"\n}\n";
