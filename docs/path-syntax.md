@@ -87,10 +87,12 @@ Between a path and a value, there can be one of these signs:
 
 | Sign | What is true | Example |
 |---|---|---|
-| `=` | the value is this text. `=80` finds `80` and `"80"`, not `8080` | `kind=Deployment` |
-| `!=` | it is another one, or the key is missing. This is the opposite of `=`, so `--where 'a!=1'` is the same as `--without a=1` | `kind!=Job` |
-| `<` `<=` `>` `>=` | it is a number, also one in quotes, that is smaller or larger | `spec.replicas>=3` |
-| `~=` | it is a text like this one, in which `*` stands for any letters | `image~=nginx:*` |
+| `=` | the value is this text. `=80` finds `80` and `"80"`, not `8080` | `kind=Job` |
+| `!=` | it is another one, or the key is missing | `kind!=Job` |
+| `<` `<=` `>` `>=` | it is a number, also one in quotes, that is smaller or larger | `port>=80` |
+| `~=` | it is a text like this one, in which `*` stands for any letters | `tag~=1.*` |
+
+`!=` is the opposite of `=`, so `--where 'a!=1'` is the same as `--without a=1`.
 
 ```console
 $ confq get shop.yml 'containers[*].name' --where 'containers[*].image~=nginx:*'

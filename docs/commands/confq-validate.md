@@ -108,8 +108,7 @@ spec:
           properties:
             spec:
               type: object
-              properties:
-                size: {type: integer}
+              properties: {size: {type: integer}}
 ```
 
 <!-- file: k8s/shop.yml -->

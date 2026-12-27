@@ -92,7 +92,7 @@ dry run, nothing was written (1 line changed, 17 stay exactly as they are)
 | a value only where there is none | `.services[].scale //= 1` |
 | one more item, or without some | `.services.web.ports += ["8080:80"]`, `.users \|= map(select(.age >= 18))` |
 | several entries at once | `.services.web += {restart: "always", tty: true}` |
-| remove something | `del(.services[].scale)` |
+| delete an entry | `del(.services.web)` |
 | several changes | `.services.web.scale = 3 \| del(.users)` |
 
 Replace a part of a text, everywhere:
