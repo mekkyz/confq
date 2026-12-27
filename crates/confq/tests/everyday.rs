@@ -649,6 +649,21 @@ fn override_gives_a_map_its_own_value() {
         &["set", "s[*].r", "5", "--override"],
         "b: &b {r: 1}\ns:\n  w: {<<: *b, r: 5}\n  v: {<<: *b, r: 5}\n",
     );
+    // the anchor of the old value stays only there, and its type goes with the new one
+    for (old, new, written) in [
+        ("&r \"no\"", "always", "\"always\""),
+        ("&r 'no'", "a: b", "'a: b'"),
+        ("&r 1", "2", "2"),
+        ("&r !t x", "y", "!t y"),
+        ("!t &r x", "y", "!t y"),
+        ("&r x", "&q y", "\"&q y\""),
+        ("&r 1", "&q 2", "&q 2"),
+        ("&r {n: 1}", "[1]", "[1]"),
+    ] {
+        let text = format!("b: &b\n  r: {old}\nc:\n  <<: *b\nd: *r\n");
+        let own = text.replace("<<: *b\n", &format!("<<: *b\n  r: {written}\n"));
+        becomes("t.yml", &text, &["set", "c.r", new, "--override"], &own);
+    }
 }
 
 #[test]

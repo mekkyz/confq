@@ -617,6 +617,9 @@ fn add_in_gap(
         });
     }
     let (mut content, mut notes) = new_value(places, old, gap.collection, value, options.read_as)?;
+    if let Some(old) = old {
+        content = without_anchor_of(places, old, value, content);
+    }
     if missing.iter().any(|step| step.as_key() == Some("<<")) {
         notes.push(unsaid::quoted_merge_key(places, gap.collection));
     }
@@ -675,6 +678,26 @@ fn add_in_gap(
         changes,
         notes,
     })
+}
+
+/// The old value stays at its place, and with its anchor the name would be there twice.
+fn without_anchor_of(places: &Places, old: NodeId, given: &Given, content: String) -> String {
+    let anchor_in = |text: &str| {
+        let tree = parse_value(text, places.tree.syntax);
+        let span = tree.node(tree.first_root()?).anchor?;
+        Some((span, tree.raw(span).to_string()))
+    };
+    let Some((span, name)) = anchor_in(&content) else {
+        return content;
+    };
+    let is_old = places.node(old).anchor.is_some_and(|old| places.tree.raw(old) == name);
+    if !is_old || anchor_in(given.text).is_some_and(|(_, own)| own == name) {
+        return content;
+    }
+    let (start, end) = (span.start as usize, span.end as usize);
+    let rest = slice(&content, end, content.len());
+    let breaks = [places.newline, " "].into_iter().find_map(|gap| rest.strip_prefix(gap));
+    format!("{}{}", slice(&content, 0, start), breaks.unwrap_or(rest))
 }
 
 impl Tree<'_> {
