@@ -237,6 +237,7 @@ fn note_text(note: &Note, lines: &BTreeSet<usize>) -> String {
     let advice = match note.advice {
         Some(Advice::ReadAsYaml) if is_closed() => ", send it without quotes if it is something else",
         Some(Advice::ReadAsYaml) => ", use --yaml if it is something else",
+        Some(Advice::KeepAsText) if is_closed() => ", send it in quotes to keep it a text",
         Some(Advice::KeepAsText) => ", use --text to keep it a text",
         Some(Advice::KeepQuotes | Advice::KeepLines) => ", use --text to keep them",
         Some(Advice::LeaveQuotesOut) => ", use --yaml to leave them out",

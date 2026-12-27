@@ -784,6 +784,99 @@ fn a_value_keeps_the_type_that_is_meant() {
 }
 
 #[test]
+fn a_text_over_a_number_loses_nothing() {
+    let place = Workplace::new(&[]);
+    let mut app = App::start(&place, &["--write"]);
+    let mut change = |file: &str, before: &str, value: &str| {
+        place.write(file, before);
+        let changed = app.call("change", &set(file, "a", value));
+        assert!(!changed.is_error, "{before} {value}: {changed:?}");
+        let notes = changed.texts[1..].iter().flat_map(|text| text.lines());
+        let notes: Vec<&str> = notes.filter(|line| line.starts_with("note: ")).collect();
+        (place.read(file), notes.join("\n"))
+    };
+    for (before, value, after) in [
+        // the number says the same
+        ("1", r#""5""#, "5"),
+        ("1", r#""-5""#, "-5"),
+        ("1.2", r#""1.5""#, "1.5"),
+        ("1", r#""1234567890123456789""#, "1234567890123456789"),
+        // it does not
+        ("3.10", r#""3.10""#, "\"3.10\""),
+        ("01234", r#""01234""#, "\"01234\""),
+        ("1.2", r#""1.30""#, "\"1.30\""),
+        ("1.2", r#""2.0""#, "\"2.0\""),
+        ("1", r#""1e3""#, "\"1e3\""),
+        ("1", r#""0x10""#, "\"0x10\""),
+        ("1", r#""123456789012345678901""#, "\"123456789012345678901\""),
+        ("1", r#""true""#, "\"true\""),
+        ("1", r#""null""#, "\"null\""),
+        ("1", r#""[1]""#, "\"[1]\""),
+        ("1", r#""\"5\"""#, "\"\\\"5\\\"\""),
+        ("true", r#""no""#, "\"no\""),
+        ("true", r#""5""#, "\"5\""),
+        ("{}", r#""3.10""#, "\"3.10\""),
+        // a number is a number
+        ("x", "5", "5"),
+        ("\"5\"", "5", "5"),
+        ("1", "1.5", "1.5"),
+        ("x", "true", "true"),
+        ("1", "null", "null"),
+        // JSON has no such type, so the old value says what is meant
+        ("!Ref b", r#""!Ref c""#, "!Ref c"),
+    ] {
+        let (text, notes) = change("a.yml", &format!("a: {before}\n"), value);
+        assert_eq!(text, format!("a: {after}\n"), "{before} {value}");
+        assert!(notes.is_empty() || !value.starts_with('"'), "{before} {value}: {notes}");
+    }
+    for (file, before, value, after) in [
+        ("a.json", "{\"a\": 1}\n", r#""3.10""#, "{\"a\": \"3.10\"}\n"),
+        ("a.json", "{\"a\": 1}\n", r#""3""#, "{\"a\": 3}\n"),
+        ("a.toml", "a = 1\n", r#""3.10""#, "a = \"3.10\"\n"),
+        ("a.toml", "a = 2024-01-31\n", r#""2024-02-01""#, "a = 2024-02-01\n"),
+        ("a.tf", "a = 1\n", r#""3.10""#, "a = \"3.10\"\n"),
+        ("a.tf", "a = 1\n", r#""3""#, "a = 3\n"),
+        (".env", "a=1\n", r#""3.10""#, "a=3.10\n"),
+    ] {
+        assert_eq!(change(file, before, value).0, after, "{file} {value}");
+    }
+    let (text, notes) = change("a.yml", "a: true\n", r#""false""#);
+    assert_eq!(text, "a: \"false\"\n");
+    assert_eq!(
+        notes,
+        "note: a.yml: a was true or false and gets a text now, send the value without quotes if it is none"
+    );
+    let (text, notes) = change("a.yml", "a: 1\n", "3.10");
+    assert_eq!(text, "a: 3.10\n");
+    assert_eq!(
+        notes,
+        "note: a.yml: line 1: 3.10 is read as the number 3.1, send it in quotes to keep it a text"
+    );
+}
+
+#[test]
+fn the_fix_of_a_finding_is_a_change_that_repairs_it() {
+    let text = "python: 3.10\ncountry: no\nzip: 01234\nmode: 0644\ntime: 12:30\nversions: [1.20, 1.21]\n";
+    let place = Workplace::new(&[("a.yml", text)]);
+    let mut app = App::start(&place, &["--write"]);
+    let mut count = 0;
+    loop {
+        let checked = app.call("check", r#"{"file":"a.yml"}"#);
+        let Some(row) = checked.texts[0].contains('\t').then(|| checked.rows().remove(0)) else {
+            break;
+        };
+        assert!(row.value.contains("in quotes"), "{row:?}");
+        let found = app.call("find", &format!(r#"{{"file":"a.yml","path":"{}"}}"#, row.path));
+        let value = found.rows().remove(0).value.replace('"', "");
+        let changed = app.call("change", &set("a.yml", &row.path, &format!("\"{value}\"")));
+        assert!(changed.all().contains("\"written\": true"), "{row:?}: {changed:?}");
+        count += 1;
+        assert!(count < 10, "{row:?}");
+    }
+    assert!(count > 4, "{count}: {}", place.read("a.yml"));
+}
+
+#[test]
 fn nothing_changes_without_the_flag() {
     let place = Workplace::new(&[("compose.yml", COMPOSE)]);
     let mut app = App::start(&place, &[]);

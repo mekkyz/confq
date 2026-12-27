@@ -417,6 +417,18 @@ fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &
     Some(failure.tip(same().unwrap_or_else(|| take_away(condition))).tip(deeper))
 }
 
+/// True for a map or a list in brackets.
+fn is_open(value: &str) -> bool {
+    value.starts_with(['{', '['])
+}
+
+/// True if a number says all that the text says, so not for `3.10`, `01234` or `1e3`.
+fn is_same_as_number(text: &str) -> bool {
+    let is_whole = || text.parse::<i64>().is_ok_and(|number| number.to_string() == text);
+    let is_fraction = || text.contains('.') && text.parse::<f64>().is_ok_and(|number| number.to_string() == text);
+    is_whole() || is_fraction()
+}
+
 /// Cargo takes only texts in the `[env]` of its own settings. Other programs also take `true` in a table with this name.
 fn is_variable_of_cargo(file: &str, path: &Path) -> bool {
     let keys: Option<Vec<&str>> = path.steps().iter().map(Step::as_key).collect();
@@ -859,7 +871,7 @@ impl Changing<'_> {
     /// How to read a value for these places. Every single one is a text where Cargo takes no other.
     pub(super) fn options_for(&self, places: &[(usize, Path)], value: &str) -> SetOptions {
         let mut options = self.request.options;
-        let is_open = value.starts_with(['{', '[', '"', '\'']);
+        let is_open = is_open(value) || value.starts_with(['"', '\'']);
         let is_variable = |(_, path): &(usize, Path)| is_variable_of_cargo(&self.source.name, path);
         if options.read_as == ReadAs::LikeBefore && !is_open && places.iter().all(is_variable) {
             options.read_as = ReadAs::Text;
@@ -867,7 +879,7 @@ impl Changing<'_> {
         options
     }
 
-    /// The value as this file writes it. A program often sends `"8080"` where the file has a number, and then it stays one.
+    /// The value as this file writes it. A text of JSON stays a text, except where only the old value can say what is meant.
     fn typed(&self, now: &Tree, places: &[(usize, Path)], value: &str, form: Form) -> Result<(String, SetOptions)> {
         let options = self.options_for(places, value);
         let read_as = |read_as| SetOptions { read_as, ..options };
@@ -881,21 +893,42 @@ impl Changing<'_> {
                 .then(|| (value.to_string(), read_as(ReadAs::Text)))
                 .ok_or_else(failure);
         }
-        let is_other = |(document, path): &(usize, Path)| {
+        let old = |(document, path): &(usize, Path)| {
             let old = now.find(*document, path).and_then(|found| now.resolve(found.value));
-            old.is_ok_and(|old| !matches!(&*now.type_name(old), "str" | "null"))
+            old.ok().map(|old| (old, now.type_name(old)))
+        };
+        let is_like_before = |(old, kind): (NodeId, String)| match kind.as_str() {
+            "str" | "null" | "bool" => false,
+            // a program often sends "8080" for a number
+            "int" | "float" => is_same_as_number(value),
+            "map" | "seq" => is_open(value) || now.children(old).next().is_some(),
+            // JSON has no word for the others, such as a date
+            _ => true,
         };
         Ok(match form {
             Form::Json => {
                 let path = places.first().map(|(_, path)| path.to_string()).unwrap_or_default();
                 (written(now, &path, value).map_err(in_file)?, read_as(ReadAs::Yaml))
             }
-            Form::Text if !places.iter().any(is_other) => {
+            Form::Text if !places.iter().filter_map(old).any(is_like_before) => {
+                if matches!(value, "true" | "false") {
+                    self.say_text_for_switch(places, |place| old(place).is_some_and(|(_, kind)| kind == "bool"));
+                }
                 let (value, way) = as_written(now, value).map_err(in_file)?;
                 (value, read_as(way))
             }
             Form::Asked | Form::Text => (value.to_string(), options),
         })
+    }
+
+    /// An agent that sends `"false"` for `true` often means the other word and no text.
+    fn say_text_for_switch(&self, places: &[(usize, Path)], is_switch: impl Fn(&(usize, Path)) -> bool) {
+        if let Some((_, path)) = places.iter().find(|place| is_switch(place)) {
+            let file = self.source.shown_name();
+            say_note(format!(
+                "{file}: {path} was true or false and gets a text now, send the value without quotes if it is none"
+            ));
+        }
     }
 
     /// The value for each place. One version for many packages leaves the sign in front of each, such as `=`.

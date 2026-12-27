@@ -57,6 +57,9 @@ The agents of VS Code and Zed usually have a terminal, so try them without it fi
 the agent sees that `"8080"` is not the number `8080`. If something is wrong, the answer says which argument helps, such as
 `"document": "Deployment/web"`.
 
+With `change`, `"3.10"` is written as a text, and `3.10`, `true` and `null` without quotes as what they are. Many agents send `"5"` for a
+number, so where the file has a number, it stays one if nothing gets lost: `"5"` becomes `5`, but `"3.10"` and `"01234"` become texts.
+
 An answer has at most 20,000 characters, because many apps cut longer ones. Of a larger file the agent gets an outline, such as
 `services.web {5 keys}`, and then asks for a part. With `depth` it can ask for an outline of any file. A value or a comment with more than
 1,000 characters is cut, and the row says how much is missing. If the agent asks for exactly this value in one file, it gets up to 15,000 of
