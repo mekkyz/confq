@@ -20,7 +20,8 @@ The name of a file says what it is: `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndj
 | `combine` | yes | yes | yes | yes | yes | yes |
 | `combine --into` | yes | yes | no | no | no | no |
 
-A command that cannot work in a file says so and changes nothing. The exit code is 2 then.
+A command that cannot work in a file says so and changes nothing. The exit code is 2 then. The same goes for formats that confq does not
+read, such as XML, KDL, `.properties` and CSV. `lint` has a finding for them, with the exit code 1.
 
 - `merge` with three files joins the lines of the other formats as git does. It does not look at their values, only for
   [new mistakes](merge.md#what-confq-does-not-check).

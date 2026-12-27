@@ -9,14 +9,14 @@ use crate::failure::{Answer, Failure, Result};
 use crate::input::{
     NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, note_language, read, settle, shown_name,
 };
-use crate::language::{is_markdown_name, parse_named};
+use crate::language::{is_markdown_name, parse_named, unread_format};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::{tip_for_hcl, tip_for_toml};
 use crate::writing::save;
 use clap::Command;
 use confq_core::lint::{
-    Checked, Finding, Format, Rule, github_notices, likely_text, lint_in, notes_about, text_to_mark, value_text,
-    with_spaces_before_comments,
+    self, Checked, Finding, Format, Report, Rule, github_notices, likely_text, lint_in, notes_about, text_to_mark,
+    value_text, with_spaces_before_comments,
 };
 use confq_core::markdown::{Top, top};
 use confq_core::program::PROGRAM;
@@ -155,7 +155,9 @@ fn run(call: &Call) -> Result<Answer> {
         let is_other = matches!(language, Language::Toml | Language::Hcl(_)) && text.is_none_or(is_other);
         let is_settings = |settings: Settings| text.is_none_or(|text| settings.can_read(text));
         let is_settings = matches!(language, Language::Settings(settings) if is_settings(settings));
+        let unread = text.and_then(|text| unread_format(name, text));
         let report = match lint_in(yaml, language, &ignored) {
+            Ok(_) if let Some(format) = unread => lint_report_of(format, &ignored),
             Ok(report) => report,
             Err(problem) => {
                 failures.push(wrong_comment(&shown, problem));
@@ -181,7 +183,7 @@ fn run(call: &Call) -> Result<Answer> {
         notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
-        if !lines.is_empty() && !is_other && !is_settings {
+        if !lines.is_empty() && !is_other && !is_settings && unread.is_none() {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let explained = text.filter(|_| is_wanted).and_then(|text| {
                 let as_json = || (json != Json::Lines).then(|| explain(&shown, &parse_only_json(text)))?;
@@ -248,6 +250,16 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(say_summary(&checked, names.len() - left_out, ""))
 }
 
+/// The only finding of a file in a format that confq does not read.
+fn lint_report_of(format: &str, ignored: &[Rule]) -> Report {
+    let mut findings = vec![lint::unread_format(format)];
+    findings.retain(|finding| !ignored.contains(&finding.rule));
+    Report {
+        findings,
+        ..Report::default()
+    }
+}
+
 /// Writes a repair and shows it. The rest of the command looks at the file after that.
 fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
     let is_number = |number: &usize| *number > 0;
@@ -271,7 +283,7 @@ fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
     let unknown = match language {
         Language::Settings(settings) if settings.can_read(&source.text) => Some(settings.language()),
         Language::Hcl(_) if language.parse(&source.text).is_hcl() => Some("HCL"),
-        _ => None,
+        _ => unread_format(name, source.yaml()),
     };
     if let Some(language) = unknown {
         say_note(format!(

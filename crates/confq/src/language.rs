@@ -4,8 +4,9 @@ use crate::command_line::Call;
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, shown_name};
 use crate::places::Named;
-use confq_core::Tree;
+use confq_core::program::PROGRAM;
 use confq_core::suggest::closest;
+use confq_core::{Style, Tree, parse_only_json};
 use std::sync::OnceLock;
 
 /// The words for each language, the one for messages first, and a name that stands for it.
@@ -23,6 +24,23 @@ const LANGUAGES: [(&[&str], &str); 13] = [
     (&["ini"], "input.ini"),
     (&["gitconfig", "gitmodules"], ".gitconfig"),
     (&["markdown", "md"], "input.md"),
+];
+
+/// Endings of files that nobody would call YAML, and what they are.
+const UNREAD: [(&[&str], &str); 13] = [
+    (&["xml", "svg", "xsd", "csproj", "fsproj", "vbproj"], "XML"),
+    (&["plist"], "a property list of Apple"),
+    (&["html", "htm"], "HTML"),
+    (&["kdl"], "KDL"),
+    (&["csv", "tsv"], "a table such as CSV"),
+    (&["properties"], "a file with Java properties"),
+    (&["pkl"], "Pkl"),
+    (&["cue"], "CUE"),
+    (&["dhall"], "Dhall"),
+    (&["nix"], "Nix"),
+    (&["jsonnet", "libsonnet"], "Jsonnet"),
+    (&["ron"], "RON"),
+    (&["lua"], "Lua"),
 ];
 
 /// A file whose words are not in the list, because it often has a password in it.
@@ -105,6 +123,32 @@ pub(crate) fn flag_for(name: &str) -> Option<String> {
     let word = LANGUAGES.iter().find(|(_, name)| name == given);
     let word = word.and_then(|(words, _)| words.first()).unwrap_or(&NPMRC.0);
     Some(format!("{FLAG} {word}"))
+}
+
+/// What a file is that confq does not read, such as KDL. `None` for any other name, and for a map or a list of YAML or JSON.
+pub(crate) fn unread_format(name: &str, text: &str) -> Option<&'static str> {
+    let (_, ending) = telling_name(name).rsplit_once('.')?;
+    let ending = ending.to_lowercase();
+    let known = UNREAD.iter().find(|(endings, _)| endings.contains(&ending.as_str()));
+    let (_, format) = known?;
+    let tree = parse_named(name, text);
+    // { a = 1; } of another language is a map in brackets too
+    let is_json = || tree.is_json() || parse_only_json(text).problems().is_empty();
+    let is_read = |root| {
+        let node = tree.node(root);
+        node.is_collection() && (node.style != Style::Flow || is_json())
+    };
+    let mut roots = tree.documents().iter().filter_map(|document| document.root);
+    let is_markup = text.trim_start().starts_with('<') && !text.trim_start().starts_with("<<");
+    let is_yaml = tree.problems().is_empty() && !is_markup && roots.any(is_read);
+    (!is_yaml && !tree.is_template()).then_some(format)
+}
+
+/// Why a file in such a format is refused.
+pub(crate) fn unread(name: &str, format: &str) -> Failure {
+    let message = format!("this is {format}, and {PROGRAM} does not read that");
+    let tip = format!("{PROGRAM} reads YAML, JSON, TOML, HCL, .env and INI files");
+    Failure::new(message).in_file(shown_name(name)).tip(tip)
 }
 
 pub(crate) fn is_markdown_name(name: &str) -> bool {

@@ -5,7 +5,7 @@ use crate::command_line::{Call, shell_word};
 use crate::failure::{Cause, Failure, Result};
 use crate::fence;
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
-use crate::language::{is_given_for, is_markdown_name, parse_named, telling_name};
+use crate::language::{is_given_for, is_markdown_name, parse_named, telling_name, unread, unread_format};
 use crate::output::{are_messages_held, release_messages, say_messages, say_note};
 use crate::search::hides_values;
 use confq_core::lint::lint_in;
@@ -464,10 +464,14 @@ pub(crate) fn refuse_other_file(name: &str) -> Result<()> {
     if is_given_for(name) && !language.is_yaml() {
         return Err(refusal(name, language));
     }
-    let is_other = !language.is_yaml();
+    // only a file with an ending of its own has to be read
+    let is_other = !language.is_yaml() || !is_known_name(name) && Path::new(name).extension().is_some();
     let content = is_other.then(|| read_content(Path::new(name)).ok()).flatten();
     match content.as_deref().map(text::decode) {
-        Some(Ok(text)) => refuse_other_languages(name, text),
+        Some(Ok(text)) => match unread_format(name, text) {
+            Some(format) => Err(unread(name, format)),
+            None => refuse_other_languages(name, text),
+        },
         _ => Ok(()),
     }
 }
@@ -526,6 +530,9 @@ pub(crate) fn valid<'text>(name: &str, text: &'text str) -> Result<Tree<'text>> 
 
 /// The tree, or why a file such as `nginx.conf` is neither YAML nor INI, or the explanation of its first mistake.
 fn valid_yaml<'text>(name: &str, tree: Tree<'text>, text: &str) -> Result<Tree<'text>> {
+    if let Some(format) = unread_format(name, text) {
+        return Err(unread(name, format));
+    }
     explained(name, tree).map_err(|failure| match Settings::why_not(name, text) {
         Some(reason) => Failure::new(reason).in_file(name),
         None => failure,

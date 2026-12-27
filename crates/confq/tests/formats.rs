@@ -439,3 +439,56 @@ fn no_other_language_gets_a_repair_for_yaml() {
         assert_eq!(place.read(name), text, "{name}: {}", run.messages);
     }
 }
+
+#[test]
+fn a_format_that_is_not_read_is_named_and_no_success() {
+    let place = Workplace::new(&[
+        ("a.kdl", "title \"x\"\nnode {\n  a 1\n}\n"),
+        ("one.KDL", "a b c\n"),
+        ("empty.kdl", ""),
+        ("pom.xml", "<?xml version=\"1.0\"?>\n<a>1</a>\n"),
+        ("Info.plist", "<dict>\n<key>a: b</key>\n</dict>\n"),
+        ("a.properties", "server.port=1\nname=x\n"),
+        ("a.nix", "{ a = 1; }\n"),
+    ]);
+    let before = place.all();
+    for (name, format) in [
+        ("a.kdl", "KDL"),
+        ("one.KDL", "KDL"),
+        ("empty.kdl", "KDL"),
+        ("pom.xml", "XML"),
+        ("Info.plist", "a property list of Apple"),
+        ("a.properties", "a file with Java properties"),
+        ("a.nix", "Nix"),
+    ] {
+        let told =
+            format!("{name}:1:1: This is {format}, and confq does not read that. Leave the file out. (syntax)\n");
+        place.run(&["lint", name]).expect(1, &told, &["1 finding in 1 file"]);
+        let message = format!("error: {name}: this is {format}, and confq does not read that\n");
+        let tip = "tip: confq reads YAML, JSON, TOML, HCL, .env and INI files";
+        for words in [
+            &["get", name, "a"][..],
+            &["paths", name],
+            &["set", name, "a", "1", "--create"],
+            &["delete", name, "a"],
+            &["validate", name],
+            &["split", name],
+            &["diff", name, name],
+            &[name],
+        ] {
+            place.run(words).expect(2, "", &[&message, tip]);
+        }
+        place
+            .run(&["lint", name, "--repair"])
+            .says(1, &["no repair is known", "nothing was written"]);
+    }
+    assert_eq!(place.all(), before);
+    // YAML and JSON stay what they are, whatever the file is called
+    for text in ["a: 1\nb: [2]\n", "- a: 1\n", "{\"a\": 1}\n", "a: 1\n---\nb: 1\n"] {
+        for name in ["y.xml", "y.properties", "y.jsonnet"] {
+            place.write(name, text);
+            place.run(&["lint", name]).expect(0, "", &[]);
+            place.run(&["paths", name]).says(0, &[]);
+        }
+    }
+}

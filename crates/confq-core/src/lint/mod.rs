@@ -22,6 +22,7 @@ use crate::parser::template::has_marks;
 use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
+use crate::program::PROGRAM;
 use crate::proof::Proof;
 use crate::reader::{Meaning, read};
 use crate::second_opinion;
@@ -644,6 +645,12 @@ fn unreadable(problem: &Problem) -> Finding {
 fn foreign(words: &str) -> Finding {
     let message = format!("This is not YAML, it looks like {words}.");
     about_the_file(START, message, "Check the name of the file, or leave it out.")
+}
+
+/// For a file whose name says that it is in a format that nobody reads here, such as `KDL`.
+pub fn unread_format(format: &str) -> Finding {
+    let message = format!("This is {format}, and {PROGRAM} does not read that.");
+    about_the_file(START, message, "Leave the file out.")
 }
 
 fn about_the_file(place: Place, message: impl Into<String>, fix: &str) -> Finding {
