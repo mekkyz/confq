@@ -1,7 +1,8 @@
 # Why not yq?
 
-Use [yq](https://github.com/mikefarah/yq) if you want to ask questions about a file, calculate, put maps together or convert: it
-has a whole language for that, and confq has none. Use confq if you change files that people read, or take them apart and put them back.
+Use [yq](https://github.com/mikefarah/yq) if you want to convert between formats, read XML or change comments: it has a whole language for
+that. Use confq if you change files that people read, or take them apart and put them back. It also [calculates and
+compares](expressions.md) with the syntax of jq.
 
 When yq writes a file, most blank lines are gone and the indentation can change. confq leaves every other line as it is. It is not the
 only one: [edikt](https://github.com/jhheider/edikt), [fig](https://github.com/diaryx-org/fig),
@@ -159,9 +160,9 @@ dasel -i json --root '$this["include"][0] = "index.d.ts-new"' < tsconfig.json > 
 ## Where the other tools are better
 
 confq knows YAML, JSON, TOML, HCL, `.env` and INI, and no XML or CSV. It converts nothing, except that `get --format json` prints a value of
-a file as JSON. It has no language for expressions: `--where` can ask if a value is there or if it is a certain one, but confq cannot
-calculate, compare numbers or put maps together. It has no command for comments either, so you change them in an editor. For all of that,
-take one of these:
+a file as JSON. [`confq query` and `confq update`](expressions.md) calculate, compare and combine with the syntax of jq, but not every
+function of jq is there, and an update stops where it would lose a tag or a comment. confq has no command for comments either, so you
+change them in an editor. For all of that, take one of these:
 
 - **yq**: conditions, regular expressions, calculating, sorting, merging, and converting between YAML, JSON, XML, TOML, CSV and more. It is
   also older and much more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project

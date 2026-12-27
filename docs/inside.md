@@ -48,6 +48,8 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
 | HCL, the language of Terraform: a reader for the same tree, and what is new when a name or a block is added | `hcl.rs`, `hcl_add.rs` and `hcl_replace.rs` in `toml` |
 | `.env` and INI: what the usual programs agree on | `settings` |
 | JSON with comments: they become blanks for both parsers, and which files are JSON | `parser/json.rs` |
+| The expressions of `query` and `update`: read, evaluated in a second run of the program, and their values | `confq/src/expression` |
+| What is different after an expression, and how it is written | `differences.rs` and `write_data.rs` in `confq/src/commands` |
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs`, `parser/ways.rs`, and `likely.rs` and `values.rs` in `lint` |
 | Where the YAML at the top of a Markdown file ends | `markdown.rs`. `read_one` and `read_one_of_many` in `confq/src/input.rs` take only this part |
 | The interactive view | `confq/src/view` |

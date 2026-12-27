@@ -190,8 +190,8 @@ tab key completes the keys of the file while you type.
 | `.["database.yml"].production` | `'"database.yml".production'` or `/database.yml/production` |
 | `strenv(TAG)` | `"$TAG"`, the shell puts the value in |
 
-confq has paths and conditions, and no language. A second `--where` means "and". For "or", larger and smaller, parts of a text, a new value
-made from the old one, or two values side by side, use [yq](https://github.com/mikefarah/yq). `[-1]` for the last item does not exist
-either.
+A path only leads to values, and a second `--where` means "and". For "or", larger and smaller, parts of a text, a new value made from the
+old one, or two values side by side, [`confq query` and `confq update`](expressions.md) take an expression with the syntax of jq. `[-1]` for
+the last item exists only there.
 
 Conditions compare texts, so `privileged=true` does not find `yes`. `confq lint` finds [such words](lint.md#boolean-word).

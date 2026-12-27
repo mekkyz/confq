@@ -42,7 +42,7 @@ error: compose.yml: there is nothing at services.db.port: the keys are image (li
 exit code 2
 ```
 
-A list or a map is printed as YAML. If you want to go through a list or choose by a condition, [take yq](#if-another-tool-fits-better).
+A list or a map is printed as YAML. If you want to go through a list or choose by a condition, take [an expression](expressions.md).
 
 ## A text stays a text
 
@@ -611,8 +611,9 @@ not move either.
 
 ## If another tool fits better
 
-[yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, for questions with "or" or "larger than",
-and for XML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). For [TOML files](toml.md) such as
+For a value that has to be computed, and for questions with "or" or "larger than", confq has [expressions](expressions.md).
+[yq](https://github.com/mikefarah/yq) is the better choice for XML and to change comments. It writes the whole file again, so
+[blank lines and spaces can change](yq-blank-lines.md). For [TOML files](toml.md) such as
 `Cargo.toml`, for [`.env` files](env.md), for [INI files](ini.md) and for [Terraform](terraform.md), confq has pages of their own. `sed`
 changes only what you tell it to, but it does not know which `image:` belongs to which service.
 

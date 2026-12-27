@@ -111,8 +111,8 @@ services:
     image: postgres:18
 ```
 
-It has no language for queries or for calculating, so [yq is still the better tool](changing-values.md#if-another-tool-fits-better) for
-that. [edikt](https://github.com/jhheider/edikt), [fig](https://github.com/diaryx-org/fig), [stury](https://github.com/filip-41/stury),
+For a change that yq calculates, [`confq update`](expressions.md) takes an expression with the syntax of jq, and it writes only the lines with
+new values. [edikt](https://github.com/jhheider/edikt), [fig](https://github.com/diaryx-org/fig), [stury](https://github.com/filip-41/stury),
 [yaml-rt](https://github.com/hdevalke/yaml-rt), [yerba](https://github.com/marcoroth/yerba) and [yqr](https://github.com/zoosky/yqr) also
 leave the other lines alone, and edikt, stury and yqr take expressions like those of yq:
 `edikt -i '.services.db.image = "postgres:18"' compose.yml`.

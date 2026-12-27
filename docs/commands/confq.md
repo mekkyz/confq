@@ -35,6 +35,8 @@ In TOML files, [some commands do not work yet](../toml.md#what-does-not-work-yet
 - [sort](confq-sort.md): put keys or items in order
 - [edit](confq-edit.md): open one part in your editor
 - [patch](confq-patch.md): apply a JSON Patch
+- [query](confq-query.md): ask with an expression, as in jq
+- [update](confq-update.md): change values with an expression, as in jq
 
 ### Find
 

@@ -13,7 +13,8 @@ confq follows [semantic versioning](https://semver.org): a script that works wit
 - what a command writes to standard output, and that messages go to standard error
 
 **A minor version (1.8, 1.9) may add**
-- commands, flags and fields in JSON. If a file has the name of a new command, such as `validate`, write `confq ./validate` for the file
+- commands, flags and fields in JSON. If a file has the name of a new command, such as `validate`, `query` or `update`, write
+  `confq ./query` for the file
 - lint rules and newer schemas for `validate`, so an update can bring new findings. Name a fixed version on a build server, as in the example
   for [GitHub Actions](github-actions.md)
 - support for files that confq refused before
@@ -25,6 +26,7 @@ It may also write a changed value in another form, such as `|`, `>` or quotes. W
 - the wording of messages and of the help, and the order of notes
 - the interactive view, its keys and colours
 - which repair is shown for a broken file, and which findings have a `command` in JSON
+- the words that `query` and `update` have for a mistake in an expression, and which functions they know beside the ones of jq 1.7
 - the tools of `confq mcp`, their arguments and their words, because an agent reads them new each time
 - what `confq lsp` offers at a finding or while you type, and what it says about a value
 - the library `confq-core`
@@ -43,6 +45,7 @@ under "Deprecated". It keeps working until the next major version.
 | YAML | [1.2.2](https://yaml.org/spec/1.2.2/). `lint` and `why` also know what programs with 1.1 read |
 | `confq validate --schema` | [JSON Schema](https://json-schema.org), the drafts 4 to 2020-12 |
 | `confq patch` | JSON Patch, [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902) |
+| Expressions of `confq query` and `confq update` | the syntax of [jq 1.7](https://jqlang.org/manual/v1.7/), with [these differences](expressions.md#what-is-different-from-jq) |
 | Paths that start with `/` | JSON Pointer, [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) |
 | `--format gitlab` of `lint` and `validate` | the [Code Quality report](https://docs.gitlab.com/ci/testing/code_quality/) of GitLab. A finding keeps its fingerprint with every 1.x |
 | `--format sarif` of `lint` and `validate` | [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) |
