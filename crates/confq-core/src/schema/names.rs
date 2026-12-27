@@ -15,7 +15,8 @@ use std::rc::Rc;
 pub enum Program {
     /// The workflows of GitHub: `needs`.
     Workflow,
-    /// Compose: `depends_on`, `networks`, `volumes`, `secrets`, `configs` and `models`.
+    /// Compose: `depends_on`, `links`, `volumes_from`, `extends`, `network_mode`, `networks`, `volumes`, `secrets`, `configs` and
+    /// `models`.
     Compose,
     /// GitLab CI/CD: `stage`, `needs`, `dependencies`, `extends` and `on_stop`.
     GitLab,
@@ -36,6 +37,19 @@ const NO_JOBS: [&str; 12] = [
     "variables",
     "workflow",
 ];
+
+/// In front of the name of a service in `network_mode`.
+const SHARED: &str = "service:";
+
+/// The name of a service that another one uses.
+pub(super) struct ServiceName {
+    /// The one that uses it.
+    pub(super) service: String,
+    pub(super) name: String,
+    pub(super) node: NodeId,
+    /// `extends` only copies it.
+    pub(super) is_base: bool,
+}
 
 /// The names that belong to a place.
 #[derive(Debug, Default)]
@@ -92,6 +106,20 @@ pub fn unknown_names(tree: &Tree, program: Program, whole: bool) -> Vec<Finding<
     findings(tree, &uses)
 }
 
+/// What else the program refuses, for GitHub and Compose: circles, times, ports and the like. `whole` is as for [`unknown_names`].
+pub fn other_mistakes(tree: &Tree, program: Program, whole: bool) -> Vec<Finding<Rule>> {
+    let mut found = match program {
+        _ if tree.is_template() => Vec::new(),
+        Program::Workflow => super::workflow::mistakes(tree),
+        Program::Compose => super::compose::mistakes(tree, whole),
+        Program::GitLab => Vec::new(),
+    };
+    found.sort_by_key(|finding| finding.place.offset);
+    // several services can share the part with the mistake
+    found.dedup();
+    found
+}
+
 /// The names of the file that fit at a key or a value.
 pub fn names_at(tree: &Tree, node: NodeId, program: Program) -> Vec<String> {
     names_of(&uses(tree, program), node)
@@ -132,7 +160,7 @@ pub(super) fn unknown_in_object(tree: &Tree, object: NodeId, kind: &str) -> Vec<
     found
 }
 
-fn names_other_files(tree: &Tree, program: Program) -> bool {
+pub(super) fn names_other_files(tree: &Tree, program: Program) -> bool {
     let includes = |root| entries(tree, root).iter().any(|entry| entry.name == "include");
     match program {
         Program::Workflow => return false,
@@ -140,9 +168,16 @@ fn names_other_files(tree: &Tree, program: Program) -> bool {
         Program::Compose => {}
     }
     let extends = |root: NodeId| {
-        let services = get(tree, root, "services").map(|services| entries(tree, services));
-        let mut services = services.into_iter().flatten().filter_map(|service| service.value);
-        services.any(|service| entries(tree, service).iter().any(|entry| entry.name == "extends"))
+        let around = ["services", "jobs"]
+            .into_iter()
+            .filter_map(|place| get(tree, root, place));
+        let mut services = around
+            .flat_map(|map| entries(tree, map))
+            .filter_map(|service| service.value);
+        services.any(|service| {
+            let extends = get(tree, service, "extends");
+            extends.is_some_and(|extends| get(tree, extends, "file").is_some() || tree.has_own_tag(extends))
+        })
     };
     // Compose reads several documents like several files
     tree.documents().len() > 1 || tree.roots().any(|root| includes(root) || extends(root))
@@ -182,7 +217,12 @@ fn finding(tree: &Tree, used: &Use) -> Finding<Rule> {
         Cure::Name(Meant {
             name: name.into(),
             // behind the name of a volume stands its place
-            text: format!("{name}{}", value.strip_prefix(&*used.name).unwrap_or_default()),
+            text: match value.strip_prefix(SHARED) {
+                Some(rest) if rest == used.name => format!("{SHARED}{name}"),
+                _ => format!("{name}{}", value.strip_prefix(&*used.name).unwrap_or_default()),
+            },
+            // the name can be wrong where it is given
+            is_clear: false,
         })
     });
     finding
@@ -270,6 +310,7 @@ fn add_services<'t>(tree: &'t Tree, root: NodeId, found: &mut Vec<Use<'t>>) {
         let around = get(tree, root, place).map(|map| entries(tree, map)).unwrap_or_default();
         for entry in around {
             let Some(service) = entry.value else { continue };
+            let keys = entries(tree, service);
             let mut add = |(node, name), known: &Rc<Known>, own: Option<String>, is_optional| {
                 found.push(Use {
                     node,
@@ -279,7 +320,7 @@ fn add_services<'t>(tree: &'t Tree, root: NodeId, found: &mut Vec<Use<'t>>) {
                     is_optional,
                 });
             };
-            if let Some(needed) = get(tree, service, "depends_on") {
+            if let Some(needed) = among(&keys, "depends_on") {
                 let is_optional = |node: NodeId| {
                     let mut entries = tree.entries(needed);
                     let value = entries.find(|(key, _)| *key == node).map(|(_, value)| value);
@@ -290,19 +331,93 @@ fn add_services<'t>(tree: &'t Tree, root: NodeId, found: &mut Vec<Use<'t>>) {
                     add((node, name), depends, Some(entry.name.to_string()), is_optional(node))
                 });
             }
+            for used in names_of_services(tree, &keys, &entry.name) {
+                let known = if used.is_base && place == "services" {
+                    &services
+                } else {
+                    depends
+                };
+                add((used.node, used.name.into()), known, Some(used.service), false);
+            }
             for (key, known) in &others {
-                let used = get(tree, service, key)
-                    .map(|used| named(tree, used))
-                    .unwrap_or_default();
+                let used = among(&keys, key).map(|used| named(tree, used)).unwrap_or_default();
                 used.into_iter().for_each(|used| add(used, known, None, false));
             }
-            let used = get(tree, service, "volumes")
+            let used = among(&keys, "volumes")
                 .map(|used| named_volumes(tree, used))
                 .unwrap_or_default();
             used.into_iter()
                 .for_each(|(node, name, is_unfinished)| add((node, name), &volumes, None, is_unfinished));
         }
     }
+}
+
+/// The services that Compose starts first, also the ones in `depends_on`, and the ones that others extend.
+pub(super) fn service_names(tree: &Tree, root: NodeId) -> Vec<ServiceName> {
+    let around = ["services", "jobs"]
+        .into_iter()
+        .filter_map(|place| get(tree, root, place));
+    let mut found = Vec::new();
+    for entry in around.flat_map(|map| entries(tree, map)) {
+        let Some(service) = entry.value else { continue };
+        let keys = entries(tree, service);
+        let needed = among(&keys, "depends_on")
+            .map(|needed| named(tree, needed))
+            .unwrap_or_default();
+        found.extend(needed.into_iter().map(|(node, name)| ServiceName {
+            service: entry.name.to_string(),
+            name: name.into_owned(),
+            node,
+            is_base: false,
+        }));
+        found.extend(names_of_services(tree, &keys, &entry.name));
+    }
+    found
+}
+
+/// All but the ones in `depends_on`.
+fn names_of_services(tree: &Tree, keys: &[Entry], own: &str) -> Vec<ServiceName> {
+    let mut found = Vec::new();
+    let mut add = |node: NodeId, name: &str, is_base: bool| {
+        found.push(ServiceName {
+            service: own.to_string(),
+            name: name.to_string(),
+            node,
+            is_base,
+        });
+    };
+    let items = |key: &str| {
+        let list = among(keys, key).filter(|list| tree.node(*list).kind == Kind::List);
+        list.map(|list| texts(tree, list)).unwrap_or_default()
+    };
+    for (node, text) in items("links") {
+        add(node, text.split(':').next().unwrap_or_default(), false);
+    }
+    for (node, text) in items("volumes_from") {
+        if !text.starts_with("container:") {
+            add(node, text.split(':').next().unwrap_or_default(), false);
+        }
+    }
+    for key in ["network_mode", "ipc", "pid"] {
+        let shared = among(keys, key).filter(|shared| tree.node(*shared).kind == Kind::Scalar);
+        if let Some(node) = shared
+            && let Some(name) = tree.value(node).strip_prefix(SHARED)
+        {
+            add(node, name, false);
+        }
+    }
+    if let Some(extends) = among(keys, "extends") {
+        let base = match tree.node(extends).kind {
+            Kind::Map if get(tree, extends, "file").is_none() => get(tree, extends, "service"),
+            Kind::Scalar => Some(extends),
+            _ => None,
+        };
+        let base = base.filter(|base| tree.node(*base).kind == Kind::Scalar);
+        if let Some(node) = base {
+            add(node, &tree.value(node), true);
+        }
+    }
+    found
 }
 
 fn add_pipeline<'t>(tree: &'t Tree, root: NodeId, found: &mut Vec<Use<'t>>) {
@@ -399,7 +514,7 @@ fn flat(tree: &Tree, node: NodeId) -> Vec<NodeId> {
 }
 
 /// The items of a list or the keys of a map. An item can also have the name as its `source`.
-fn named<'t>(tree: &'t Tree, value: NodeId) -> Vec<(NodeId, Cow<'t, str>)> {
+pub(super) fn named<'t>(tree: &'t Tree, value: NodeId) -> Vec<(NodeId, Cow<'t, str>)> {
     if tree.node(value).kind == Kind::Map {
         let entries = entries(tree, value).into_iter();
         return entries.map(|entry| (entry.key, entry.name)).collect();
@@ -513,7 +628,7 @@ fn other_labels(tree: &Tree, object: NodeId, kind: &str) -> Vec<Finding<Rule>> {
                 None => "Both need the same labels.".to_string(),
             };
             let mut finding = finding_at(tree, Rule::UnknownName, wanted.key, message, fix);
-            finding.cure = similar.map(name_cure);
+            finding.cure = similar.map(|name| name_cure(name, false));
             finding
         });
         Some(found.collect())
@@ -600,15 +715,15 @@ fn objects(tree: &Tree) -> Vec<(NodeId, String)> {
     found
 }
 
-struct Entry<'t> {
-    name: Cow<'t, str>,
-    key: NodeId,
+pub(super) struct Entry<'t> {
+    pub(super) name: Cow<'t, str>,
+    pub(super) key: NodeId,
     /// `None` for an alias that leads nowhere.
-    value: Option<NodeId>,
+    pub(super) value: Option<NodeId>,
 }
 
 /// Also what a merge key brings along. The keys of the map itself come first.
-fn entries<'t>(tree: &'t Tree, map: NodeId) -> Vec<Entry<'t>> {
+pub(super) fn entries<'t>(tree: &'t Tree, map: NodeId) -> Vec<Entry<'t>> {
     let (mut found, mut names) = (Vec::new(), HashSet::new());
     let (mut open, mut visited) = (vec![map], HashSet::new());
     while let Some(map) = open.pop() {
@@ -630,15 +745,18 @@ fn entries<'t>(tree: &'t Tree, map: NodeId) -> Vec<Entry<'t>> {
     found
 }
 
-fn get(tree: &Tree, map: NodeId, wanted: &str) -> Option<NodeId> {
-    let entries = entries(tree, map).into_iter();
-    entries
-        .filter(|entry| entry.name == wanted)
-        .find_map(|entry| entry.value)
+pub(super) fn get(tree: &Tree, map: NodeId, wanted: &str) -> Option<NodeId> {
+    among(&entries(tree, map), wanted)
+}
+
+/// The same for a map whose entries are known. Reading them again for each key would take long in a large file.
+pub(super) fn among(entries: &[Entry], wanted: &str) -> Option<NodeId> {
+    let mut entries = entries.iter().filter(|entry| entry.name == wanted);
+    entries.find_map(|entry| entry.value)
 }
 
 /// True if only another program knows the value.
-fn is_open(tree: &Tree, node: NodeId) -> bool {
+pub(super) fn is_open(tree: &Tree, node: NodeId) -> bool {
     let own = tree.node(node);
     // a volume such as $PWD/data is a folder
     let is_marked = || tree.raw(own.span).contains("{{") || tree.value(node).contains('$');

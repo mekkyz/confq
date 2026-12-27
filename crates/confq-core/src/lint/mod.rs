@@ -294,6 +294,8 @@ pub struct Meant {
     pub name: String,
     /// The whole key or value with it, such as `data:/var/lib` for the volume `data`.
     pub text: String,
+    /// True if nothing else can be meant, so that it can be repaired without a question.
+    pub is_clear: bool,
 }
 
 /// A key that a map has to have.

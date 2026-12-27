@@ -149,7 +149,7 @@ fn a_file_that_is_not_all_of_a_project_has_no_unknown_names() {
     }
     assert_eq!(
         found(
-            &wrong.replace("db: {}", "db: {extends: {service: x}}"),
+            &wrong.replace("db: {}", "db: {extends: {service: x, file: other.yml}}"),
             Program::Compose
         ),
         ""
