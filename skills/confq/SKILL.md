@@ -7,13 +7,14 @@ description: Reads and changes values in YAML, JSON, TOML, HCL, .env and INI fil
 # confq
 
 Change values with `confq`, not with sed, a script or by writing the file again. You do not have to read a file before or after a change:
-`paths` shows where a value is, and each command says what it changed. If `confq version` finds no program, ask before you install it, such
+`paths --depth 2` is a short outline that shows where a value is, and each command says what it changed. If `confq version` finds no program, ask before you install it, such
 as with `npm install --global @confq/cli`.
 
 Edit the file as usual, without confq, for a new file, for the text of a comment, and where confq stops because of `{{ }}` in a template.
 
 ```sh
-confq paths compose.yml                              # every value with its path
+confq paths compose.yml --depth 2                    # first an outline, short for a large file too
+confq paths compose.yml services.web                 # every value below a path, without one of the whole file
 confq get compose.yml services.web.image
 confq get compose.yml services.web.image --comments  # with the comments above it and beside it, also for paths
 confq get compose.yml services.web.image services.web.tty --default false   # one line for each path, --format data prints JSON

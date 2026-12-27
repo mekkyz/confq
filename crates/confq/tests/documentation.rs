@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use workplace::Workplace;
+use workplace::json::read_json;
 
 /// The folder of the whole project.
 fn project() -> PathBuf {
@@ -342,13 +343,27 @@ fn every_command_of_the_skill_works() {
 fn the_rules_for_agents_allow_no_command_that_writes() {
     let page = fs::read_to_string(project().join("docs/scripts-and-agents.md")).unwrap();
     let place = Workplace::new(&[]);
-    let mut starts = Vec::new();
-    for rule in page.lines().filter(|line| !line.contains("\"ask\"")) {
-        let Some((_, start)) = rule.split_once("\"Bash(confq ") else {
-            continue;
-        };
-        starts.push(start.split_once(" *)").unwrap().0);
-    }
+    let (_, block) = page.split_once("\"permissions\"").unwrap();
+    let block = block.split("```").next().unwrap();
+    let permissions = read_json(&format!("{{\"permissions\"{block}"));
+    let rules = |name: &str| -> Vec<String> {
+        let rules = permissions.get("permissions").get(name).list().iter();
+        rules
+            .map(|rule| {
+                rule.text()
+                    .strip_prefix("Bash(")
+                    .unwrap()
+                    .strip_suffix(')')
+                    .unwrap()
+                    .into()
+            })
+            .collect()
+    };
+    let (allowed, asks) = (rules("allow"), rules("ask"));
+    let starts: Vec<&str> = allowed
+        .iter()
+        .map(|rule| rule.strip_prefix("confq ").unwrap().strip_suffix(" *").unwrap())
+        .collect();
     assert!(starts.len() > 10, "{starts:?}");
     for start in starts {
         let (command, first) = start.split_once(' ').unwrap_or((start, ""));
@@ -365,6 +380,40 @@ fn the_rules_for_agents_allow_no_command_that_writes() {
                 && line.contains("--dry-run") == can_write
         });
         assert!(is_for_codex, "{command}");
+    }
+    for (command, is_asking) in [
+        ("confq get compose.yml services.web.image", false),
+        ("confq get compose.yml services.web.environment", false),
+        ("confq get k8s/web.yml spec.containers[0].env", false),
+        ("confq paths . --depth 2", false),
+        ("confq paths ./k8s", false),
+        ("confq lint compose.yml", false),
+        ("confq diff old.yml new.yml", false),
+        ("confq set --dry-run a.yml b 1", false),
+        ("confq lint compose.yml --repair", true),
+        ("confq lint --repair=2 compose.yml", true),
+        ("confq get .env PASSWORD", true),
+        ("confq get web/.env.local PASSWORD", true),
+        ("confq get --format json .env PASSWORD", true),
+        ("confq get .npmrc x", true),
+        ("confq paths ../home/id_rsa", true),
+        ("confq paths a/../../id_rsa", true),
+        ("confq paths /home/ada/.netrc", true),
+        ("confq get ~/.aws/credentials default.key", true),
+    ] {
+        assert!(allowed.iter().any(|rule| fits(rule, command)), "{command}");
+        assert_eq!(asks.iter().any(|rule| fits(rule, command)), is_asking, "{command}");
+    }
+}
+
+/// True if a rule fits a command, with any text for each star.
+fn fits(rule: &str, command: &str) -> bool {
+    match rule.split_once('*') {
+        None => rule == command,
+        Some((start, rest)) => command.strip_prefix(start).is_some_and(|behind| {
+            let mut ends = (0..=behind.len()).filter_map(|at| behind.get(at..));
+            ends.any(|end| fits(rest, end))
+        }),
     }
 }
 

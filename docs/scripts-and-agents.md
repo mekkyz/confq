@@ -28,13 +28,14 @@ $ confq set compose.yml services.web.image nginx:1.29
 changed compose.yml (1 line changed, 8 stay exactly as they are)
 ```
 
-Each command changes only the lines that it has to, and comments stay. `confq paths` shows where a value is, so nobody has to read the
-whole file first. [Other ways to install the instructions](#tell-an-agent-about-it), and [rules so that an agent need not ask for each
+Each command changes only the lines that it has to, and comments stay. `confq paths --depth 2` shows what is in a file, so nobody has to read
+all of it first. [Other ways to install the instructions](#tell-an-agent-about-it), and [rules so that an agent need not ask for each
 call](#commands-that-only-read), are below.
 
 | To | Command |
 |---|---|
-| list every value with its path | `confq paths compose.yml`, and `--depth 2` for an outline |
+| see what is in a file | `confq paths compose.yml --depth 2`, an outline that is short for a large file too |
+| list every value with its path | `confq paths compose.yml`, or only a part with `confq paths compose.yml services.web` |
 | read a value | `confq get compose.yml services.web.image`, and `--comments` for the comments there |
 | read several values, one on each line | `confq get compose.yml services.web.image services.web.tty --default false` |
 | read a value as JSON | `confq get compose.yml services.web --format data` |
@@ -255,13 +256,29 @@ nothing is written, whatever follows. For Claude Code, in `.claude/settings.json
       "Bash(confq sort --dry-run *)",
       "Bash(confq patch --dry-run *)"
     ],
-    "ask": ["Bash(confq lint *--repair*)", "Bash(confq validate *--fix*)", "Bash(confq * --output*)", "Bash(confq get *.env*)"]
+    "ask": [
+      "Bash(confq lint *--repair*)",
+      "Bash(confq validate *--fix*)",
+      "Bash(confq * --output*)",
+      "Bash(confq get* .env*)",
+      "Bash(confq get */.env*)",
+      "Bash(confq get *.npmrc*)",
+      "Bash(confq *../*)",
+      "Bash(confq * /*)",
+      "Bash(confq * ~*)"
+    ]
   }
 }
 ```
 
-The ones at the end still ask: `lint --repair` and `validate --fix` write, `--output` makes a file, and `get` shows the passwords of a
-`.env` file. If you have taken these rules from confq 1.7 or older, add the ones for `validate --fix` and `--output`, which came with 1.8.
+The rules at the end still ask, also if one above fits: `lint --repair`, `validate --fix` and `--output` write, and `get` shows the
+passwords in `.env` and `.npmrc`. The last three are for files outside of your project, because a command such as `confq paths` can read
+every file that you can read, also a private key. So a path that starts with `/`, such as `/services/web`, asks too. If you have taken these
+rules from confq 1.7 or older, take them again: `validate --fix` and `--output` came with 1.8, and the ones for other folders are new.
+
+These rules are a help and no protection. They only look at the usual form of a command, and an agent can write it in another way, such as
+with `cd` before it. What an agent may never read needs a `Read` rule in `deny` and [the sandbox](https://code.claude.com/docs/en/sandboxing).
+[`confq mcp`](mcp.md) reads only one folder and hides most passwords, whatever the agent asks.
 
 Codex looks only at the start of a command, so `lint` and `validate` need `--dry-run` there too. In `~/.codex/rules/confq.rules`:
 
@@ -271,4 +288,5 @@ prefix_rule(pattern = ["confq", ["set", "delete", "rename", "move", "sort", "pat
 prefix_rule(pattern = ["confq", "get", ".env"], decision = "prompt")
 ```
 
-Other agents have such a list in their own settings, and the same starts of commands fit there.
+These rules reach every file that you can read, too. Other agents have such a list in their own settings, and the same starts of commands fit
+there.
