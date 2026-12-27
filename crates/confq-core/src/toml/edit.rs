@@ -702,13 +702,30 @@ fn in_brackets_typed(value: &str, newline: &str) -> Option<Value> {
     is_open.then(|| Value::read(value, newline).ok()).flatten()
 }
 
+/// The content of a new value that is one complete text in quotes, as somebody types it who also knows the quotes of the file.
+fn in_quotes(dialect: Dialect, value: &str, newline: &str) -> Option<Value> {
+    let value = value.trim_matches([' ', '\t', '\r', '\n']);
+    match dialect {
+        Dialect::Toml => {
+            let is_open = value.starts_with(['"', '\'']);
+            let new = is_open.then(|| Value::read(value, newline).ok()).flatten();
+            new.filter(|new| new.kind == Type::Text.name())
+        }
+        Dialect::Hcl(_) => {
+            let is_text = value.starts_with('"') && kind_of(dialect, value) == "a text";
+            is_text.then(|| Value::text(value, NORMAL, newline))
+        }
+    }
+}
+
 /// The same for HCL. A text stays a text, and in place of anything else a word such as `web` gets quotes.
 fn new_expression(tree: &Tree, path: &Path, old: Option<&str>, value: &str, read_as: ReadAs) -> Result<Value> {
     let dialect = tree.dialect().unwrap_or(Dialect::Hcl(Hcl::Plain));
     let is_text = old.is_some_and(|old| kind_of(Dialect::Hcl(Hcl::Plain), old) == "a text");
     let as_text = match read_as {
         ReadAs::Text => true,
-        ReadAs::LikeBefore => is_text || !hcl::is_expression_at(dialect, path, value),
+        ReadAs::LikeBefore if is_text => in_quotes(dialect, value, first_break(tree.text())).is_none(),
+        ReadAs::LikeBefore => !hcl::is_expression_at(dialect, path, value),
         ReadAs::Yaml => false,
     };
     let mut quoted = 0;
@@ -846,7 +863,11 @@ pub(super) fn new_value(tree: &Tree, path: &Path, old: Option<NodeId>, value: &s
     let old = old.filter(|old| !old.is_collection());
     let old = old.map(|old| tree.raw(old.span));
     let quotes = old.filter(|old| old.starts_with(['"', '\''])).map(Quotes::of);
-    let text = || Value::text(value, quotes.unwrap_or(NORMAL), newline);
+    let written = |text: &str| Value::text(text, quotes.unwrap_or(NORMAL), newline);
+    let text = || match in_quotes(Dialect::Toml, value, newline).map(|new| new.data) {
+        Some(Data::Single(_, text)) if read_as == ReadAs::LikeBefore && quotes.is_some() => written(&text),
+        _ => written(value),
+    };
     let read = || {
         let new = Value::read_collection(value, path, newline)?;
         Ok(Value {
@@ -896,8 +917,13 @@ fn replace(
     let old = tree.node(found.value);
     let mut notes = Vec::new();
     let is_guess = typed.is_some();
+    let dialect = tree.dialect().unwrap_or_default();
+    let was = kind_of(dialect, tree.raw(old.span));
+    let quoted = typed.map(str::trim).filter(|typed| {
+        let is_one_line = !typed.contains('\n');
+        was == Type::Text.name() && is_one_line && in_quotes(dialect, typed, first_break(tree.text())).is_some()
+    });
     let typed = typed.filter(|_| tree.is_toml());
-    let was = kind_of(tree.dialect().unwrap_or_default(), tree.raw(old.span));
     let was = Some(was).filter(|was| !was.is_empty() && !old.is_collection());
     let text = Some(Type::Text.name());
     let is_word = Some(new.kind) == text && was != text;
@@ -921,6 +947,14 @@ fn replace(
                 .advise(Advice::ReadAsYaml)
                 .at(tree.place_of(found.value)),
         );
+    } else if let Some(typed) = quoted {
+        let language = if tree.is_toml() { "TOML" } else { "HCL" };
+        let message = format!(
+            "the quotes of {} are read as {language} and are not part of the text",
+            shortened(typed)
+        );
+        let note = Note::new(message).advise(Advice::KeepQuotes);
+        notes.push(note.at(tree.place_of(found.value)));
     }
     if new.is_collection && is_guess {
         notes.extend(notes_on_words(tree, path, &new, ReadAs::LikeBefore));

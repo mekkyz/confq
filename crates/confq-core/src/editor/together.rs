@@ -30,6 +30,12 @@ type Change<'c> = &'c dyn Fn(&Places, &Target) -> crate::Result<Done>;
 /// So many places change one after the other.
 const FEW: usize = 8;
 
+/// True for `"text"` and `'text'`.
+fn is_in_quotes(value: &str) -> bool {
+    let inside = |quote| value.strip_prefix(quote).and_then(|value| value.strip_suffix(quote));
+    ['"', '\''].into_iter().any(|quote| inside(quote).is_some())
+}
+
 /// The true path of a place in a piece, for messages.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TruePath {
@@ -160,7 +166,13 @@ impl Editor<'_> {
             return self.step_in_lines(&step.places, |text, number, path| {
                 let value = step.values.get(number).or(step.values.first());
                 let value = value.ok_or_else(empty_value)?;
-                settings::set(settings, text, path, value, step.options.creates_path)
+                let mut done = settings::set(settings, text, path, value, step.options.creates_path)?;
+                let is_typed = step.options.read_as == ReadAs::LikeBefore && settings.is_env();
+                if is_typed && done.text != text && is_in_quotes(value) {
+                    let message = "the quotes around the new value are a part of it, set adds the ones that .env needs";
+                    done.notes.push(Note::new(message));
+                }
+                Ok(done)
             });
         }
         let values: Vec<_> = step.values.iter().map(|value| self.given(value)).collect();

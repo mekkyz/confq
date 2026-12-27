@@ -249,7 +249,7 @@ dry run, nothing was written (1 line changed, 42 stay exactly as they are)
 
 ## A text or an expression
 
-- A text stays a text and gets its quotes back.
+- A text stays a text and gets its quotes back. Quotes around the new value, as in `'"web"'`, are not part of it, unless you add `--text`.
 - In place of anything else, and for a new name, `var.size`, `lookup(var.a, "b")`, `[1, 2]`, `true` and `5` are written as they are. Any other
   words, such as `t3.large` or `~> 6.0`, become a text in quotes. A note says so if an expression becomes a text.
 - The same is true for the words in a new map or list: `{Name: web, Env: var.env}` becomes `{Name: "web", Env: var.env}`, and a note counts them.

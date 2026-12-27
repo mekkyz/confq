@@ -187,7 +187,7 @@ other languages are in between:
 their versions of December 2026.
 
 So confq writes a value in a form that bash and all these packages read in the same way: without quotes if possible, else in `'` or `"`.
-Quotes that are there stay. For new quotes, a note says that `docker run --env-file` takes them as a part of the value. If there is no such
+Quotes that are there stay. The ones in your new value, as in `'"b c"'`, are a part of it, and a note says so. For new quotes, a note says that `docker run --env-file` takes them as a part of the value. If there is no such
 form, as for a value with `'` and `"` in it, nothing is written. A line that programs read in different ways, such as `A="b"c`, is not
 changed either. `get` shows the text in the file, and one note if programs make something else of it.
 

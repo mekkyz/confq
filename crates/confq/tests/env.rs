@@ -844,3 +844,15 @@ fn a_note_names_a_line_whose_quote_is_open_for_bash() {
         assert!(ran.code == 0 && !ran.messages.contains("bash"), "{}", ran.messages);
     }
 }
+
+#[test]
+fn quotes_around_a_new_value_belong_to_it_and_a_note_says_so() {
+    let place = Workplace::new(&[(".env", "A=1\n")]);
+    let note = "the quotes around the new value are a part of it";
+    place.run(&["set", ".env", "A", "\"x\""]).says(0, &[note]);
+    assert_eq!(place.read(".env"), "A='\"x\"'\n");
+    for arguments in [vec!["A", "\"x\""], vec!["A", "x\""], vec!["A", "\"y\"", "--text"]] {
+        let ran = place.run(&[&["set", ".env"], arguments.as_slice()].concat());
+        assert!(!ran.messages.contains(note), "{}", ran.messages);
+    }
+}

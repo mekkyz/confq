@@ -774,3 +774,45 @@ fn a_mistyped_file_a_folder_and_combine_know_toml() {
         .says(0, &[]);
     assert_eq!(place.read("b.toml"), "b: 1\na.yml:\n  a: 1\n");
 }
+
+/// A shell takes one pair of quotes away, and the file has its own.
+#[test]
+fn a_new_text_in_quotes_is_the_text_in_them() {
+    let toml = "version = \"1.0.0\" # c\nliteral = 'a'\nnumber = 1\n\n[dependencies]\nserde = \"1\"\n";
+    let place = Workplace::new(&[("a.toml", toml), ("a.tf", "locals {\n  a = \"x\"\n  b = 1\n}\n")]);
+    let note = "the quotes of \"1.5.0\" are read as TOML and are not part of the text, use --text to keep them";
+    let ran = place.run(&["set", "a.toml", "version", "\"1.5.0\""]);
+    ran.says(0, &["a.toml: line 1: the quotes", note]);
+    let changes = [
+        ("literal", "\"b\"", "literal = 'b'"),
+        ("dependencies.serde", "'2'", "serde = \"2\""),
+        ("version", "\"a\\tb\"", "version = \"a\\tb\""),
+    ];
+    for (path, value, line) in changes {
+        place
+            .run(&["set", "a.toml", path, value])
+            .says(0, &["not part of the text"]);
+        assert!(place.read("a.toml").contains(line), "{line}");
+    }
+    // these are no single text in quotes
+    for (value, line) in [
+        ("\"a\" or \"b\"", "version = \"\\\"a\\\" or \\\"b\\\"\""),
+        ("'it''s'", "version = \"'it''s'\""),
+        ("\"", "version = \"\\\"\""),
+    ] {
+        let ran = place.run(&["set", "a.toml", "version", value]);
+        assert!(!ran.messages.contains("not part of the text"), "{}", ran.messages);
+        assert!(place.read("a.toml").contains(line), "{line}: {}", place.read("a.toml"));
+    }
+    place.run(&["set", "a.toml", "version", "\"1\"", "--text"]).says(0, &[]);
+    assert!(place.read("a.toml").contains("version = \"\\\"1\\\"\" # c"));
+
+    let ran = place.run(&["set", "a.tf", "locals.a", "\"y-${var.z}\""]);
+    ran.says(
+        0,
+        &["the quotes of \"y-${var.z}\" are read as HCL and are not part of the text"],
+    );
+    assert!(place.read("a.tf").contains("  a = \"y-${var.z}\"\n"));
+    place.run(&["set", "a.tf", "locals.a", "\"y\"", "--text"]).says(0, &[]);
+    assert!(place.read("a.tf").contains("  a = \"\\\"y\\\"\"\n"));
+}
