@@ -58,3 +58,23 @@ jobs:
           cargo test --locked --no-fail-fast --package confq --test markdown --test several_changes
         env:
           CONFQ_SEED: ${{ github.run_number }}
+
+  # The finished program, and parsers that have nothing to do with confq.
+  other-parsers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - run: cargo build --locked --release --package confq
+      - run: python3 comparison/random_changes.py --seconds 900 --seed "$SEED"
+        env:
+          SEED: ${{ github.run_number }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: random-changes
+          path: target/comparison/random

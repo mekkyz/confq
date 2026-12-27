@@ -221,3 +221,9 @@ jobs:
         run: |
           python3 comparison/test_compare.py
           python3 comparison/test_merge.py
+          python3 comparison/test_changes.py
+          python3 comparison/test_random_changes.py
+      - name: The recipes for yq, with both programs
+        run: |
+          cargo build --locked --package confq
+          python3 comparison/test_recipes.py
