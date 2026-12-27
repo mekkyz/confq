@@ -62,7 +62,7 @@ services:
     ports: ["80:80"]
     deploy:
       replicas: 2   # one is enough
-    restart: always
+    restart: 'always'
 
   db:
     image: docker.io/postgres:17

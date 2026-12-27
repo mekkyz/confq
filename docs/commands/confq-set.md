@@ -9,7 +9,7 @@ confq set FILE:LINE VALUE [OPTIONS]
 
 All changes are made or none. TOML and HCL work too. In `.env` and INI, all is text.
 
-A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the number `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. `--text` and `--yaml` choose for all values. With a whole new map or list, only what is different changes.
+A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. In a map or a list, only what is different changes.
 
 If only the last key of `PATH` is missing, it is added at the end of its map. A new key that looks like a typo needs `--create`. `[+]` adds an item at the end of a list, `[-1]` is the last one, `[name=web]` the item with this name, which `--create` adds, and `[*]` every entry of all documents. `--first`, `--before` and `--after` are for something new, and `--if-missing` adds an item only if no equal one is there.
 
