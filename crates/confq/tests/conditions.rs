@@ -207,7 +207,16 @@ fn an_item_that_is_missing_is_the_reason_for_without() {
     assert_eq!(place.read("shop.yml"), once);
     add("8443").says(0, &["left out by --without"]);
     assert_eq!(place.read("shop.yml"), once);
-    // another value is still a likely mistake
+    // another value is still a likely mistake, also if the new one has it in it
+    let ran = place.run(&[
+        "set",
+        "shop.yml",
+        "services.web.ports[+]",
+        "9090",
+        "--without",
+        "services.web.ports[*]=90",
+    ]);
+    ran.says(2, &["so --without leaves out nothing"]);
     let ran = place.run(&[
         "set",
         "shop.yml",

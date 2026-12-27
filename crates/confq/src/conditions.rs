@@ -8,7 +8,7 @@ use crate::spelling::read_path;
 use clap::{Arg, ArgAction, Command};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::{closest, deeper_below_entries};
-use confq_core::{Address, Comparison, Kind, Match, NodeId, Path, Tree};
+use confq_core::{Address, Comparison, Kind, Match, NodeId, Path, Tree, parse};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -580,9 +580,15 @@ impl Condition {
         self.has_value() && matches!(self.sign, Comparison::Same | Comparison::Other)
     }
 
-    /// True if this text has the value in it.
-    pub(crate) fn has_value_in(&self, text: &str) -> bool {
-        self.value.as_ref().is_some_and(|value| text.contains(value.as_str()))
+    /// True if a new value is the wanted one, or has it somewhere in it.
+    pub(crate) fn has_value_in(&self, new: &str, is_whole: bool) -> bool {
+        let Some(wanted) = self.value.as_ref().filter(|value| !value.is_empty()) else {
+            return false;
+        };
+        let tree = parse(new);
+        let root = tree.documents().first().and_then(|document| document.root);
+        let is_same = || root.and_then(|root| text_of(&tree, root)).as_ref() == Some(wanted);
+        new == wanted || is_same() || !is_whole && new.contains(wanted.as_str())
     }
 
     /// For words such as `without a=1`, also if `--where a!=1` was typed.

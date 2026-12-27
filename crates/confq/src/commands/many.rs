@@ -113,7 +113,8 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     if let Err(failure) = check(call, request, &count, (word, looked_at)) {
         let mut again = Again::new(request);
         // a mistake in a condition or in a path with a star is none that can be left out
-        let is_gone = request.rules.if_exists && can_be_gone(&failure) && count.mistake(call, request).is_none();
+        let has_mistake = count.has_idle(request) || count.mistake(call, request).is_some();
+        let is_gone = request.rules.if_exists && can_be_gone(&failure) && !has_mistake;
         for file in files.iter().filter(|file| !is_link(file)) {
             let Some(source) = Source::read_one_of_many(call, &file.place)? else {
                 continue;

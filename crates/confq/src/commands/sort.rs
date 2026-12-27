@@ -36,7 +36,7 @@ list that starts on this line.",
     usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]",
     examples: "
   confq sort compose.yml services --dry-run
-  confq sort compose.yml '' --deep --check   # exit code 1 if a map is not sorted
+  confq sort compose.yml '' --deep   # all maps in the file
   confq sort compose.yml 'services[*]'   # the keys of every service
   confq sort compose.yml services.web.ports --values
   confq sort k8s '[**].containers' --by name   # in all files of k8s

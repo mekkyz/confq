@@ -474,7 +474,7 @@ impl Changing<'_> {
         let change = self.prepare(&mut count)?;
         let failures = Failure::all(count.failures(call, request, (&source.name, None)));
         if let Err(failure) = failures {
-            if !request.rules.if_exists || !can_be_gone(&failure) {
+            if !request.rules.if_exists || !can_be_gone(&failure) || count.has_idle(request) {
                 return Err(failure);
             }
             // a mistake in a path with a star has stopped before
