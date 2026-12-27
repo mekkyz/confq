@@ -43,9 +43,23 @@ impl Editor<'_> {
         };
         let is_flow = tree.node(root).style == Style::Flow;
         let before = self.clone();
-        let mut keys = None;
+        let (mut keys, mut made) = (None, 0);
         let most = MOST_WRITTEN + 10 * (self.text().len() + patch.len());
-        for (number, operation) in tree.children(root).enumerate() {
+        let operations: Vec<NodeId> = tree.children(root).collect();
+        // these are made already, or one after the other
+        let mut next = 0;
+        for (number, operation) in operations.iter().copied().enumerate() {
+            if number >= next && keys.is_none() {
+                let rest = operations.get(number..).unwrap_or_default();
+                let (count, is_done) = self.patch_at_once(document, (&tree, is_flow), rest, most);
+                next = number + count;
+                if is_done {
+                    made = next;
+                }
+            }
+            if number < made {
+                continue;
+            }
             // every other patch needs no second look at the text
             if keys.is_none() && tree.raw(tree.node(operation).span).contains("<<") {
                 keys = Some(self.quoted_keys());

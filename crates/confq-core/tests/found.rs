@@ -55,6 +55,30 @@ fn a_change_of_an_everyday_file_changes_nothing_else() {
 }
 
 #[test]
+fn many_operations_of_a_patch_give_the_same_as_single_ones() {
+    let mut numbers = held::random::Numbers(held::random::start() + 29);
+    let (mut count, mut large) = (0, 0);
+    for _ in 0..600 {
+        let files: Vec<String> = (0..4)
+            .map(|_| held::random::Maker::new(&mut numbers).block(3))
+            .collect();
+        let files = files.iter().enumerate();
+        let text: String = files
+            .map(|(number, block)| {
+                format!(
+                    "k{number}:\n{}",
+                    block.lines().map(|line| format!("  {line}\n")).collect::<String>()
+                )
+            })
+            .collect();
+        let made = held::patched::patched(&text, &mut numbers);
+        count += made;
+        large += usize::from(made > 8);
+    }
+    assert!(count > 3000 && large > 200, "{count} operations, {large} large patches");
+}
+
+#[test]
 fn new_data_changes_only_what_is_different() {
     let (tried, done) = held::assigned::everyday_files(JUDGES, 6000);
     assert!(tried > 3000 && done * 10 > tried * 9, "{done} of {tried} changed");

@@ -52,6 +52,7 @@ mod names;
 mod own_comments;
 mod parser;
 mod patch;
+mod patch_group;
 mod path;
 mod plan;
 pub mod preview;

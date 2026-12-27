@@ -81,6 +81,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "patched"
+path = "fuzz_targets/patched.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "delete"
 path = "fuzz_targets/delete.rs"
 test = false
