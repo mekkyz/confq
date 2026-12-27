@@ -15,10 +15,10 @@ mod merges;
 #[path = "held/merging.rs"]
 mod merging;
 
-use confq_core::Json;
 use confq_core::three_way::{
     Finding, Marks, Side, Style, judge, judge_as, merge, merge_as, merge_with, merge_with_marks, open_places, prove,
 };
+use confq_core::{Json, Language};
 use merges::Answer;
 use merging::{Known, known_changes};
 
@@ -1581,6 +1581,185 @@ fn a_comment_at_the_top_is_not_moved_if_another_key_comes_first() {
         // somewhere else, it is still found
         let moved = joined.replacen("c1", "c0", 1).replacen("c3", "c1", 1);
         assert!(matches!(judged(&moved), Some(Finding::Mistake(_))), "{moved}");
+    }
+}
+
+const CARGO: &str = "# the shop\n[package]\nname = \"shop\"\nversion = \"1.0.0\" # next: 2\n\n[dependencies]\nserde = { version = \"1.0\", features = [\"derive\"] }\ntokio = \"1.1\"\nanyhow = \"1\"\n\n[[bin]]\nname = \"web\"\npath = \"web.rs\"\n\n[[bin]]\nname = \"job\"\npath = \"job.rs\"\n";
+
+#[test]
+fn toml_gets_the_changes_of_both_sides() {
+    let python = "[project]\ndependencies = [\n    \"flask>=2\", # the web\n    \"numpy\",\n]\n";
+    for (base, ours, theirs, result) in [
+        (
+            CARGO,
+            &[
+                ("tokio = \"1.1\"", "tokio = \"1.2\" # new"),
+                ("version = \"1.0\",", "version = \"1.5\","),
+            ][..],
+            &[
+                ("anyhow = \"1\"", "anyhow = \"2\"\nregex = \"1\""),
+                ("[\"derive\"]", "[\"derive\", \"rc\"]"),
+            ][..],
+            &[
+                (
+                    "tokio = \"1.1\"\nanyhow = \"1\"",
+                    "tokio = \"1.2\" # new\nanyhow = \"2\"\nregex = \"1\"",
+                ),
+                (
+                    "\"1.0\", features = [\"derive\"]",
+                    "\"1.5\", features = [\"derive\", \"rc\"]",
+                ),
+            ][..],
+        ),
+        // the tables of a list are known by their names
+        (
+            CARGO,
+            &[("\"web.rs\"", "\"src/web.rs\"")],
+            &[
+                (
+                    "[[bin]]\nname = \"web\"",
+                    "[[bin]]\nname = \"new\"\n\n[[bin]]\nname = \"web\"",
+                ),
+                ("\"web.rs\"\n", "\"web.rs\"\ntest = false\n"),
+            ],
+            &[
+                (
+                    "[[bin]]\nname = \"web\"",
+                    "[[bin]]\nname = \"new\"\n\n[[bin]]\nname = \"web\"",
+                ),
+                ("\"web.rs\"\n", "\"src/web.rs\"\ntest = false\n"),
+            ],
+        ),
+        (
+            CARGO,
+            &[("version = \"1.0.0\" # next: 2", "version = \"1.0.0\" # stable")],
+            &[("version = \"1.0.0\" # next: 2", "version = \"1.1.0\" # next: 2")],
+            &[("version = \"1.0.0\" # next: 2", "version = \"1.1.0\" # stable")],
+        ),
+        // the items of a list over several lines
+        (
+            python,
+            &[("flask>=2", "flask>=3")],
+            &[("numpy", "numpy>=2")],
+            &[("flask>=2", "flask>=3"), ("numpy", "numpy>=2")],
+        ),
+        (
+            "a = 1\r\nb = 1\r\n",
+            &[("a = 1", "a = 2")],
+            &[("b = 1", "b = 2")],
+            &[("a = 1", "a = 2"), ("b = 1", "b = 2")],
+        ),
+    ] {
+        let [ours, theirs, result] = [ours, theirs, result].map(|changes| with(base, changes));
+        for (ours, theirs) in [(&ours, &theirs), (&theirs, &ours)] {
+            let found = merge_as(base, ours, theirs, Language::Toml).unwrap();
+            assert_eq!(found.text, result);
+        }
+    }
+}
+
+#[test]
+fn a_side_can_be_chosen_in_toml() {
+    let ours = with(
+        CARGO,
+        &[("tokio = \"1.1\"", "tokio = \"1.2\""), ("\"web.rs\"", "\"a.rs\"")],
+    );
+    let theirs = with(
+        CARGO,
+        &[
+            ("tokio = \"1.1\"", "tokio = \"1.3\""),
+            ("\"web.rs\"", "\"b.rs\""),
+            ("\"shop\"", "\"store\""),
+        ],
+    );
+    let places = open_places(CARGO, &ours, &theirs, Language::Toml).unwrap();
+    let places: Vec<_> = places.iter().map(|open| open.place.to_string()).collect();
+    assert_eq!(places, ["dependencies.tokio", "bin[name=web].path"]);
+    let side_of = |place: &confq_core::Address| {
+        if place.to_string().starts_with("bin") {
+            Side::Ours
+        } else {
+            Side::Theirs
+        }
+    };
+    let merged = merge_with(CARGO, &ours, &theirs, Language::Toml, side_of).unwrap();
+    assert_eq!(merged.text, with(&theirs, &[("\"b.rs\"", "\"a.rs\"")]));
+    let places: Vec<_> = merged.changes.iter().map(|change| change.place.as_str()).collect();
+    assert_eq!(places, ["package.name", "dependencies.tokio", "bin[name=web].path"]);
+}
+
+#[test]
+fn toml_that_does_not_fit_is_refused() {
+    for (base, ours, theirs, reason) in [
+        (
+            "a = 1\n",
+            "a = 2\n",
+            "a = 3\n",
+            "both sides changed a (line 1 of the base)",
+        ),
+        (
+            "[x.y]\na = 1\n",
+            "[x.y]\na = 2\n",
+            "[x.y]\na = 3\n",
+            "both sides changed x.y.a (line 2 of the base)",
+        ),
+        ("a = 1\n", "a = \n", "a = 3\n", "ours has a mistake in line 1"),
+        (
+            "a = 1\n",
+            "a = 2\n  b = 1\n",
+            "a = 1\nc = 1\n",
+            "line 2 of ours is written in a way that merge does not know",
+        ),
+        // the same table in two ways, which only TOML knows
+        (
+            "z = 1\n",
+            "z = 1\na.b = 1\n",
+            "z = 1\n[a]\nc = 1\n",
+            "the changes of both sides do not fit together",
+        ),
+    ] {
+        let problem = merge_as(base, ours, theirs, Language::Toml).unwrap_err();
+        assert_eq!(problem.message, reason);
+    }
+    let joined = |text: &str| {
+        judge_as(
+            "a = 1\nb = 1\n",
+            "x = 1\na = 1\nb = 1\n",
+            "a = 1\nb = 1\nx = 2\n",
+            text,
+            Language::Toml,
+        )
+    };
+    let twice = "x = 1\na = 1\nb = 1\nx = 2\n";
+    assert!(
+        matches!(joined(twice), Ok(Some(Finding::Mistake(_)))),
+        "{:?}",
+        joined(twice)
+    );
+}
+
+#[test]
+fn settings_get_the_changes_of_both_sides() {
+    for (name, base, ours, theirs, result) in [
+        (
+            ".env",
+            "# db\nexport USER=a\nPASSWORD=\"x y\"\n",
+            "# db\nexport USER=b\nPASSWORD=\"x y\"\n",
+            "# db\nexport USER=a\nPASSWORD=\"x z\"\nPORT=1\n",
+            "# db\nexport USER=b\nPASSWORD=\"x z\"\nPORT=1\n",
+        ),
+        (
+            "setup.cfg",
+            "[a]\n; x\nk = 1\nl =\n  m\n  n\n",
+            "[a]\n; x\nk = 2\nl =\n  m\n  n\n",
+            "[a]\n; x\nk = 1\nl =\n  m\n  o\n[b]\nk: 1\n",
+            "[a]\n; x\nk = 2\nl =\n  m\n  o\n[b]\nk: 1\n",
+        ),
+    ] {
+        for (ours, theirs) in [(ours, theirs), (theirs, ours)] {
+            let found = merge_as(base, ours, theirs, Language::of_name(name));
+            assert_eq!(found.unwrap().text, result);
+        }
     }
 }
 

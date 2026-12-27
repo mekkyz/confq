@@ -1,4 +1,4 @@
-//! Lets git merge YAML and JSON files with confq, and takes it back.
+//! Lets git merge YAML, JSON and TOML files with confq, and takes it back.
 
 use super::git::Git;
 use crate::files::{Options, Problems, read_file, write_file};
@@ -18,12 +18,12 @@ const DRIVER: &str = "if command -v confq >/dev/null 2>&1; then confq merge -o %
                       if [ $code -le 127 ] && mv -f %A.new %A; then [ $code -eq 0 ]; exit; fi; \
                       rm -f %A.new; echo %P': nothing was merged, so the file is still ours' >&2; exit 1";
 
-/// What git merges with confq. The lines are in one file for all repositories, so JSON has a driver with a name of its own:
-/// without it, its lines do nothing in a repository.
+/// What git merges with confq. The lines are in one file for all repositories, so JSON and TOML have drivers with names of their own:
+/// without it, the lines do nothing in a repository.
 struct Kind {
     driver: &'static str,
     description: &'static str,
-    patterns: [&'static str; 2],
+    patterns: &'static [&'static str],
     /// The files that a program writes stay with git, also for options such as `-X theirs`.
     others: &'static [&'static str],
 }
@@ -31,20 +31,49 @@ struct Kind {
 const YAML: Kind = Kind {
     driver: "confq",
     description: "merge YAML files entry by entry",
-    patterns: ["*.yml", "*.yaml"],
+    patterns: &["*.yml", "*.yaml"],
     others: &[],
 };
 
 const JSON: Kind = Kind {
     driver: "confq-json",
     description: "merge JSON files entry by entry",
-    patterns: ["*.json", "*.jsonc"],
+    patterns: &["*.json", "*.jsonc"],
     others: &[
         "package-lock.json !merge",
         "npm-shrinkwrap.json !merge",
         "packages.lock.json !merge",
     ],
 };
+
+/// `Cargo.lock` and `uv.lock` do not end with `.toml`.
+const TOML: Kind = Kind {
+    driver: "confq-toml",
+    description: "merge TOML files entry by entry",
+    patterns: &["*.toml"],
+    others: &[],
+};
+
+/// The languages that git gets with a flag of their own.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Others {
+    pub(crate) json: bool,
+    pub(crate) toml: bool,
+}
+
+impl Others {
+    fn kinds(self) -> Vec<Kind> {
+        let json = self.json.then_some(JSON);
+        let toml = self.toml.then_some(TOML);
+        [YAML].into_iter().chain(json).chain(toml).collect()
+    }
+
+    fn flags(self) -> String {
+        let json = if self.json { " --json" } else { "" };
+        let toml = if self.toml { " --toml" } else { "" };
+        format!("{json}{toml}")
+    }
+}
 
 impl Kind {
     /// Without a driver they do nothing.
@@ -63,11 +92,11 @@ impl Kind {
     }
 }
 
-const DRIVERS: [&str; 2] = [YAML.driver, JSON.driver];
+const DRIVERS: [&str; 3] = [YAML.driver, JSON.driver, TOML.driver];
 
 /// The lines of confq for all kinds.
 fn all_lines() -> Vec<String> {
-    [YAML, JSON].iter().flat_map(Kind::lines).collect()
+    [YAML, JSON, TOML].iter().flat_map(Kind::lines).collect()
 }
 
 const BYTE_ORDER_MARK: &[u8] = "\u{FEFF}".as_bytes();
@@ -105,14 +134,10 @@ pub(crate) struct Installed {
 }
 
 /// Tells git to use confq. Nothing changes if git could not use it.
-pub(crate) fn install(scope: Scope, with_json: bool, is_trial: bool) -> Result<Installed, Problems> {
-    let (kinds, flag) = if with_json {
-        (&[YAML, JSON][..], " --json")
-    } else {
-        (&[YAML][..], "")
-    };
+pub(crate) fn install(scope: Scope, others: Others, is_trial: bool) -> Result<Installed, Problems> {
+    let (kinds, flag) = (others.kinds(), others.flags());
     let lines: Vec<_> = kinds.iter().flat_map(Kind::lines).collect();
-    let patterns: Vec<_> = kinds.iter().flat_map(|kind| kind.patterns).collect();
+    let patterns: Vec<_> = kinds.iter().flat_map(|kind| kind.patterns).copied().collect();
     let git = Git::new()?;
     if scope == Scope::Repository {
         git.ask(&["rev-parse", "--git-dir"])?;
@@ -163,7 +188,7 @@ pub(crate) fn install(scope: Scope, with_json: bool, is_trial: bool) -> Result<I
         same_name.next() == Some(wanted) && same_name.next().is_none()
     };
     let mut wanted = Vec::new();
-    for kind in kinds {
+    for kind in &kinds {
         let own = kind.settings();
         if !own.iter().all(is_set) {
             wanted.extend(own);
@@ -195,7 +220,7 @@ pub(crate) fn install(scope: Scope, with_json: bool, is_trial: bool) -> Result<I
     Ok(Installed {
         reports,
         patterns,
-        not_used: not_used(&git, kinds)?,
+        not_used: not_used(&git, &kinds)?,
     })
 }
 
@@ -354,7 +379,7 @@ fn rules_here(git: &Git, kind: &Kind) -> Result<Vec<(&'static str, String)>> {
     for pattern in kind.patterns {
         let name = pattern.replace('*', "confq-new-file");
         let answer = git.ask_list(&["-C", top, "check-attr", "-z", "merge", "--", &name])?;
-        rules.push((pattern, answer.last().cloned().unwrap_or_default()));
+        rules.push((*pattern, answer.last().cloned().unwrap_or_default()));
     }
     Ok(rules)
 }
@@ -500,7 +525,7 @@ mod tests {
             let found = with_lines(old.as_bytes(), &YAML.lines());
             assert_eq!(String::from_utf8_lossy(&found), new);
             assert_eq!(with_lines(&found, &YAML.lines()), found);
-            for lines in [&YAML.lines(), &JSON.lines()] {
+            for lines in [&YAML.lines(), &JSON.lines(), &TOML.lines()] {
                 let found = with_lines(&found, lines);
                 assert_eq!(String::from_utf8_lossy(&without_lines(&found)), old);
             }

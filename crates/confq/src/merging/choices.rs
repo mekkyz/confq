@@ -104,10 +104,12 @@ pub(crate) fn merge_with_choices(
     let mut merged = merge_versions(versions, size, reading)?;
     let [base, ours, theirs] = versions.each_ref().map(|version| &version.content);
     let texts = match (&merged.outcome, reading) {
-        (Outcome::Conflict(_), Reading::As(json)) => read_texts([base, ours, theirs, ours]).ok().zip(Some(json)),
+        (Outcome::Conflict(_), Reading::As(language)) => {
+            read_texts([base, ours, theirs, ours]).ok().zip(Some(language))
+        }
         _ => None,
     };
-    let Some(([base, ours, theirs, _], json)) = texts else {
+    let Some(([base, ours, theirs, _], language)) = texts else {
         let not_needed = choices.check(&[], &merged.outcome, || match &merged.outcome {
             Outcome::Entries(changes) => Some(changes.clone()),
             _ => None,
@@ -121,9 +123,9 @@ pub(crate) fn merge_with_choices(
             is_joined: false,
         });
     };
-    let places = open_places(base, ours, theirs, json).unwrap_or_default();
+    let places = open_places(base, ours, theirs, language).unwrap_or_default();
     let not_needed = choices.check(&places, &merged.outcome, || {
-        let merged = merge_with(base, ours, theirs, json, |place| {
+        let merged = merge_with(base, ours, theirs, language, |place| {
             choices.side_of(place).unwrap_or(Side::Ours)
         });
         merged.ok().map(|merged| merged.changes)
@@ -135,7 +137,7 @@ pub(crate) fn merge_with_choices(
         .collect();
     let merge = |missing| {
         let side_of = |place: &Address| choices.side_of(place).unwrap_or(missing);
-        merge_with(base, ours, theirs, json, side_of).map_err(|problem| problem.message)
+        merge_with(base, ours, theirs, language, side_of).map_err(|problem| problem.message)
     };
     let mut rest = None;
     let marks = Marks {
@@ -145,7 +147,7 @@ pub(crate) fn merge_with_choices(
     };
     let is_open = !open.is_empty();
     let joined =
-        is_open.then(|| merge_with_marks(base, ours, theirs, json, |place| choices.side_of(place), &marks).ok());
+        is_open.then(|| merge_with_marks(base, ours, theirs, language, |place| choices.side_of(place), &marks).ok());
     let joined = joined.flatten();
     let mut is_joined = false;
     if let Some(text) = joined {
