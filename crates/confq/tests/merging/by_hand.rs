@@ -211,10 +211,40 @@ fn json_is_known_by_one_of_the_names() {
         place.0.write("package-lock.json", text);
         let names = ["base", "ours", "theirs"].map(|name| if name == version { "package-lock.json" } else { name });
         let ran = place.0.run(&["merge", names[0], names[1], names[2]]);
-        let told = "a conflict is left: a program writes this file, so let it do that again\n";
+        let told = "a conflict is left: npm writes this file, so finish package.json first, then: npm install\n";
         ran.says(1, &[told]);
         assert!(ran.output.contains("\n=======\n"));
     }
+}
+
+#[test]
+fn a_file_that_a_program_writes_comes_with_its_command() {
+    let place = Place::new(&[]);
+    let run = |name: &str, [base, ours, theirs]: [&str; 3]| {
+        place.0.write("base", base);
+        place.0.write(name, ours);
+        place.0.write("theirs", theirs);
+        place.0.run(&["merge", "base", name, "theirs"])
+    };
+    let toml = ["v = 1\nw = 1\n", "v = 2\nw = 1\n", "v = 1\nw = 2\n"];
+    let yaml = ["v: 1\nw: 1\n", "v: 2\nw: 1\n", "v: 1\nw: 2\n"];
+    let ran = run("Cargo.lock", toml);
+    ran.says(1, &[
+        "cargo writes this file, so finish Cargo.toml first, then: git checkout --ours Cargo.lock && cargo update --workspace\n",
+    ]);
+    // pnpm joins its entries too
+    let ran = run("pnpm-lock.yaml", yaml);
+    ran.expect(
+        0,
+        "v: 2\nw: 2\n",
+        &["pnpm writes this file, so check it with: pnpm install"],
+    );
+    let ran = run("pnpm-lock.yaml", [yaml[0], yaml[1], "v: 3\nw: 1\n"]);
+    ran.says(
+        1,
+        &["pnpm writes this file, so finish package.json first, then: pnpm install"],
+    );
+    assert!(!run("a.yml", yaml).messages.contains("writes this file"));
 }
 
 #[test]
