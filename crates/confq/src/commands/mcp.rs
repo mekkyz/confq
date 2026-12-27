@@ -21,8 +21,8 @@ can run confq itself.
 
 The agent only gets to the files in FOLDER, also through links. It can find,
 check and compare values, and change them only with --write. It sees a value of a
-.env file, or of another one that often has passwords, only if it asks for exactly
-this value.
+.env file, of a Kubernetes Secret or of another place that has passwords only if
+it asks for exactly this value, and never a file that is a private key.
 
 There is no network and no port, and the command ends with the app.",
     usage: "--folder FOLDER [OPTIONS]",

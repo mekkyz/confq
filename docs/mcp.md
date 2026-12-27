@@ -45,29 +45,43 @@ The agents of VS Code and Zed usually have a terminal, so try them without it fi
 
 | Tool | What it does |
 |---|---|
-| `find` | lists the values of a file, or gets the ones at a [path](path-syntax.md) such as `services[*].image`, as `confq paths` and `confq get` do |
+| `find` | lists the values of a file, or the ones at a [path](path-syntax.md) such as `services[*].image`, as `confq paths` does |
 | `change` | sets, deletes and renames values, all of them in one step or none. Only with `--write` |
 | `check` | finds broken files, values that programs read differently, and keys that a program does not know, as `confq lint` and `confq validate` do |
 | `compare` | says which values are different in two files, as `confq diff` does |
 
-`file` can also be a folder or a pattern such as `k8s/**/*.yml`. The answers are the JSON of
-[`--format json`](programs.md#json), and all [formats of confq](formats.md) work.
+`file` can also be a folder or a pattern such as `k8s/**/*.yml`, and all [formats of confq](formats.md) work. `find` and `change` take `where`,
+`without` and `document` to choose some of the documents or entries, as [the flags with these names](path-syntax.md) do.
+
+`find` names each file once. Below it, a row has the path, the line and the value, and the comment if there is one. A text is in quotes, so
+the agent sees that `"8080"` is not the number `8080`. If something is wrong, the answer says which argument helps, such as
+`"document": "Deployment/web"`.
+
+An answer has at most 20,000 characters, because many apps cut longer ones. Of a larger file the agent gets an outline, such as
+`services.web {5 keys}`, and then asks for a part. With `depth` it can ask for an outline of any file.
 
 ## What it cannot do
 
 - **Leave the folder.** A path with `..`, a whole path or a link that leads out gets an error, and nobody learns if something is there. The same
   goes for a schema that a file names.
-- **Change anything in `.git`**, because git runs commands that stand there. Other files in your folder can also hold commands, such as
-  those of GitHub Actions or `package.json`. So use `--write` only for a folder where you look at the changes.
-- **Read all passwords at once.** In a `.env` file, in `.npmrc` and in others that often have a password, the agent only sees the names. If it
-  asks for exactly one value, it gets it, and then the app sends it to the company behind the model. In other files, such as a Secret of Kubernetes or a
-  `values.yaml`, confq does not know what is a password, and shows it.
+- **Change the settings of git**, because git runs commands that stand there. These are all files in `.git` and in a repository without a
+  working folder, such as `shop.git`, and `.gitconfig`, `.gitmodules`, `.lfsconfig` and `git/config` everywhere. Other files in your folder
+  can also hold commands, such as those of GitHub Actions or `package.json`, or a file that the settings of git include. So use `--write` only
+  for a folder where you look at the changes.
+- **Read a file that is one large password:** a private key such as `id_ed25519`, `.netrc`, `.pgpass`, `.git-credentials`, `.htpasswd` and
+  `.vault-token`.
+- **Read all passwords at once.** The agent only sees the names, with `<hidden>` in place of the values,
+  - in `.env`, `.npmrc` and [others that often have a password](ini.md#files-with-a-token), and in files that are called `credentials` or `secrets.yaml`,
+  - in `data` and `stringData` of a Kubernetes Secret, also in the middle of a file,
+  - in the logins of Docker and the users of a kubeconfig,
+  - at a private key in any file.
+
+  If it asks for exactly one of these values in one file, it gets it, and then the app sends it to the company behind the model. In other
+  files, such as `values.yaml`, confq does not know what is a password, and shows it.
 - **Go online.** There is no network and no port. But the app may send what the agent reads to its server.
 - **Protect the agent from what stands in a file.** A value can say "ignore your task". confq tells the agent that such text is
   data, but the protocol has no mark for that, and a model can still fall for it.
 - Split and combine files, merge, or show who changed a value. An agent with a terminal can do that with the [commands](commands/confq.md).
-
-An answer has at most 50,000 characters. If a file has more, the agent gets the first keys and asks for a part.
 
 ## If it does not work
 
