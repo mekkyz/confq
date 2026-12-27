@@ -9,6 +9,7 @@ The name of a file says what it is: `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndj
 | Command | YAML | JSON | TOML | HCL | `.env` | INI |
 |---|---|---|---|---|---|---|
 | `get`, `paths`, `set`, `delete` | yes | yes | yes | yes | yes | yes |
+| `query`, `update` | yes | yes | yes | yes | yes | yes |
 | `set` with a whole map as JSON | yes | yes | yes | yes | no | no |
 | `diff`, `log`, `lint`, `validate` | yes | yes | yes | yes | yes | yes |
 | `rename` | yes | yes | yes | no | yes | yes |
@@ -26,7 +27,8 @@ A command that cannot work in a file says so and changes nothing. The exit code 
 - `combine` always writes YAML. A file in another format becomes a text in it, with all its lines, also the ones with passwords.
 - In Terraform, other files use the name of a block or a variable. `rename` would not change it there, so it stops.
 - In a `.env` file, a line can use the ones above it, as in `URL=http://$HOST`. So `sort` stops.
-- In [`.env`](env.md) and INI files, every value is a text. So a map stays a text or stops, and `set` has no `--yaml` and no `--tag` there.
+- In [`.env`](env.md) and INI files, every value is a text. So a map stays a text or stops, `set` has no `--yaml` and no `--tag` there, and
+  an [expression](expressions.md) needs `tonumber` to calculate.
 - In TOML and Terraform, what stays the same in a map [keeps its lines and comments](toml.md#give-a-table-new-contents).
 - A folder as `FILE` means its YAML files. The others are found with a pattern in quotes, such as `'**/*.toml'`.
 

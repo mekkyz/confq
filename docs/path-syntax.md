@@ -231,7 +231,7 @@ tab key completes the keys of the file while you type.
 | `.["database.yml"].production` | `'"database.yml".production'` or `/database.yml/production` |
 | `strenv(TAG)` | `"$TAG"`, the shell puts the value in |
 
-These flags are about paths and conditions, and no language. For a new value made from the old one, use
-[yq](https://github.com/mikefarah/yq).
+These flags are about paths and conditions, and no language. For a new value made from the old one, or two values side by side,
+[`confq query` and `confq update`](expressions.md) take an expression with the syntax of jq.
 
 `=` compares texts, so `privileged=true` does not find `yes`. `confq lint` finds [such words](lint.md#boolean-word).

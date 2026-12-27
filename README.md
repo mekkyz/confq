@@ -69,7 +69,7 @@ In one file, [at every service](https://confq.dev/docs/changing-values/#at-every
 [a whole folder](https://confq.dev/docs/image-versions/) or in [a Helm template](https://confq.dev/docs/templates/).
 `confq log` shows [who changed a value](https://confq.dev/docs/log/), and `confq merge` solves
 [git conflicts](https://confq.dev/docs/merge/) in YAML and JSON files where both sides changed different entries.
-For calculations, use [yq](https://github.com/mikefarah/yq).
+`confq query` and `confq update` [calculate, compare and choose](https://confq.dev/docs/expressions/) with the syntax of jq.
 After `pip install confq-cli` or `npm install @confq/cli`, a script in [Python](https://confq.dev/docs/python/) or
 [JavaScript](https://confq.dev/docs/javascript/) can do it too.
 
