@@ -633,13 +633,13 @@ class Start(unittest.TestCase):
 class Ruamel(unittest.TestCase):
     """The layout of a file must not get lost because of our own script."""
 
-    def change(self, text, place, value, *layout):
+    def change(self, text, place, value, *layout, how="--set"):
         folders = [str(compare.unpack("ruamel.yaml"))]
         with tempfile.TemporaryDirectory() as folder:
             file = pathlib.Path(folder, "f.yml")
             file.write_text(text)
             start = f"import sys, runpy; sys.path[:0] = {folders}; runpy.run_path({str(compare.HERE / 'ruamel_set.py')!r}, run_name='__main__')"
-            words = [sys.executable, "-I", "-c", start, file, "0", json.dumps(place), json.dumps(value), *map(str, layout)]
+            words = [sys.executable, "-I", "-c", start, how, file, "0", json.dumps(place), json.dumps(value), *map(str, layout)]
             subprocess.run(words, check=True, timeout=20)
             return file.read_text()
 
