@@ -99,6 +99,30 @@ fn many_files_get_the_same_value() {
 }
 
 #[test]
+fn with_yaml_the_input_is_a_map_that_keeps_what_is_the_same() {
+    let place = place();
+    let note = "the text from standard input could also be a map or a list, --yaml reads it as one";
+    let copy = place.run(&["get", "a.yml", "db"]).output;
+    place.write("b.yml", "db:\n  password: old1 # kept\n  port: 81\nl: [1, 2]\n");
+    place
+        .run_with(&copy, &["set", "b.yml", "db", "--stdin", "--yaml"])
+        .says(0, &["changed b.yml"]);
+    let expected = "db:\n  password: old1 # kept\n  port: 80\n  hosts: [a, b]\nl: [1, 2]\n";
+    assert_eq!(place.read("b.yml"), expected);
+    let ran = place.run_with(&copy, &["set", "b.yml", "new", "--stdin"]);
+    ran.says(0, &[note]);
+    assert!(
+        place
+            .read("b.yml")
+            .ends_with("new: |-\n  password: old1\n  port: 80\n  hosts: [a, b]\n"),
+        "{}",
+        place.read("b.yml")
+    );
+    let ran = place.run_with("echo a\necho b\n", &["set", "b.yml", "script", "--stdin"]);
+    assert!(!ran.messages.contains(note), "{}", ran.messages);
+}
+
+#[test]
 fn nothing_is_written_without_a_value() {
     let place = place();
     for (input, arguments, words) in [
@@ -116,6 +140,11 @@ fn nothing_is_written_without_a_value() {
         ("x", vec!["set", "a.yml", "db.password", "y", "--stdin"], "one PATH"),
         ("x", vec!["set", "a.yml:2", "y", "--stdin"], "FILE:LINE alone"),
         ("x", vec!["set", "-", "db.password", "--stdin"], "not both"),
+        (
+            "{a: ",
+            vec!["set", "a.yml", "db.password", "--stdin", "--yaml"],
+            "the new value: ",
+        ),
         (
             "x",
             vec!["set", "a.yml", "db.password", "--stdin", "--tag"],

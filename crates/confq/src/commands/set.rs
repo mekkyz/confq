@@ -71,7 +71,7 @@ fn define(command: Command) -> Command {
         .arg(switch("text", "Write every VALUE as a text, exactly as given"))
         .arg(switch("yaml", "Read every VALUE as YAML, TOML or HCL"))
         .arg(switch("tag", "A new tag for images, VALUE is such as 'shop/*:2.1'"))
-        .arg(switch("stdin", "Take the VALUE from standard input, as a text"))
+        .arg(switch("stdin", "Take VALUE from standard input, as a text or --yaml"))
         .arg(switch("create", "Add all that is missing, also a key like a typo"))
         .arg(switch("if-missing", "Only add what is not there yet"))
         .arg(switch("override", "Give a map its own value for a key from <<"))
