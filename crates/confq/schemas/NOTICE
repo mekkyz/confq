@@ -13,9 +13,13 @@ compose.json and compose-words.txt: The Compose Specification, Copyright 2020 Th
 Copyright 2013-2018 Docker, Inc.
 https://github.com/compose-spec/compose-spec
 
-helm-chart.json, helm-chart-words.txt, github-dependabot.json and github-dependabot-words.txt: JSON Schema Store
+helm-chart.json, helm-chart-words.txt, github-dependabot.json, github-dependabot-words.txt, cargo.json and pyproject.json:
+JSON Schema Store
 Copyright 2015-Current Mads Kristensen and Contributors
 https://github.com/SchemaStore/schemastore
+
+A part of pyproject.json comes from scikit-build-core, by the authors of scikit-build, with the same license:
+https://github.com/scikit-build/scikit-build-core
 
 github-workflow.json, github-workflow-words.txt, github-action.json, github-action-words.txt, gitlab-ci.json and gitlab-ci-words.txt
 have the MIT License. The ones for GitHub come from the first two of these projects, the ones for GitLab from the third:
@@ -28,6 +32,26 @@ https://github.com/actions/languageservices
 
 GitLab FOSS, Copyright (c) 2011-present GitLab Inc.
 https://gitlab.com/gitlab-org/gitlab-foss
+
+The JSON Schema Store has some parts of pyproject.json from these projects, which have the MIT License too:
+
+Ruff, Copyright (c) 2022 Charles Marsh, Copyright (c) 2025-2026 Astral Software Inc.
+https://github.com/astral-sh/ruff
+
+uv, Copyright (c) 2025-2026 Astral Software Inc., Copyright (c) 2026 OpenAI
+https://github.com/astral-sh/uv
+
+Pyright, Copyright (c) Microsoft Corporation
+https://github.com/microsoft/pyright
+
+maturin, Copyright (c) 2018 konstin
+https://github.com/PyO3/maturin
+
+mypy, Copyright (c) 2012-2023 Jukka Lehtosalo and contributors, Copyright (c) 2015-2023 Dropbox, Inc.
+https://github.com/python/mypy
+
+setuptools-scm, by its authors
+https://github.com/pypa/setuptools-scm
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
