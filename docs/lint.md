@@ -176,6 +176,35 @@ Corrected:
 background: "#ff8800"
 ```
 
+## comment-without-space
+
+A comment needs a space before its `#`. kubectl, PyYAML and js-yaml read the file without it, but new versions of Docker Compose and yq, and
+the package `yaml` for JavaScript refuse it.
+
+<!-- file: comment-without-space.yml -->
+```yaml
+image: "nginx:1.29"#the page
+```
+
+```console
+$ confq lint comment-without-space.yml
+comment-without-space.yml:1:20: Docker Compose, yq and other programs refuse the file, because there is no space before the # of this comment. Write a space there, or put the # into the quotes if it belongs to the text. (comment-without-space)
+1 finding in 1 file
+$ confq lint comment-without-space.yml --repair
+note: comment-without-space.yml: every comment gets a space before its #
+changed comment-without-space.yml (1 line changed)
+no findings in 1 file
+```
+
+Corrected:
+
+<!-- file: fixed/comment-without-space.yml -->
+```yaml
+image: "nginx:1.29" #the page
+```
+
+Without quotes, the `#` is a part of the text, so `image: nginx#1` is not reported.
+
 ## duplicate-key
 
 The same key is there twice in one map. Many programs take the last value without a word, others refuse the file.

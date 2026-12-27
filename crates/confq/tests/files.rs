@@ -938,6 +938,38 @@ fn lint_writes_a_repair_only_if_somebody_asks() {
 }
 
 #[test]
+fn lint_writes_a_space_before_each_comment_without_one() {
+    // more of them than one look finds
+    let long: String = (0..250).map(|number| format!("k{number}: \"a\"#{number}\n")).collect();
+    let place = Workplace::new(&[
+        ("a.yml", "a: \"x\"#one\nb: [1]#two\nc: 'x#y' # three\n"),
+        ("page.md", "---\na: \"x\"#one\n---\ntext\n"),
+        ("long.yml", &long),
+    ]);
+    let before = place.all();
+    let ran = place.run(&["lint", "a.yml", "--format", "json"]);
+    assert_eq!(
+        ran.output.matches("\"command\": \"confq lint a.yml --repair\"").count(),
+        2
+    );
+    place.run(&["lint", "a.yml", "--repair=2"]).expect(
+        2,
+        "",
+        &["a.yml: only 1 possible repair known, nothing was written"],
+    );
+    assert_eq!(place.all(), before);
+    let told = "a.yml: every comment gets a space before its #\n";
+    place
+        .run(&["lint", "a.yml", "--repair"])
+        .expect(0, "", &[told, "changed a.yml (2 lines changed"]);
+    assert_eq!(place.read("a.yml"), "a: \"x\" #one\nb: [1] #two\nc: 'x#y' # three\n");
+    place.run(&["lint", "page.md", "--repair"]).expect(0, "", &[]);
+    assert_eq!(place.read("page.md"), "---\na: \"x\" #one\n---\ntext\n");
+    place.run(&["lint", "long.yml", "--repair"]).expect(0, "", &[]);
+    assert_eq!(place.read("long.yml"), long.replace("\"#", "\" #"));
+}
+
+#[test]
 fn lint_says_in_a_note_that_a_list_is_one_text() {
     let place = Workplace::new(&[("a.yml", "ports:\n  -\"443:443\"\n  -\"80:80\"\n"), ("b.yml", "b: 1\n")]);
     let ran = place.run(&["lint", "a.yml", "b.yml"]);

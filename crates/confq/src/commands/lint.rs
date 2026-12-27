@@ -15,7 +15,8 @@ use crate::search::{tip_for_hcl, tip_for_toml};
 use crate::writing::save;
 use clap::Command;
 use confq_core::lint::{
-    Checked, Format, Rule, github_notices, likely_text, lint_in, notes_about, text_to_mark, value_text,
+    Checked, Finding, Format, Rule, github_notices, likely_text, lint_in, notes_about, text_to_mark, value_text,
+    with_spaces_before_comments,
 };
 use confq_core::markdown::{Top, top};
 use confq_core::program::PROGRAM;
@@ -35,8 +36,8 @@ it is checked. 'confq FILE' opens the file at the mistake, and the key r repairs
 
 It also finds values that programs read differently than people: words such as
 no and on without quotes, versions such as 1.10 that become 1.1, numbers with a
-zero at the start, times that become numbers, keys that appear twice, aliases
-without an anchor and invisible characters. Each finding says how to fix it.
+zero at the start, times that become numbers, keys that appear twice, comments
+without a space, unknown aliases and invisible characters, and how to fix each one.
 
 If you name a folder, all .yml and .yaml files in it and below it are checked.
 A pattern such as '**/*.json' or '**/*.toml' finds other files. In Markdown, the
@@ -199,7 +200,9 @@ fn run(call: &Call) -> Result<Answer> {
         }
         let details = match text {
             Some(text) if format == Format::Json && !report.findings.is_empty() => {
-                let is_looked_for = !lines.is_empty() && broken.len() <= MOST_EXPLAINED;
+                let is_glued = |finding: &Finding| finding.rule == Rule::CommentWithoutSpace;
+                let is_looked_for = !lines.is_empty() && broken.len() <= MOST_EXPLAINED
+                    || lines.is_empty() && report.findings.iter().any(is_glued);
                 if is_other || is_settings {
                     repairs::details(place, &language.parse(text), &report.findings)
                 } else if is_looked_for {
@@ -280,6 +283,15 @@ fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
         Language::Toml => language.parse(&source.text),
         _ => as_lint_reads(source.yaml(), json),
     };
+    if tree.problems().is_empty()
+        && let Some(text) = with_spaces_before_comments(&tree)
+    {
+        if number > 1 {
+            return Err(Failure::new("only 1 possible repair known, nothing was written").in_file(name));
+        }
+        say_note(format!("{name}: every comment gets a space before its #"));
+        return save(name, &source.text, &source.with_yaml(&text)?);
+    }
     if tree.problems().is_empty() {
         say_note(format!("{name} can be read, so there is nothing to repair"));
         return Ok(());

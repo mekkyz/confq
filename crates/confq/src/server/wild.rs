@@ -243,6 +243,8 @@ fn check(
         changed.len() < text.len()
     } else if title.starts_with("Delete the comma") {
         new.is_empty()
+    } else if title == "Write a space before the #" {
+        new == " "
     } else {
         title.starts_with("Write true ") || title.starts_with("Write false ")
     };

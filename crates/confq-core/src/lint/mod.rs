@@ -22,6 +22,7 @@ use crate::parser::template::has_marks;
 use crate::parser::{Json, Options, Templates, has_action, is_space, parse_as, parse_json, parse_with};
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
+use crate::proof::Proof;
 use crate::reader::{Meaning, read};
 use crate::second_opinion;
 use crate::settings::{Settings, parse_settings};
@@ -119,11 +120,13 @@ pub enum Rule {
     CommentInJson,
     /// This is not valid YAML, JSON or TOML.
     Syntax,
+    /// `"a"#b` has a comment without a space before it.
+    CommentWithoutSpace,
 }
 
 impl Rule {
     /// All rules.
-    pub const ALL: [Rule; 15] = [
+    pub const ALL: [Rule; 16] = [
         Rule::BooleanWord,
         Rule::LostZero,
         Rule::LeadingZero,
@@ -139,6 +142,7 @@ impl Rule {
         Rule::ExtraComma,
         Rule::CommentInJson,
         Rule::Syntax,
+        Rule::CommentWithoutSpace,
     ];
 
     /// The stable name used in exceptions.
@@ -151,6 +155,7 @@ impl Rule {
             Rule::NumberOrText => "number-or-text",
             Rule::RoundedNumber => "rounded-number",
             Rule::LostColor => "lost-color",
+            Rule::CommentWithoutSpace => "comment-without-space",
             Rule::DuplicateKey => "duplicate-key",
             Rule::UnknownAlias => "unknown-alias",
             Rule::TemplateBraces => "template-braces",
@@ -172,6 +177,7 @@ impl Rule {
             Rule::NumberOrText => "A number for some programs and a text for others",
             Rule::RoundedNumber => "A number with more digits than some programs can hold",
             Rule::LostColor => "A color that is only a comment",
+            Rule::CommentWithoutSpace => "A comment directly behind a value",
             Rule::DuplicateKey => "The same key twice in one map",
             Rule::UnknownAlias => "An alias without an anchor",
             Rule::TemplateBraces => "{{ }} without quotes",
@@ -212,6 +218,10 @@ impl Rule {
             Rule::LostColor => {
                 "A # after a space starts a comment, so the value is empty and the color is lost. Write the color in \
                  quotes."
+            }
+            Rule::CommentWithoutSpace => {
+                "YAML wants a space before the # of a comment. kubectl and PyYAML read the file without it, but Docker \
+                 Compose, yq and others refuse it. Write a space before the #."
             }
             Rule::DuplicateKey => {
                 "Many programs take the last of the two values without a word, others refuse the file. Remove one of \
@@ -665,6 +675,7 @@ pub fn check(tree: &Tree) -> Vec<Finding> {
     }
     // the parts of a table can be anywhere
     linter.scalars.sort_by_key(|scalar| scalar.span.start);
+    linter.check_spaces_before_comments();
     linter.check_double_keys();
     linter.check_with_second_parser();
     linter.check_merge_keys();
@@ -952,6 +963,18 @@ impl<'tree> Linter<'tree, '_> {
         }
     }
 
+    fn check_spaces_before_comments(&mut self) {
+        for at in glued_comments(self.tree)
+            .filter(|at| *at < self.sure_end)
+            .collect::<Vec<_>>()
+        {
+            let message = "Docker Compose, yq and other programs refuse the file, because there is no space before the # of \
+                           this comment.";
+            let fix = "Write a space there, or put the # into the quotes if it belongs to the text.";
+            self.add(Rule::CommentWithoutSpace, Span::new(at, at + 1), message, fix);
+        }
+    }
+
     fn check_double_keys(&mut self) {
         let tree = self.tree;
         if tree.is_template() {
@@ -1092,6 +1115,37 @@ impl<'tree> Linter<'tree, '_> {
             })
             .collect()
     }
+}
+
+/// Where a comment starts directly behind a value.
+fn glued_comments(tree: &Tree) -> impl Iterator<Item = usize> {
+    let remarks = tree.remarks().iter();
+    let glued = remarks.filter(|remark| remark.code == "comment-without-space");
+    glued.filter_map(|remark| remark.place.map(|place| place.offset))
+}
+
+/// The text with a space before every comment that has none. `None` if all have one, or if a value or a comment would change.
+///
+/// ```
+/// use confq_core::{lint::with_spaces_before_comments, parse};
+///
+/// let text = with_spaces_before_comments(&parse("image: \"web\"#small\n"));
+/// assert_eq!(text.as_deref(), Some("image: \"web\" #small\n"));
+/// assert_eq!(with_spaces_before_comments(&parse("image: web #small\n")), None);
+/// ```
+pub fn with_spaces_before_comments(tree: &Tree) -> Option<String> {
+    // a tree has only so many remarks, so a file can need several rounds
+    const MOST_ROUNDS: usize = 100;
+    let mut text = tree.text().to_string();
+    for _ in 0..MOST_ROUNDS {
+        let places: Vec<usize> = glued_comments(&tree.read_again(&text)).collect();
+        if places.is_empty() {
+            break;
+        }
+        places.into_iter().rev().for_each(|at| text.insert(at, ' '));
+    }
+    let is_new = text != tree.text();
+    (is_new && Proof::same(tree, &tree.read_again(&text)).is_ok()).then_some(text)
 }
 
 /// What several `<<` do, and how one with a list says the same.

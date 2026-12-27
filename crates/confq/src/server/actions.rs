@@ -335,6 +335,7 @@ fn for_value(tree: &Tree, finding: &Finding) -> Vec<Offer> {
         }
         Rule::TemplateBraces => vec![braces_in_quotes(tree, finding)],
         Rule::LostColor => vec![color_in_quotes(tree, finding)],
+        Rule::CommentWithoutSpace => vec![space_before_comment(tree, finding)],
         Rule::UnknownAlias => vec![star_in_quotes(tree, finding)],
         Rule::InvisibleCharacter => without_character(tree, finding),
         Rule::ExtraComma => vec![without_comma(tree, finding)],
@@ -406,6 +407,14 @@ fn color_in_quotes(tree: &Tree, finding: &Finding) -> Option<Offer> {
     let report = compare(&Data::read(tree).ok()?, &Data::read(&after).ok()?);
     let is_one = report.is_complete && report.differences.len() == 1;
     is_one.then_some(Offer::at(finding.place, title, text))
+}
+
+fn space_before_comment(tree: &Tree, finding: &Finding) -> Option<Offer> {
+    let at = finding.place.offset;
+    let text = replaced(tree, at..at, " ");
+    let after = tree.read_again(&text);
+    let is_right = has_one_less(tree, &after, finding) && has_same_data(tree, &after);
+    is_right.then(|| Offer::at(finding.place, "Write a space before the #", text))
 }
 
 /// `*.example.com` as a text. `None` for a key, and behind `<<`, where only a map can be.

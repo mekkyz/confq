@@ -5,7 +5,7 @@ use crate::broken::safe_repair;
 use crate::command_line::shell_word;
 use crate::input::STANDARD_INPUT;
 use crate::places::{document_names, object_name};
-use confq_core::lint::{AnyRule, Cure, Finding, MissingKey, Rule};
+use confq_core::lint::{AnyRule, Cure, Finding, MissingKey, Rule, with_spaces_before_comments};
 use confq_core::preview::{Preview, Side};
 use confq_core::program::PROGRAM;
 use confq_core::reader::{Meaning, read};
@@ -59,15 +59,26 @@ pub(super) fn details<R: AnyRule>(name: &str, tree: &Tree, findings: &[Finding<R
 /// The same for lint, where one repair solves all mistakes of a file that cannot be read.
 pub(super) fn details_of_lint(name: &str, tree: &Tree, json: Json, findings: &[Finding]) -> Vec<Vec<String>> {
     let mut details = details(name, tree, findings);
-    let best = safe_repair(tree, json).filter(|_| name != STANDARD_INPUT);
-    let Some(best) = best else { return details };
+    let is_readable = tree.problems().is_empty();
+    let text = if is_readable {
+        with_spaces_before_comments(tree)
+    } else {
+        safe_repair(tree, json).map(|best| best.text)
+    };
+    let Some(text) = text.filter(|_| name != STANDARD_INPUT) else {
+        return details;
+    };
     let repair = Repair {
-        changes: changed_lines(tree.text(), &best.text),
+        changes: changed_lines(tree.text(), &text),
         command: Some(format!("{PROGRAM} lint {} --repair", shell_word(name))),
     };
     for (finding, details) in findings.iter().zip(&mut details) {
         let is_mistake = |problem: &Problem| problem.place == Some(finding.place);
-        if finding.rule == Rule::Syntax || tree.problems().iter().any(is_mistake) {
+        let is_repaired = match is_readable {
+            true => finding.rule == Rule::CommentWithoutSpace,
+            false => finding.rule == Rule::Syntax || tree.problems().iter().any(is_mistake),
+        };
+        if is_repaired {
             *details = fields((None, None), None, &repair);
         }
     }

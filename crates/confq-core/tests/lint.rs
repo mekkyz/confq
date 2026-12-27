@@ -135,6 +135,19 @@ fn traps_are_found() {
             "color: #fff\nlist:\n  - #A0B1C2 \n",
             &["1:8 lost-color", "3:5 lost-color"],
         ),
+        (
+            "a: \"x\"#c\nb: [1,#c\n  2]#c\nc: {d: 1}#c\n'e'  : 1 #c\n",
+            &[
+                "1:7 comment-without-space",
+                "2:7 comment-without-space",
+                "3:5 comment-without-space",
+                "4:10 comment-without-space",
+            ],
+        ),
+        (
+            "# confq: ignore comment-without-space\na: \"x\"#c\nb: \"x\"#c\n",
+            &["3:7 comment-without-space"],
+        ),
     ]);
 }
 
@@ -149,6 +162,7 @@ fn what_is_fine_gives_no_alarm() {
         "a: true\nb: False\nc: null\nd: ~\n",
         "x: 1\ny: 2\nn: 3\nanswer: y\n",
         "a: no way\nb: on time\nc: yEs\nd: nO\n",
+        "a: nginx#1\nb: \"x\"\t#c\n#c\n--- #c\nl: [a#b]\n",
         "name: x\non: push\njobs: {}\n",
         "price: 2.50\ncpus: 1.50\ntimeout: 10.0\nratio: 0.50\nmaxWeight: 3.10\nCPU_LIMIT: 1.50\n",
         "a: 1.0\nb: 0.10\nc: 1.250\nd: 3.14150\ne: 10.00\nf: -1.10\ng: 1.1\nh: 1.101\n",
@@ -1153,6 +1167,7 @@ fn every_rule_has_a_name_and_finds_something() {
     let in_json = lint_as(b"[1,] // c", Json::Plain, &[]).unwrap().findings;
     rules.extend(in_json.iter().map(|finding| finding.rule));
     rules.extend(findings("- a\n  - b\n").iter().map(|finding| finding.rule));
+    rules.extend(findings("a: 'b'#c\n").iter().map(|finding| finding.rule));
     for rule in Rule::ALL {
         assert!(rules.contains(&rule), "{rule} was not found");
         assert_eq!(rule.name().parse::<Rule>().unwrap(), rule);

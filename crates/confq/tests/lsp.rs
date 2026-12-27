@@ -1194,6 +1194,19 @@ fn json_with_comments_is_right_and_keeps_them() {
         )
     );
     assert_eq!(
+        open("a.yml", "yaml", "a: \"x\"#c\n"),
+        expected(
+            "comment-without-space",
+            &[
+                ("Write a space before the #", "a: \"x\" #c\n"),
+                (
+                    "Allow it on this line with # confq: ignore comment-without-space",
+                    "a: \"x\"#c # confq: ignore comment-without-space\n"
+                ),
+            ]
+        )
+    );
+    assert_eq!(
         open("package.json", "json", "{\"a\": 1} // x\n"),
         expected("comment-in-json", &[])
     );
