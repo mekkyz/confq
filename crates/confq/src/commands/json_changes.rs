@@ -1,5 +1,7 @@
 //! What changed as JSON, for all commands that change values.
 
+use super::changes::ChangedValue;
+use super::comment_changes::ChangedComment;
 use super::differences::Difference;
 use super::json_values::{self, without_pointer};
 use super::new_keys::UnknownKey;
@@ -44,6 +46,15 @@ impl Report {
         let (mut known, mut objects) = (HashSet::new(), HashMap::new());
         for value in &change.values {
             let document = value.document;
+            if let Some(comment) = &value.comment {
+                let place = CommentIn {
+                    file: &change.place,
+                    names: &names,
+                    shows_text: is_trial && !change.hides_values,
+                };
+                self.changes.push(place.as_json(value, comment, (&before, &after)));
+                continue;
+            }
             let find = |tree: &Tree, path: &Path| {
                 let found = tree.find(document, path).ok()?;
                 let text = text_in(tree, document, path, found.value);
@@ -180,6 +191,39 @@ impl Report {
         );
         print_bytes(text.as_bytes())?;
         Ok(Answer::Fine)
+    }
+}
+
+/// Where a comment changed, or an entry was switched off or on.
+struct CommentIn<'a> {
+    file: &'a str,
+    names: &'a [String],
+    shows_text: bool,
+}
+
+impl CommentIn<'_> {
+    fn as_json(&self, value: &ChangedValue, comment: &ChangedComment, (before, after): (&Tree, &Tree)) -> String {
+        let what = match comment {
+            ChangedComment::Text(..) => "comment",
+            ChangedComment::Off => "off",
+            ChangedComment::On => "on",
+        };
+        let path = without_pointer(before, value.document, &value.place).to_string();
+        let mut fields = fields(self.file, self.names, value.document, &path, what);
+        let texts = match comment {
+            ChangedComment::Text(old, new) => [("old_comment", old), ("new_comment", new)],
+            _ => [("old", &value.old), ("new", &value.new)],
+        };
+        for (name, text) in texts {
+            let text = text.as_ref().filter(|text| self.shows_text && !text.is_empty());
+            fields.extend(text.map(|text| format!("\"{name}\": {}", json::string(text.trim_end_matches('\n')))));
+        }
+        for (name, tree) in [("old_line", before), ("new_line", after)] {
+            let found = tree.find(value.document, &value.place).ok();
+            fields.extend(found.map(|found| format!("\"{name}\": {}", tree.line_number(&found))));
+        }
+        fields.extend(object_name(before, value.document).as_deref().map(object_field));
+        object(&fields)
     }
 }
 

@@ -13,7 +13,7 @@ fn the_tab_key_completes_commands_and_the_keys_of_the_file() {
         ran.says(0, &[]);
         ran.output.lines().map(String::from).collect()
     };
-    assert_eq!(values(&["com"]), ["combine", "completion", "compose.yml"]);
+    assert_eq!(values(&["com"]), ["combine", "comment", "completion", "compose.yml"]);
     assert_eq!(
         values(&["get", "compose.yml", "services.w"]),
         [

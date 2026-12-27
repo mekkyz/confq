@@ -49,6 +49,16 @@ pub(super) struct Rest {
 impl<'call> Question<'call> {
     /// `None` if the command is about one value of one file.
     pub(super) fn of(call: &'call Call, named: &Named, needs_path: bool) -> Result<Option<Question<'call>>> {
+        Question::about(call, named, call.value("path"), needs_path)
+    }
+
+    /// The same for a path that is another word of the call.
+    pub(super) fn about(
+        call: &'call Call,
+        named: &Named,
+        path: Option<String>,
+        needs_path: bool,
+    ) -> Result<Option<Question<'call>>> {
         let choice = Choice::of_questions(call)?;
         if named.line.is_some() {
             if choice.has_conditions() {
@@ -58,7 +68,7 @@ impl<'call> Question<'call> {
             return Ok(None);
         }
         let is_folder = is_several(&named.file);
-        let typed = match call.value("path") {
+        let typed = match path {
             Some(typed) => typed,
             None if !needs_path => String::new(),
             None if is_folder => return Err(Failure::wrong_use("PATH is missing")),

@@ -223,9 +223,12 @@ fn without_nested(targets: Vec<Target>, work: &Work) -> Result<Vec<(usize, Path)
         match (around(target), work) {
             // the outer one is no image
             (None, _) | (Some(_), Work::Tag { .. }) => outer.push(target.clone()),
-            (Some(_), Work::Delete { .. }) => {}
+            (Some(_), Work::Delete { .. } | Work::Off { .. }) => {}
             // only the characters of the keys change, and they do not overlap
-            (Some(_), Work::Rename { .. } | Work::Sort { .. } | Work::Move { .. }) => outer.push(target.clone()),
+            (
+                Some(_),
+                Work::Rename { .. } | Work::Sort { .. } | Work::Move { .. } | Work::Comment { .. } | Work::On { .. },
+            ) => outer.push(target.clone()),
             (Some(around), Work::Set { .. }) => {
                 let message = format!("{} is inside of {around}, so both cannot be set", target.1);
                 return Err(Failure::new(message).tip("name one of them"));

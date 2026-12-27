@@ -1,6 +1,7 @@
 //! `confq set`: change or add values.
 
 use super::changes::{Form, Request, Rules, WantedSlot, Work, change};
+use super::comment::{check_text, plain};
 use super::image_tag::NewTag;
 use super::json_changes::wants_json_of_changes;
 use super::{Entry, Group, check, dry_run, files_from, json_format, language, option, switch, yaml_file};
@@ -14,7 +15,7 @@ use crate::search::settings_for;
 use clap::{Arg, Command};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::from_other_tools;
-use confq_core::{Address, ReadAs, SetOptions, parse};
+use confq_core::{Address, CommentChange, CommentPlace, ReadAs, SetOptions, parse};
 use std::io::IsTerminal;
 
 pub(super) const ENTRY: Entry = Entry {
@@ -24,7 +25,6 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Change or add values, every other line stays the same",
     text: "
 All changes are made or none. TOML and HCL work too. In .env and INI, all is text.
-
 A text stays a text and keeps its quotes: \"3.9\" becomes \"3.10\" and not the
 number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
 8080 is a number, '[a, b]' is a list. --text and --yaml choose for all values.
@@ -77,8 +77,23 @@ fn define(command: Command) -> Command {
         .arg(switch("override", "Give a map its own value for a key from <<"))
         .arg(switch("first", "Put a new entry in front of all others"))
         .arg(beside("before", "Put it in front of this entry beside it"))
-        .arg(beside("after", "Put it behind this entry"));
+        .arg(beside("after", "Put it behind this entry"))
+        .arg(option("comment", "TEXT", "And this comment beside it, without the #"));
     Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()))
+}
+
+/// The comment for the value, as in `uses: actions/checkout@... # v5`.
+fn wanted_comment(call: &Call, count: usize) -> Result<Option<CommentChange>> {
+    let Some(text) = call.value("comment") else {
+        return Ok(None);
+    };
+    call.only_one("comment", "tag")?;
+    if count > 1 {
+        return Err(Failure::wrong_use("--comment is for one PATH with its VALUE"));
+    }
+    let change = CommentChange::Set(plain(&text));
+    check_text(call, CommentPlace::Beside, &change)?;
+    Ok(Some(change))
 }
 
 fn beside(name: &'static str, help: &'static str) -> Arg {
@@ -173,6 +188,7 @@ fn run(call: &Call) -> Result<Answer> {
         is_secret,
         rules: Rules {
             slot: wanted_slot(call, count)?,
+            comment: wanted_comment(call, count)?,
             if_missing: call.has("if-missing"),
             overrides: call.has("override"),
             ..Rules::of(call)

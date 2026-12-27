@@ -260,8 +260,8 @@ The complete run with confq 1.8 fills this table.
 confq knows YAML, JSON, TOML, HCL, `.env` and INI, and no XML or CSV. It converts nothing, except that `get --format json` prints a value of
 a file as JSON. `--where` can ask if a value is there, if it is a certain one, and if a number is larger or smaller.
 [`confq query` and `confq update`](expressions.md) calculate, compare and combine with the syntax of jq, but not every function of jq is
-there, and an update stops where it would lose a tag or a comment. confq has no command for comments either, so you change them in an
-editor. For all of that, take one of these:
+there, and an update stops where it would lose a tag or a comment. [Its command for comments](comments.md) writes and removes them, but has
+no language to choose them by their text. For all of that, take one of these:
 
 - **yq**: conditions, regular expressions, calculating, sorting, merging, and converting between YAML, JSON, XML, TOML, CSV and more. It is
   also older and much more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project

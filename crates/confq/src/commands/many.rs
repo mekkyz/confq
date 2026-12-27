@@ -3,6 +3,7 @@
 use super::additions::{can_be_gone, check_typing};
 use super::again::Again;
 use super::changes::{ChangedValue, Changing, Request, Work, similar_key};
+use super::comment_changes::ChangedComment;
 use super::generated::{is_generated, say_generated};
 use super::json_changes::Report;
 use super::new_keys::{self, NewKeys, UnknownKey};
@@ -360,6 +361,7 @@ fn similar_path(tree: &Tree, document: usize, wanted: &str) -> Option<String> {
 /// What happened to a value, without the value.
 fn without_values(value: &ChangedValue) -> String {
     match (&value.old, &value.new) {
+        _ if value.comment.is_some() => value.comment.as_ref().map_or("", ChangedComment::in_words).into(),
         _ if value.name.is_some() || value.to.is_some() => with_values(value),
         (Some(_), Some(_)) => "changed".into(),
         (None, None) => "sorted".into(),
@@ -421,6 +423,9 @@ fn as_list(
 const LONGEST: usize = 60;
 
 fn with_values(value: &ChangedValue) -> String {
+    if let Some(comment) = &value.comment {
+        return comment.with_text(LONGEST);
+    }
     if let Some(name) = &value.name {
         let has_blanks = name.trim() != name || name.contains(char::is_control);
         let shown = if has_blanks { json::string(name) } else { name.clone() };
@@ -472,7 +477,7 @@ fn summary(changes: &[FileChange], count: &Count, request: &Request, files: usiz
     };
     let mut parts = vec![format!(
         "{} in {} {verb}",
-        plural(values, "value"),
+        plural(values, request.steps.first().map_or("value", Work::noun)),
         plural(changes.len(), "file")
     )];
     if count.same > 0 {

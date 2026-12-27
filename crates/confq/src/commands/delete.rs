@@ -178,6 +178,7 @@ fn without_document(call: &Call, source: &Source, is_trial: bool, has_json: bool
             new: None,
             name: None,
             to: None,
+            comment: None,
         }],
     };
     let mut report = Report::default();

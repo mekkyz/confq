@@ -67,7 +67,8 @@ mail.env:
 ```
 
 A comment can have an old password in it, so nobody sees comments without asking either. `confq get .env PORT --comments` shows [the
-comments at a name](scripts-and-agents.md#comments-at-a-value), except the ones that could be a password.
+comments at a name](scripts-and-agents.md#comments-at-a-value), except the ones that could be a password. `confq comment` writes one
+[above a name](comments.md#what-works-in-which-file), and switches a name off and on.
 
 ## A password that is not in your command
 

@@ -31,10 +31,10 @@ fn is_line_of_input(argument: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(|letter: char| letter.is_ascii_digit()))
 }
 
-/// True for a word with a minus that this command takes: a value of `set`, or an expression such as `-.a` and `-(1 + 2)`.
+/// True for a word with a minus that this command takes: a value of `set`, a text of `comment`, or an expression such as `-.a` and `-(1 + 2)`.
 pub(super) fn is_word_of(command: &str, argument: &str) -> bool {
     match command {
-        "set" => is_value(argument),
+        "set" | "comment" => is_value(argument),
         "query" | "update" => is_value(argument) || argument.starts_with("-.") || argument.starts_with("-("),
         _ => false,
     }

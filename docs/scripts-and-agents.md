@@ -165,7 +165,7 @@ $ confq get deploy.yml spec.replicas --format json
 ]
 ```
 
-In `paths`, the comments are the last column, and a map or a list has a line too if it has some. In JSON, they are always there.
+[`confq comment`](comments.md) prints only the comments, and also writes and removes them. In `paths`, the comments are the last column, and a map or a list has a line too if it has some. In JSON, they are always there.
 
 If you change something and a comment there looks like a warning, a note shows it, also with `--dry-run`. That is a comment with words such
 as `do not`, `never`, `must`, `generated` or `in sync`. One that forbids a change, such as `do not edit`, also counts for everything in the

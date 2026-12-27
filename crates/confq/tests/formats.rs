@@ -62,6 +62,8 @@ fn call(command: &str, (_, name, _, path): (&str, &str, &str, &str)) -> Vec<Stri
         ],
         "delete" => vec![command, name, path],
         "rename" => vec![command, name, path, "listen"],
+        "comment --above" => vec!["comment", name, path, "text", "--above", "--add"],
+        "comment --off" => vec!["comment", name, path, "--off"],
         "sort" if path.contains('.') => vec![command, name, "server"],
         "sort" => vec![command, name, ""],
         "move" => vec![command, name, path, "port"],
@@ -132,7 +134,18 @@ fn the_table_is_true() {
         }
     }
     for command in [
-        "get", "query", "set", "update", "sort", "move", "combine", "validate", "log", "edit", "why",
+        "get",
+        "query",
+        "set",
+        "update",
+        "sort",
+        "move",
+        "combine",
+        "validate",
+        "log",
+        "edit",
+        "why",
+        "comment --off",
     ] {
         assert!(
             seen.iter().any(|one| one == command),

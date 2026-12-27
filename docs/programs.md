@@ -222,11 +222,12 @@ $ confq set compose.yml services.web.image nginx:1.29 services.db.restart always
 |---|---|
 | `written` | true if a file was written. False after a dry run, and if everything was right already |
 | `changes` | what is different in the end, each value once, with `file`, `document` and `path` as for `get` |
-| `change` | `changed`, `added` or `removed` |
+| `change` | `changed`, `added` or `removed`. For [`confq comment`](comments.md) it is `comment`, `off` or `on` |
 | `old_line`, `new_line` | the line in the old and in the new file, if the value is there |
 | `object` | kind and name of the object that has the value, such as `Deployment/mail`, if it has both |
 | `comments` | [the comments at this place](scripts-and-agents.md#comments-at-a-value), if there are some, with their lines in the file that has the value. Not for `.env` and INI files |
 | `old`, `new` | the text that `get` prints, without its last line break. Only with `--dry-run`, because a value could be a password in a public log |
+| `old_comment`, `new_comment` | for `confq comment`, with `...` for what could be a password. Only with `--dry-run` too |
 | `skipped` | files in a folder that were left out: `reason` is `template`, `link` or, for a Markdown file, `no-yaml` |
 
 Notes stay on standard error, and the exit codes are the same as without JSON. One of them is here as data too: a new key that the program

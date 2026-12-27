@@ -275,7 +275,7 @@ pub(crate) fn lists_them(file: &str, address: &Address) -> String {
 
 /// True for a command such as `why`, which refuses a path with `[*]`.
 pub(crate) fn takes_one_value(call: &Call) -> bool {
-    const WITH_STAR: [&str; 7] = ["get", "paths", "set", "delete", "rename", "move", "sort"];
+    const WITH_STAR: [&str; 8] = ["get", "paths", "set", "delete", "rename", "move", "sort", "comment"];
     !WITH_STAR.contains(&call.name())
 }
 

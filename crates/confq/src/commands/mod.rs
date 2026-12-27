@@ -6,6 +6,8 @@ pub(crate) mod built_in;
 mod changes;
 mod check;
 mod combine;
+mod comment;
+mod comment_changes;
 mod completion;
 mod delete;
 mod diff;
@@ -119,6 +121,7 @@ pub(crate) const ALL: &[Entry] = &[
     get::ENTRY,
     set::ENTRY,
     delete::ENTRY,
+    comment::ENTRY,
     rename::ENTRY,
     move_entry::ENTRY,
     sort::ENTRY,

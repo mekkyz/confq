@@ -295,7 +295,8 @@ impl Call {
 
 /// The words without the values of `set` and of conditions, `None` for a file that shows its values.
 pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<String>> {
-    const FLAGS_WITH_WORD: [&str; 10] = [
+    const FLAGS_WITH_WORD: [&str; 11] = [
+        "--comment",
         "--where",
         "--or",
         "--without",
