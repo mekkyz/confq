@@ -1389,6 +1389,24 @@ fn a_large_file_takes_no_longer_than_expected() {
 }
 
 #[test]
+fn compare_never_says_a_wrong_number() {
+    let keys =
+        |start: &str, count: usize| -> String { (0..count).map(|number| format!("{start}{number}: 1\n")).collect() };
+    let place = Workplace::new(&[
+        ("a.yml", "a: 1\n"),
+        ("some.yml", &format!("a: 1\n{}", keys("k", 900))),
+        ("many.yml", &format!("a: 1\n{}", keys("k", 3000))),
+    ]);
+    let mut app = App::start(&place, &[]);
+    for (file, all, start) in [("some.yml", 900, "note: "), ("many.yml", 1000, "note: at least ")] {
+        let called = app.call("compare", &format!(r#"{{"old":"a.yml","new":"{file}"}}"#));
+        let shown = called.json().get("differences").list().len();
+        let words = format!("{start}{} more differences left out", all - shown);
+        assert!(called.texts[1].starts_with(&words), "{words}: {}", called.texts[1]);
+    }
+}
+
+#[test]
 fn compare_hides_only_what_is_in_a_secret() {
     let text = |value: &str| {
         format!(

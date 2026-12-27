@@ -465,8 +465,13 @@ fn compare(old: &str, new: &str) -> Result<String> {
         length < LARGEST_ANSWER - 100
     });
     let shown: Vec<&str> = fitting.collect();
+    // the list ends early itself if there are very many
+    let is_all = !text.contains("\n  \"complete\": false,\n");
+    let at_least = if is_all { "" } else { "at least " };
     let left_out = plural(all.len() - shown.len(), "more difference");
-    say_note(format!("{left_out} left out, find shows the parts of each file"));
+    say_note(format!(
+        "{at_least}{left_out} left out, find shows the parts of each file"
+    ));
     Ok(format!(
         "{{\n  \"complete\": false,\n  \"differences\": [\n{}\n  ]\n}}\n",
         shown.join(",\n")
