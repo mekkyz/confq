@@ -308,10 +308,7 @@ fn cargo_and_pyproject_have_a_schema() {
     let note = "brand-new is a key that this version of confq does not know, so it is not checked";
     let names = "no findings in 2 files, compared with the schema for Cargo.toml and the schema for pyproject.toml";
     place.run(&["validate", "**/*.toml"]).expect(0, "", &[note, names]);
-    // a folder means its YAML files, as before
-    place
-        .run(&["validate", "."])
-        .says(2, &["there are no .yml or .yaml files"]);
+    place.run(&["validate", "."]).expect(0, "", &[note, names]);
     let cargo = "[package]\nname = \"a\"\nedtion = \"2021\"\n[dependencies]\na = {verson = \"1\"}\n[profile.release]\npanic = \"abrot\"\n";
     let python =
         "[project]\nname = 1\nauthor = []\n[tool.ruff]\nlin-length = 100\n[tool.uv]\ndev-dependencies = \"a\"\n";
@@ -326,6 +323,42 @@ web/pyproject.toml:5:1: lin-length is no key of tool.ruff. Did you mean line-len
 web/pyproject.toml:7:20: tool.uv.dev-dependencies is a text, but it has to be a list. Write it as a list, in brackets. (wrong-type)
 ";
     place.run(&["validate", "**/*.toml"]).expect(1, expected, &[]);
+    place.run(&["validate", "."]).expect(1, expected, &[]);
+    place
+        .run(&["validate", "web", "--exclude", "web"])
+        .says(2, &["no Cargo.toml or pyproject.toml"]);
+}
+
+#[test]
+fn a_folder_has_its_cargo_and_pyproject_only_for_their_own_schemas() {
+    let place = Workplace::new(&[
+        ("Cargo.toml", "[package]\nname = \"a\"\nedtion = \"2021\"\n"),
+        ("other.toml", "a = 1\n"),
+        ("k/web.yml", "a: 1\n"),
+        ("schema.json", "{\"required\": [\"b\"]}"),
+        // a template of cookiecutter is no TOML before it has run
+        ("t/pyproject.toml", "[project]\nname = {{ cookiecutter.name }}\n"),
+    ]);
+    let ran = place.run(&["validate", "."]);
+    ran.says(1, &["t/pyproject.toml: template", "1 finding in 1 file"]);
+    assert!(
+        ran.output.starts_with("Cargo.toml:3:1: edtion") && !ran.output.contains("other.toml"),
+        "{}",
+        ran.output
+    );
+    // a schema of your own is only for the YAML files, and so is one inside of confq
+    let ran = place.run(&["validate", ".", "--schema", "schema.json"]);
+    assert!(ran.code == 1 && ran.output.lines().count() == 1, "{}", ran.output);
+    assert!(ran.output.starts_with("k/web.yml:"), "{}", ran.output);
+    let ran = place.run(&["validate", ".", "--schema", "compose"]);
+    assert!(
+        !ran.output.contains(".toml") && !ran.messages.contains(".toml"),
+        "{}{}",
+        ran.output,
+        ran.messages
+    );
+    // for lint, a folder means its YAML files as before
+    place.run(&["lint", "."]).says(0, &["no findings in 1 file"]);
 }
 
 const COMPOSE: &str = "# mine\nservices:\n  web:   # keep\n    imagee: nginx   # too\n    restart: allways\n    # no other word is close\n    \

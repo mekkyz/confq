@@ -6,7 +6,7 @@ use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
 use crate::input::{STANDARD_INPUT, is_same_file};
 use crate::output::{Colour, Ink, plural, print_bytes, say};
-use crate::search::find_most_yaml;
+use crate::search::{FoundFile, find_most_yaml, find_with_projects};
 use crate::writing::write_named;
 use clap::{Arg, ArgAction, Command, ValueHint};
 use confq_core::lint::{AnyRule, Checked, Finding, Format};
@@ -155,6 +155,19 @@ pub(super) fn ignored<Rule: FromStr<Err = Problem>>(call: &Call) -> Result<Vec<R
 
 /// Every file once, sorted by name. What cannot be read is a failure, but the other files are still checked.
 pub(super) fn names(call: &Call, words: &[String], failures: &mut Vec<Failure>) -> Vec<String> {
+    names_in(call, words, |word, excluded| {
+        find_most_yaml(call, word, excluded, true, failures)
+    })
+}
+
+/// The same for `validate`, where a folder also has its `Cargo.toml` and `pyproject.toml`.
+pub(super) fn names_with_projects(call: &Call, words: &[String], failures: &mut Vec<Failure>) -> Vec<String> {
+    names_in(call, words, |word, excluded| {
+        find_with_projects(call, word, excluded, failures)
+    })
+}
+
+fn names_in(call: &Call, words: &[String], mut find: impl FnMut(&str, &[String]) -> Vec<FoundFile>) -> Vec<String> {
     let mut names = Vec::new();
     let excluded: Vec<String> = call.values("exclude").iter().map(|name| name.trim().into()).collect();
     for word in words {
@@ -162,8 +175,7 @@ pub(super) fn names(call: &Call, words: &[String], failures: &mut Vec<Failure>) 
             names.push(word.clone());
             continue;
         }
-        let found = find_most_yaml(call, word, &excluded, true, failures);
-        names.extend(found.into_iter().map(|file| file.place));
+        names.extend(find(word, &excluded).into_iter().map(|file| file.place));
     }
     names.sort();
     names.dedup();

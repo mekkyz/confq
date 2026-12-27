@@ -30,7 +30,8 @@ A command that cannot work in a file says so and changes nothing. The exit code 
 - In [`.env`](env.md) and INI files, every value is a text. So a map stays a text or stops, `set` has no `--yaml` and no `--tag` there, and
   an [expression](expressions.md) needs `tonumber` to calculate.
 - In TOML and Terraform, what stays the same in a map [keeps its lines and comments](toml.md#give-a-table-new-contents).
-- A folder as `FILE` means its YAML files. The others are found with a pattern in quotes, such as `'**/*.toml'`.
+- A folder as `FILE` means its YAML files. The others are found with a pattern in quotes, such as `'**/*.toml'`. Only `validate` also takes
+  the `Cargo.toml` and `pyproject.toml` of a folder.
 
 In [Markdown files](markdown.md), the YAML at the top is read. The modules for [Python](python.md) and [JavaScript](javascript.md) read and
 change all of these formats.

@@ -2,7 +2,8 @@
 
 use super::built_in::BuiltIn;
 use super::findings::{
-    check_replaced, findings_arguments, format, ignored, names, output, say_summary, show, with_excerpts, wrong_comment,
+    check_replaced, findings_arguments, format, ignored, names, names_with_projects, output, say_summary, show,
+    with_excerpts, wrong_comment,
 };
 use super::fixes::{Fixed, fixed};
 use super::judges::{File, Judges, Remarks};
@@ -87,10 +88,10 @@ something.
 A comment such as '# confq: ignore unknown-key' allows a finding, as for lint, and
 in JSON '// confq: ignore unknown-key'.
 
-If you name a folder, all .yml and .yaml files in it and below it are compared. A
-pattern such as '**/pyproject.toml' finds others. The exit code is 1 if something does not
-fit, so a build server can stop there. With --strict, it is also 1 if an object, a file
-or a part of a schema was not compared.
+If you name a folder, all .yml and .yaml files, Cargo.toml and pyproject.toml in it and
+below it are compared. A pattern such as '**/*.json' finds others. The exit code is 1 if
+something does not fit, so a build server can stop there. With --strict, it is also 1 if
+an object, a file or a part of a schema was not compared.
 
 --fix repairs unknown keys and wrong values if only one thing can be meant. After each
 repair, the file is compared again, and a repair that brings another finding is not
@@ -248,11 +249,22 @@ fn run(call: &Call) -> Result<Answer> {
     if let Some(word) = words.iter().find(|word| is_markdown_pattern(word)) {
         return Err(needs_whole(&call.command(), word));
     }
-    let names = names(call, &words, &mut failures);
+    // a schema of your own is for the files that it always was for
+    let has_projects = match &chosen {
+        Chosen::BuiltIn(schema) => schema.is_for_toml(),
+        _ => own.is_none(),
+    };
+    let names = if has_projects {
+        names_with_projects(call, &words, &mut failures)
+    } else {
+        names(call, &words, &mut failures)
+    };
     if names.is_empty() {
         Failure::all(failures)?;
-        return Err(Failure::new("there are no .yml or .yaml files to look at")
-            .tip("JSON and TOML files are only found with a pattern, such as '**/*.json' or '**/Cargo.toml'"));
+        return Err(
+            Failure::new("there are no .yml or .yaml files to look at, and no Cargo.toml or pyproject.toml")
+                .tip("other files are only found with a pattern, such as '**/*.json'"),
+        );
     }
     let output = output(call, &names)?;
     output.as_deref().map_or(Ok(()), check_replaced)?;
@@ -302,7 +314,7 @@ fn run(call: &Call) -> Result<Answer> {
         let name = on_one_line(source.shown_name()).into_owned();
         let tree = match source.any_tree() {
             Ok(tree) => tree,
-            Err(_) if source.is_for_later() => {
+            Err(_) if source.is_for_later() || !words.contains(&source.name) && is_toml_template(source) => {
                 left_out.push(name);
                 continue;
             }
@@ -351,7 +363,7 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let remarks = &mut comparison.remarks;
     say_templates(&templates, "only the keys and values that stand there are compared");
-    say_templates(&left_out, "not compared, because it is no YAML before it has run");
+    say_templates(&left_out, "not compared, because it cannot be read before it has run");
     remarks.say(&judges);
     say_notes(
         schema.as_deref().map_or("the built-in schema", |place| match chosen {
@@ -394,6 +406,11 @@ fn run(call: &Call) -> Result<Answer> {
         }
         None => Ok(answer),
     }
+}
+
+/// True for a `pyproject.toml` or `Cargo.toml` that a program such as cookiecutter fills in later.
+fn is_toml_template(source: &Source) -> bool {
+    is_toml_name(&source.name) && ["{{", "{%"].iter().any(|mark| source.text.contains(mark))
 }
 
 /// How the findings of a file are shown.

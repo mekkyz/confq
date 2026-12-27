@@ -157,8 +157,24 @@ pub(crate) fn find_most_yaml(
     failures: &mut Vec<Failure>,
 ) -> Vec<FoundFile> {
     let mut search = Search::new(call, excluded);
-    search.has_only_yaml = true;
     search.has_markdown = with_markdown && is_markdown_name(word);
+    find_most(search, word, failures)
+}
+
+/// The same for `validate`, which knows two TOML files by their names. A folder has them too.
+pub(crate) fn find_with_projects(
+    call: &Call,
+    word: &str,
+    excluded: &[String],
+    failures: &mut Vec<Failure>,
+) -> Vec<FoundFile> {
+    let mut search = Search::new(call, excluded);
+    search.has_projects = Path::new(word).is_dir();
+    find_most(search, word, failures)
+}
+
+fn find_most(mut search: Search, word: &str, failures: &mut Vec<Failure>) -> Vec<FoundFile> {
+    search.has_only_yaml = true;
     search.add_word(word);
     search.say_left_out();
     for failure in search.failures {
@@ -221,11 +237,19 @@ pub(crate) fn files_in(call: &Call, folder: &str) -> Vec<FoundFile> {
     search.found
 }
 
+/// The two TOML files that `validate` has a schema for.
+fn is_project_name(name: &str) -> bool {
+    let name = name.rsplit(['/', '\\']).next();
+    matches!(name, Some("Cargo.toml" | "pyproject.toml"))
+}
+
 struct Search<'call> {
     call: &'call Call,
     excluded: &'call [String],
     has_excluded: bool,
     has_only_yaml: bool,
+    /// The files `Cargo.toml` and `pyproject.toml` of a folder count too.
+    has_projects: bool,
     /// The word ends with `.toml`.
     has_toml: bool,
     /// The word has the name of an HCL file, such as `*.tf`.
@@ -258,6 +282,7 @@ impl<'call> Search<'call> {
             excluded,
             has_excluded: false,
             has_only_yaml: false,
+            has_projects: false,
             has_toml: false,
             has_hcl: false,
             has_markdown: false,
@@ -432,7 +457,10 @@ impl<'call> Search<'call> {
     }
 
     fn is_wanted(&self, name: &str) -> bool {
-        !self.has_only_yaml || is_yaml_name(name) || self.is_for_json && is_json_name(name)
+        !self.has_only_yaml
+            || is_yaml_name(name)
+            || self.is_for_json && is_json_name(name)
+            || self.has_projects && is_project_name(name)
     }
 
     /// A folder means only its YAML files, but a pattern can name other files too.

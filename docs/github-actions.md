@@ -53,7 +53,7 @@ exit code 1
 
 With `--format junit --output report.xml`, the findings go into a file that Jenkins, Azure Pipelines and others can show as tests.
 
-`confq validate .` also finds keys and values that Kubernetes, Compose or GitHub do not know
+`confq validate .` also finds keys and values that Kubernetes, Compose, GitHub, Cargo or Python do not know
 ([more](commands/confq-validate.md)). For what it does not check, there are [other tools](problems.md#what-confq-does-not-check). If every
 service needs a key such as `restart`, [a script of three lines](programs.md#stop-if-something-is-missing) finds the ones without it.
 

@@ -44,7 +44,7 @@ An object of Kubernetes without a name is found too. Only a Pod or a Job that is
 
 A comment such as `# confq: ignore unknown-key` allows a finding, as for lint, and in JSON `// confq: ignore unknown-key`.
 
-If you name a folder, all `.yml` and `.yaml` files in it and below it are compared. A pattern such as `**/pyproject.toml` finds others. The exit code is 1 if something does not fit, so a build server can stop there. With `--strict`, it is also 1 if an object, a file or a part of a schema was not compared.
+If you name a folder, all `.yml` and `.yaml` files, `Cargo.toml` and `pyproject.toml` in it and below it are compared. A pattern such as `**/*.json` finds others. The exit code is 1 if something does not fit, so a build server can stop there. With `--strict`, it is also 1 if an object, a file or a part of a schema was not compared.
 
 `--fix` repairs unknown keys and wrong values if only one thing can be meant. After each repair, the file is compared again, and a repair that brings another finding is not made. Look at it with `--fix` `--dry-run` first.
 
@@ -313,7 +313,8 @@ docker compose config | confq validate - --schema compose
 
 ### TOML and other formats
 
-`Cargo.toml` and `pyproject.toml` have a schema too. Name them, or find all with a pattern such as `'**/pyproject.toml'`:
+`Cargo.toml` and `pyproject.toml` have a schema too, and `confq validate .` finds them like the YAML files. You can also name one, or use a
+pattern such as `'**/pyproject.toml'`:
 
 <!-- file: pyproject.toml -->
 ```toml
