@@ -1,6 +1,7 @@
 //! Data goes to standard output, everything for people to standard error.
 
 use crate::failure::{Failure, Result};
+use crate::fence::is_closed;
 use confq_core::text::visible;
 use confq_core::{Advice, Note};
 use std::borrow::Cow;
@@ -141,8 +142,29 @@ pub(crate) fn print_text(text: &str) -> Result<()> {
     }
 }
 
+/// The other lines for people, for the same answer. `None` if they go out at once.
+static KEPT_LINES: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+fn lines_of_answer() -> MutexGuard<'static, Option<Vec<String>>> {
+    KEPT_LINES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// From now on, [`take_lines`] gives what a command says besides its notes.
+pub(crate) fn keep_lines() {
+    *lines_of_answer() = Some(Vec::new());
+}
+
+/// Everything after this goes out at once again.
+pub(crate) fn take_lines() -> Vec<String> {
+    lines_of_answer().take().unwrap_or_default()
+}
+
 /// For lines with colours. Anything from a file has to go through `visible` before.
 pub(crate) fn say_line(line: &str) {
+    if let Some(lines) = lines_of_answer().as_mut() {
+        lines.push(line.to_string());
+        return;
+    }
     // without standard error there is nobody to tell
     let _ = writeln!(std::io::stderr().lock(), "{line}");
 }
@@ -213,6 +235,7 @@ fn note_text(note: &Note, lines: &BTreeSet<usize>) -> String {
         _ => format!("lines {}: ", some_of(&names, MOST_SHOWN)),
     };
     let advice = match note.advice {
+        Some(Advice::ReadAsYaml) if is_closed() => ", send it without quotes if it is something else",
         Some(Advice::ReadAsYaml) => ", use --yaml if it is something else",
         Some(Advice::KeepAsText) => ", use --text to keep it a text",
         Some(Advice::KeepQuotes | Advice::KeepLines) => ", use --text to keep them",

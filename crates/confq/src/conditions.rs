@@ -1,6 +1,6 @@
 //! `--where` and `--without`: conditions for whole documents, or for the entries of a `[*]`.
 
-use crate::command_line::{Call, HIDDEN_VALUE, shell_word};
+use crate::command_line::{Call, HIDDEN_VALUE, for_tools, shell_word};
 use crate::failure::{Failure, Result};
 use crate::input::STANDARD_INPUT;
 use crate::places::{Named, with_quotes_for};
@@ -126,7 +126,7 @@ impl OtherValue {
         } else {
             String::new()
         };
-        let command = format!("{PROGRAM} get {} {path}{condition}", shell_word(&file));
+        let command = for_tools(format!("{PROGRAM} get {} {path}{condition}", shell_word(&file)));
         Some(format!("{command} shows the values"))
     }
 }

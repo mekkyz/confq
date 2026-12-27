@@ -3,7 +3,7 @@
 use super::changes::{Changing, Request, Work};
 use super::one_file::Count;
 use super::questions::{entries, none_has, none_has_document};
-use crate::command_line::{Call, example};
+use crate::command_line::{Call, example, for_tools};
 use crate::conditions::EmptyKeys;
 use crate::failure::{Cause, Failure, Result};
 use crate::input::shown_name;
@@ -165,7 +165,10 @@ pub(super) fn several_documents(count: usize, work: &Work) -> Failure {
         return Failure::default();
     };
     Failure::new(format!("{count} documents have {typed}"))
-        .tip("choose some of them with --where, such as --where kind=Deployment")
+        .tip(format!(
+            "choose some of them with --where, such as {}",
+            for_tools("--where kind=Deployment".into())
+        ))
         .tip("--all-documents changes all of them")
 }
 

@@ -2,21 +2,31 @@
 //! every version.
 
 use super::changes::{Form, Request, Rules, Work, change};
+use super::in_tools::{Asked, some_lines};
+use super::paths::show_values;
+use super::rows::Rows;
 use super::{ALL, Entry};
-use crate::command_line::{Call, read_call, run_entry};
-use crate::failure::{Answer, Failure, Result};
+use crate::broken::Row;
+use crate::command_line::{Call, MARKS, read_call, run_entry};
+use crate::failure::{Answer, Failure, Message, Result};
 use crate::fence;
-use crate::output::{keep_notes, keep_output, plural, say, say_note, take_notes, take_output};
+use crate::output::{
+    Ink, keep_lines, keep_notes, keep_output, plural, say, say_note, take_lines, take_notes, take_output,
+};
 use crate::places::{Choice, Wanted};
 use crate::server::hide_the_words_of_panics;
 use crate::server::message::{Field, parse};
+use confq_core::text::visible;
 use confq_core::{ReadAs, SetOptions};
 use std::collections::HashSet;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 
-/// More than this would fill the memory of an agent.
-const LARGEST_ANSWER: usize = 50_000;
+/// More than this would fill the memory of an agent, and some apps cut it or put it into a file.
+const LARGEST_ANSWER: usize = 16_000;
+
+/// For everything beside the answer, such as notes. Both together stay below the 20,000 letters that the page about MCP names.
+const LARGEST_NOTES: usize = 3_500;
 
 /// Reads the arguments as JSON from standard input. The answer goes to standard output, notes and errors to standard error.
 pub(crate) fn answer(words: &[String]) -> Result<Answer> {
@@ -34,17 +44,25 @@ pub(crate) fn answer(words: &[String]) -> Result<Answer> {
     let arguments = Arguments(map.ok_or_else(|| Failure::new("the arguments are not a map in JSON"))?);
     keep_output();
     keep_notes();
-    let done = match name.as_str() {
-        "find" => find(arguments),
-        "change" => change_all(arguments),
-        "check" => check(arguments),
-        "compare" => compare(arguments),
-        _ => Err(Failure::new(format!("there is no tool {name}"))),
-    };
+    keep_lines();
+    let done = Tool::read(name, arguments).map(|tool| (tool.asked(), tool.run()));
+    let (lines, notes) = (take_lines(), take_notes());
+    let (asked, done) = done?;
     let mut known = HashSet::new();
-    let notes = take_notes().into_iter().filter(|note| known.insert(note.clone()));
-    notes.for_each(|note| say(format!("note: {note}")));
-    print_answer(&done.map_err(in_words_of_tools)?)
+    let notes = notes.iter().filter_map(|note| asked.message(note));
+    let notes = notes.filter(|note| known.insert(note.clone()));
+    let notes = notes.map(|note| format!("note: {note}"));
+    let lines = lines.iter().filter_map(|line| match line.starts_with("  ") {
+        // lines of a file
+        true if line.contains(" | ") => Some(line.clone()),
+        _ => asked.message(line),
+    });
+    let said = some_lines(lines.chain(notes).collect(), LARGEST_NOTES);
+    let said = said.join("\n");
+    if !said.trim().is_empty() {
+        say(said.trim_matches('\n'));
+    }
+    print_answer(&done.map_err(|failure| in_words_of_tools(failure, &asked))?)
 }
 
 fn print_answer(text: &str) -> Result<Answer> {
@@ -54,19 +72,53 @@ fn print_answer(text: &str) -> Result<Answer> {
     Ok(Answer::Fine)
 }
 
-/// The name of a flag means nothing to a program that only knows the arguments.
-fn in_words_of_tools(mut failure: Failure) -> Failure {
-    let in_words = |text: &mut String| {
-        *text = text
-            .replace("--create", "\"create\": true")
-            .replace(&format!(" {JSON} --"), "")
+/// Without commands and flags, and not longer than an answer.
+fn in_words_of_tools(failure: Failure, asked: &Asked) -> Failure {
+    const LONGEST: usize = 1000;
+    let short = |text: String| match text.chars().count() > LONGEST {
+        true => text.chars().take(LONGEST).chain(['…']).collect(),
+        false => text,
     };
-    for message in &mut failure.messages {
-        in_words(&mut message.text);
-        message.tips.iter_mut().for_each(in_words);
+    let row = |row: Row| match row {
+        Row::Text(text) => asked.message(&text).map(Row::Text),
+        Row::Stop(text) => asked.message(&text).map(Row::Stop),
+        Row::Tip(text) => asked.tip(&text).map(Row::Tip),
+        line => Some(line),
+    };
+    let count = failure.messages.len();
+    let mut length = 0;
+    // the first one always comes
+    let mut limit = usize::MAX;
+    let message = |message: Message| Message {
+        text: short(
+            asked
+                .message(&message.text)
+                .unwrap_or_else(|| message.text.replace(MARKS, "")),
+        ),
+        tips: message
+            .tips
+            .iter()
+            .filter_map(|tip| asked.tip(tip))
+            .map(short)
+            .collect(),
+        rows: message.rows.into_iter().filter_map(row).collect(),
+        ..message
+    };
+    let messages = failure.messages.into_iter().map(message);
+    let messages = messages.take_while(|message| {
+        let lines = message.lines(Ink::off());
+        length += message.text.len() + lines.iter().map(|line| line.len() + 1).sum::<usize>() + 10;
+        length <= std::mem::replace(&mut limit, LARGEST_ANSWER)
+    });
+    let mut messages: Vec<Message> = messages.collect();
+    if messages.len() < count {
+        messages.append(&mut Failure::new(format!("and {} more problems", count - messages.len())).messages);
     }
-    failure.is_wrong_use = false;
-    failure
+    Failure {
+        messages,
+        is_wrong_use: false,
+        ..failure
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -123,15 +175,34 @@ impl<'m> Arguments<'m> {
         Ok(word)
     }
 
-    /// `--where` for each condition.
-    fn conditions(self) -> Result<Vec<String>> {
+    /// The flags that choose documents and entries.
+    fn choice(self) -> Result<Vec<String>> {
         let mut flags = Vec::new();
-        for condition in self.list("where")? {
-            let text = condition.text();
-            let text = text.ok_or_else(|| Failure::new("each condition of where has to be a text"))?;
-            flags.push(format!("--where={text}"));
+        for name in ["where", "without"] {
+            for condition in self.list(name)? {
+                let text = condition.text();
+                let text = text.ok_or_else(|| Failure::new(format!("each condition of {name} has to be a text")))?;
+                flags.push(format!("--{name}={text}"));
+            }
         }
+        // its number works too
+        let document = self
+            .0
+            .get("document")
+            .map(|field| field.text().unwrap_or_else(|| field.raw().into()));
+        flags.extend(document.map(|document| format!("--document={document}")));
         Ok(flags)
+    }
+
+    fn depth(self) -> Result<Option<usize>> {
+        let depth = self
+            .0
+            .get("depth")
+            .map(|field| field.number().and_then(|depth| usize::try_from(depth).ok()));
+        match depth {
+            Some(None | Some(0)) => Err(Failure::new("depth has to be a number from 1")),
+            depth => Ok(depth.flatten()),
+        }
     }
 }
 
@@ -163,112 +234,272 @@ fn run(name: &str, flags: &[String], rest: &[&str]) -> Result<String> {
     }
 }
 
-fn find(arguments: Arguments) -> Result<String> {
-    arguments.only(&["file", "path", "where"])?;
-    let (file, flags) = (arguments.file("file")?, arguments.conditions()?);
+/// One call of a tool.
+enum Tool {
+    Find {
+        words: Vec<String>,
+        depth: Option<usize>,
+    },
+    Change {
+        file: String,
+        flags: Vec<String>,
+        steps: Vec<Step>,
+        creates: bool,
+        is_trial: bool,
+    },
+    Check(String),
+    Compare(String, String),
+}
+
+impl Tool {
+    fn read(name: &str, arguments: Arguments) -> Result<Tool> {
+        match name {
+            "find" => find(arguments),
+            "change" => change_all(arguments),
+            "check" => {
+                arguments.only(&["file"])?;
+                let file = arguments.0.get("file").map(|_| arguments.file("file")).transpose()?;
+                Ok(Tool::Check(file.unwrap_or_else(|| ".".into())))
+            }
+            "compare" => {
+                arguments.only(&["old", "new"])?;
+                Ok(Tool::Compare(arguments.file("old")?, arguments.file("new")?))
+            }
+            _ => Err(Failure::new(format!("there is no tool {name}"))),
+        }
+    }
+
+    fn asked(&self) -> Asked {
+        match self {
+            Tool::Find { words, .. } => Asked::new(words, vec!["file", "path"], false),
+            Tool::Change {
+                file,
+                flags,
+                steps,
+                creates,
+                ..
+            } => {
+                let (_, words, names) = words_for(file, flags, steps);
+                Asked::new(&words, names, *creates)
+            }
+            Tool::Check(file) => Asked::new(&words("lint", &[], &[file]), vec!["file"], false),
+            Tool::Compare(old, new) => Asked::new(&words("diff", &[], &[old, new]), vec!["old", "new"], false),
+        }
+    }
+
+    fn run(self) -> Result<String> {
+        match self {
+            Tool::Find { words, depth } => show(&call_of("paths", &words)?, depth),
+            Tool::Change {
+                file,
+                flags,
+                steps,
+                creates,
+                is_trial,
+            } => {
+                let (name, words, _) = words_for(&file, &flags, &steps);
+                let call = call_of(name, &words)?;
+                let steps = steps.into_iter().map(|step| step.work(&call));
+                let request = Request {
+                    steps: steps.collect::<Result<_>>()?,
+                    choice: Choice::of_changes(&call)?,
+                    options: SetOptions {
+                        read_as: ReadAs::LikeBefore,
+                        creates_path: creates,
+                    },
+                    is_trial,
+                    has_json: true,
+                    is_secret: false,
+                    rules: Rules::default(),
+                };
+                changed(&call, &file, &request)
+            }
+            Tool::Check(file) => check(&file),
+            Tool::Compare(old, new) => compare(&old, &new),
+        }
+    }
+}
+
+fn find(arguments: Arguments) -> Result<Tool> {
+    arguments.only(&["file", "path", "where", "without", "document", "depth"])?;
+    let (file, flags) = (arguments.file("file")?, arguments.choice()?);
     let path = arguments.text("path")?.filter(|path| !path.is_empty());
     let rest: Vec<&str> = [file.as_str()].into_iter().chain(path.as_deref()).collect();
-    let text = run(if path.is_some() { "get" } else { "paths" }, &flags, &rest)?;
+    Ok(Tool::Find {
+        words: words("paths", &flags, &rest),
+        depth: arguments.depth()?,
+    })
+}
+
+fn call_of(name: &str, words: &[String]) -> Result<Call> {
+    let call = read_call(entry(name)?, words.to_vec())?;
+    call.ok_or_else(|| Failure::new("the arguments cannot be read"))
+}
+
+/// The values, or an outline of them if they are too many.
+fn show(call: &Call, depth: Option<usize>) -> Result<String> {
+    const DEEPEST_OUTLINE: usize = 3;
+    let outlines = (1..depth.unwrap_or(usize::MAX).min(DEEPEST_OUTLINE + 1))
+        .rev()
+        .map(Some);
+    let mut all: Vec<Rows> = [depth]
+        .into_iter()
+        .chain(outlines)
+        .map(|depth| Rows::new(depth, LARGEST_ANSWER))
+        .collect();
+    let done = show_values(call, |file, is_one| {
+        all.iter_mut().for_each(|rows| rows.add(file, is_one))
+    });
+    let fitting = all.iter().position(|rows| rows.left_out == 0);
+    let Some(rows) = fitting.map_or(all.last(), |number| all.get(number)) else {
+        return done.map(|()| String::new());
+    };
+    match done {
+        Err(failure) if rows.text.is_empty() => return Err(failure),
+        Err(failure) => failure.messages.iter().for_each(|message| say_note(&message.text)),
+        Ok(()) => {}
+    }
+    rows.say();
+    if let Some(steps) = rows.depth.filter(|_| rows.depth != depth) {
+        let steps = plural(steps, "step");
+        say_note(format!(
+            "this is too much for one answer, so this is an outline that is {steps} deep. A path shows what is below it"
+        ));
+    }
+    if rows.left_out > 0 {
+        let rows = plural(rows.left_out, "more row");
+        say_note(format!(
+            "{rows} left out, because an answer has an end. Name one file and a longer path"
+        ));
+    }
+    Ok(if rows.text.is_empty() {
+        "no values\n".into()
+    } else {
+        rows.text.clone()
+    })
+}
+
+/// A finding of `lint` or `validate`.
+struct Found {
+    file: String,
+    document: Option<String>,
+    line: i64,
+    text: String,
+}
+
+fn findings(json: &str) -> Vec<Found> {
+    let whole = format!("{{\"all\": {json}}}");
+    let tree = parse(&whole);
+    let all = tree.as_ref().and_then(Field::of).and_then(|map| map.get("all"));
+    let found = |field: Field| {
+        let text = |name: &str| field.get(name).and_then(Field::text);
+        let line = field.get("line").and_then(Field::number).unwrap_or(1);
+        let message = [text("message"), text("fix")].map(Option::unwrap_or_default).join(" ");
+        let words = format!("{}: {}", text("rule").unwrap_or_default(), message.trim());
+        Found {
+            file: text("file").unwrap_or_default(),
+            document: text("document"),
+            line,
+            text: format!(
+                "{}\t{line}\t{}",
+                text("path").unwrap_or_else(|| "-".into()),
+                visible(&words)
+            ),
+        }
+    };
+    all.map(Field::items)
+        .unwrap_or_default()
+        .into_iter()
+        .map(found)
+        .collect()
+}
+
+fn check(file: &str) -> Result<String> {
+    let mut found = findings(&run("lint", &[], &[file])?);
+    // most files have no schema, and that is no mistake
+    let compared = run("validate", &[], &[file]).unwrap_or_else(|failure| {
+        failure.messages.iter().for_each(|message| say_note(&message.text));
+        "[]".into()
+    });
+    found.extend(findings(&compared));
+    found.sort_by(|one, two| (&one.file, one.line).cmp(&(&two.file, two.line)));
+    let (mut text, mut last) = (String::new(), None);
+    for (number, one) in found.iter().enumerate() {
+        let place = (&one.file, &one.document);
+        let mut lines = String::new();
+        if last.is_none_or(|(file, _)| file != place.0) {
+            lines = format!("file: {}\n", visible(&one.file));
+        }
+        if last != Some(place) {
+            lines.extend(
+                one.document
+                    .as_ref()
+                    .map(|name| format!("document: {}\n", visible(name))),
+            );
+        }
+        last = Some(place);
+        lines.push_str(&one.text);
+        lines.push('\n');
+        if text.len() + lines.len() > LARGEST_ANSWER {
+            let left_out = plural(found.len() - number, "more finding");
+            say_note(format!(
+                "{left_out} left out, name one file, or a folder with fewer files"
+            ));
+            break;
+        }
+        text.push_str(&lines);
+    }
+    Ok(text)
+}
+
+fn compare(old: &str, new: &str) -> Result<String> {
+    let text = run("diff", &[], &[old, new])?;
     if text.len() <= LARGEST_ANSWER {
         return Ok(text);
     }
-    // they are about values that the outline does not have
-    take_notes();
-    let outline = run("paths", &[flags, vec!["--depth=1".into()]].concat(), &rest)?;
-    let (outline, left_out) = first_lines(&outline);
-    let what = match left_out {
-        0 => "only the first keys".into(),
-        count => format!("only some of the first keys, {count} more are left out"),
-    };
-    say_note(format!(
-        "this is too much for one answer, so here are {what}, name a file and a path to see what is below"
-    ));
-    Ok(outline)
-}
-
-/// As many entries of a list as fit, each of them has its own line, and how many are left out.
-fn first_lines(list: &str) -> (String, usize) {
-    if list.len() <= LARGEST_ANSWER {
-        return (list.to_string(), 0);
-    }
-    let entries: Vec<&str> = list.lines().filter(|line| line.starts_with("  {")).collect();
+    let all: Vec<&str> = text.lines().filter(|line| line.starts_with("    {")).collect();
     let mut length = 0;
-    let fitting = entries.iter().take_while(|line| {
-        length += line.len() + 1;
-        length < LARGEST_ANSWER
+    let fitting = all.iter().map(|line| line.trim_end_matches(',')).take_while(|line| {
+        length += line.len() + 2;
+        length < LARGEST_ANSWER - 100
     });
-    let shown: Vec<&str> = fitting.map(|line| line.trim_end_matches(',')).collect();
-    let left_out = entries.len() - shown.len();
-    (format!("[\n{}\n]\n", shown.join(",\n")), left_out)
-}
-
-fn too_much(text: &str, tip: &str) -> Failure {
-    let size = plural(text.len().div_ceil(1000), "kilobyte");
-    Failure::new(format!("the answer would have {size}, and that is too much")).tip(tip)
-}
-
-fn check(arguments: Arguments) -> Result<String> {
-    arguments.only(&["file"])?;
-    let file = match arguments.0.get("file") {
-        Some(_) => arguments.file("file")?,
-        None => ".".into(),
-    };
-    let found = run("lint", &[], &[&file])?;
-    // most files have no schema, and that is no mistake
-    let compared = run("validate", &[], &[&file]).unwrap_or_else(|failure| {
-        failure.messages.iter().for_each(|message| say_note(&message.text));
-        "[]\n".into()
-    });
-    let text = format!("{{\"lint\": {}, \"validate\": {}}}\n", found.trim(), compared.trim());
-    if text.len() > LARGEST_ANSWER {
-        return Err(too_much(&text, "name one file, or a folder with fewer files"));
-    }
-    Ok(text)
-}
-
-fn compare(arguments: Arguments) -> Result<String> {
-    arguments.only(&["old", "new"])?;
-    let (old, new) = (arguments.file("old")?, arguments.file("new")?);
-    let text = run("diff", &[], &[&old, &new])?;
-    if text.len() > LARGEST_ANSWER {
-        return Err(too_much(&text, "find shows the parts of each file"));
-    }
-    Ok(text)
+    let shown: Vec<&str> = fitting.collect();
+    let left_out = plural(all.len() - shown.len(), "more difference");
+    say_note(format!("{left_out} left out, find shows the parts of each file"));
+    Ok(format!(
+        "{{\n  \"complete\": false,\n  \"differences\": [\n{}\n  ]\n}}\n",
+        shown.join(",\n")
+    ))
 }
 
 /// All steps together are one change: if one of them does not work, no file changes.
-fn change_all(arguments: Arguments) -> Result<String> {
-    arguments.only(&["file", "changes", "where", "create", "dry_run"])?;
-    let (file, flags) = (arguments.file("file")?, arguments.conditions()?);
-    let changes = arguments.list("changes")?;
-    let changes: Vec<Step> = changes.into_iter().map(Step::read).collect::<Result<_>>()?;
-    if changes.is_empty() {
+fn change_all(arguments: Arguments) -> Result<Tool> {
+    arguments.only(&["file", "changes", "where", "without", "document", "create", "dry_run"])?;
+    let (file, flags) = (arguments.file("file")?, arguments.choice()?);
+    let steps = arguments.list("changes")?.into_iter().map(Step::read);
+    let steps: Vec<Step> = steps.collect::<Result<_>>()?;
+    if steps.is_empty() {
         return Err(Failure::new("changes is empty, so there is nothing to do"));
     }
-    let call = call_for(&file, &flags, &changes)?;
-    let steps = changes.into_iter().map(|step| step.work(&call));
-    let is_trial = arguments.is_on("dry_run")?;
-    let request = Request {
-        steps: steps.collect::<Result<_>>()?,
-        choice: Choice::of_changes(&call)?,
-        options: SetOptions {
-            read_as: ReadAs::LikeBefore,
-            creates_path: arguments.is_on("create")?,
-        },
-        is_trial,
-        has_json: true,
-        is_secret: false,
-        rules: Rules::default(),
-    };
-    change(&call, &file, &request)?;
+    Ok(Tool::Change {
+        file,
+        flags,
+        steps,
+        creates: arguments.is_on("create")?,
+        is_trial: arguments.is_on("dry_run")?,
+    })
+}
+
+fn changed(call: &Call, file: &str, request: &Request) -> Result<String> {
+    change(call, file, request)?;
     let text = take_output();
     if text.len() > LARGEST_ANSWER {
         let (count, what) = (
             text.matches("\"change\": ").count(),
-            if is_trial { "would change" } else { "changed" },
+            if request.is_trial { "would change" } else { "changed" },
         );
         say_note(format!("{} {what}, too many to list them", plural(count, "value")));
-        return Ok(format!("{{\"written\": {}}}\n", !is_trial));
+        return Ok(format!("{{\"written\": {}}}\n", !request.is_trial));
     }
     Ok(text)
 }
@@ -320,17 +551,25 @@ impl Step {
     }
 }
 
-/// The command that does nearly the same, for the tips in a message.
-fn call_for(file: &str, flags: &[String], changes: &[Step]) -> Result<Call> {
-    let (mut name, mut rest) = ("delete", vec![file]);
+/// The command that does nearly the same, for the tips in a message, and the argument behind each of its words.
+fn words_for(file: &str, flags: &[String], changes: &[Step]) -> (&'static str, Vec<String>, Vec<&'static str>) {
+    let (mut name, mut rest, mut names) = ("delete", vec![file], vec!["file"]);
     for step in changes {
         rest.push(&step.path);
+        names.push("path");
         match &step.what {
-            What::Set(value, _) => (name, rest) = ("set", [rest, vec![value]].concat()),
-            What::Rename(new) if changes.len() == 1 => (name, rest) = ("rename", [rest, vec![new]].concat()),
+            What::Set(value, _) => {
+                name = "set";
+                rest.push(value);
+                names.push("value");
+            }
+            What::Rename(new) if changes.len() == 1 => {
+                name = "rename";
+                rest.push(new);
+                names.push("value");
+            }
             What::Rename(_) | What::Delete => {}
         }
     }
-    let call = read_call(entry(name)?, words(name, flags, &rest))?;
-    call.ok_or_else(|| Failure::new("the arguments cannot be read"))
+    (name, words(name, flags, &rest), names)
 }

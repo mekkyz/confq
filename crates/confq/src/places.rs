@@ -1,6 +1,6 @@
 //! Finds the value that is meant: by its path or its line, and in one of several documents.
 
-use crate::command_line::{Call, completion, example, shell_word};
+use crate::command_line::{Call, completion, example, for_tools, shell_word};
 use crate::conditions::{Condition, Conditions, Fit};
 use crate::failure::{Cause, Failure, Result};
 use crate::file_list::list_in;
@@ -270,7 +270,8 @@ pub(crate) fn lists_them(file: &str, address: &Address) -> String {
     let address = from_other_tools(&typed).filter(|_| typed.starts_with('$'));
     let address = address.map_or(typed, |address| address.to_string());
     let words = [file, &address].map(shell_word).join(" ");
-    format!("{PROGRAM} get --path {words} lists them")
+    let command = for_tools(format!("{PROGRAM} get --path {words}"));
+    format!("{command} lists them")
 }
 
 /// True for a command such as `why`, which refuses a path with `[*]`.

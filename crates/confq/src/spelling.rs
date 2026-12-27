@@ -1,6 +1,6 @@
 //! Keys that none of the files has, and the ones that were probably meant.
 
-use crate::command_line::{Call, example, shell_word};
+use crate::command_line::{Call, example, for_tools, shell_word};
 use crate::conditions::{AtEntries, Condition, Conditions, Fit, OtherValue, WrongSign};
 use crate::failure::{Cause, Failure, Result};
 use crate::files::read_content;
@@ -283,7 +283,8 @@ pub(crate) fn as_condition(call: &Call, typed: &str, address: &Address) -> Optio
     let has_star = |flag: &&str| call.values(flag).iter().any(|condition| condition.contains("[*"));
     // the condition would not fit the other paths, or another one would not fit this path
     let command = if has_other_paths || call.is_unclear(typed) || ["where", "or", "without"].iter().any(has_star) {
-        format!("{} --where {}", shell_word(&path.to_string()), shell_word(&condition))
+        let words = [path.to_string(), condition].map(|word| shell_word(&word));
+        for_tools(words.join(" --where "))
     } else {
         call.with_condition(typed, &path.to_string(), &condition)
     };

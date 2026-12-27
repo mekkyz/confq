@@ -1,12 +1,14 @@
 //! One use of a command: its flags and its words.
 
 use crate::failure::{Failure, Result};
+use crate::fence;
 use crate::file_list;
 use crate::places::Named;
 use crate::search::hides_values;
 use clap::ArgMatches;
 use clap::parser::ValueSource;
 use confq_core::Address;
+use confq_core::json::string;
 use confq_core::program::PROGRAM;
 use confq_core::suggest::closest;
 use std::cell::RefCell;
@@ -373,7 +375,20 @@ thread_local! {
 /// Remembers the corrected command for `--format json`, because a tip has words around it.
 pub(crate) fn suggested(command: String) -> String {
     SUGGESTED.with_borrow_mut(|all| all.push(command.clone()));
-    command
+    for_tools(command)
+}
+
+/// Around a command or some flags in a message of `confq mcp`, which says them with the arguments of its tools.
+pub(crate) const MARKS: [char; 2] = ['\u{E002}', '\u{E003}'];
+
+/// A command or some flags as a part of a message. Only `confq mcp` finds out where they end.
+pub(crate) fn for_tools(command: String) -> String {
+    let [start, end] = MARKS;
+    if fence::is_closed() {
+        format!("{start}{command}{end}")
+    } else {
+        command
+    }
 }
 
 /// Remembers a tip whose command is no correction: one for the first of several documents, or one that writes in spite of a stop.
@@ -405,7 +420,13 @@ fn with_flag(arguments: &[String], flag: &str) -> String {
         .position(|word| word == "--")
         .unwrap_or(arguments.len());
     let (before, behind) = arguments.split_at_checked(end).unwrap_or((arguments, &[]));
-    let mut command = format!("{} {flag}", corrected(before, "", ""));
+    let words = before.iter().map(|word| word_in_command(word));
+    let start = [PROGRAM.to_string()]
+        .into_iter()
+        .chain(words)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut command = format!("{start} {flag}");
     for word in behind {
         command.push(' ');
         command.push_str(&word_in_command(word));
@@ -448,7 +469,9 @@ fn corrected_from(start: usize, arguments: &[String], wrong: &str, right: &str) 
         words.push(word_in_command(&word));
     }
     let command = words.join(" ");
+    // a tool only says which arguments are different
     let is_long = command.chars().count() > LONGEST || command.contains(char::is_control);
+    let is_long = is_long && !fence::is_closed();
     if is_long && !right.is_empty() {
         shell_word(right)
     } else {
@@ -463,6 +486,11 @@ pub(super) fn is_simple(letter: char) -> bool {
 
 /// Puts a word in quotes if a shell needs them, if possible in a form that PowerShell reads in the same way.
 pub(crate) fn shell_word(word: &str) -> String {
+    // the arguments of a tool are JSON
+    if fence::is_closed() {
+        let is_plain = !word.is_empty() && word.chars().all(is_simple);
+        return if is_plain { word.to_string() } else { string(word) };
+    }
     // PowerShell also takes the curly ones as quotes
     let is_single = |letter: char| "'‘’‚‛".contains(letter);
     let is_plain = |letter: char| letter.is_alphanumeric() || "._-/:@%+=,".contains(letter);

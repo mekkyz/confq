@@ -10,8 +10,9 @@ use super::new_keys::{self, NewKeys};
 use super::one_file::Count;
 use super::own_comments::{say_warnings, warnings_of};
 use super::schema_files::from_disk;
-use crate::command_line::{Call, example, shell_word};
+use crate::command_line::{Call, example, for_tools, shell_word};
 use crate::failure::{Answer, Cause, Failure, Result};
+use crate::fence;
 use crate::input::{STANDARD_INPUT, Source, language_of, refuse_other_languages, settle};
 use crate::language::telling_name;
 use crate::output::{one_line, plural, print_bytes, print_text, say, say_note, say_notes, some_of};
@@ -1249,12 +1250,15 @@ fn check_collection(
         leave_out(call, tree, &Address::default(), &[], &(document, path.clone()))
     } else if let Some(version) = version_in(tree, old, path) {
         let words = [&source.name, &version.to_string(), value].map(shell_word).join(" ");
-        format!("{PROGRAM} set {words} changes only its version")
+        let command = for_tools(format!("{PROGRAM} set {words}"));
+        format!("{command} changes only its version")
     } else if tree.is_settings() && tree.node(old).kind == Kind::List {
         let (first, new) = (path.join(Step::Index(0)), path.join(Step::NewItem));
         format!("{first} is the first one, and {new} a new one")
     } else if is_other && tree.node(old).style == Style::Block {
         "name a key in it, or delete it first".to_string()
+    } else if fence::is_closed() {
+        "name a value in it, or delete it first, in a call of its own".to_string()
     } else {
         let flag = if is_text { "--text" } else { "--yaml" };
         example(format!("{} replaces it", call.with(flag)))

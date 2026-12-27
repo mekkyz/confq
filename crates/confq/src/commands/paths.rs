@@ -100,14 +100,7 @@ fn run(call: &Call) -> Result<Answer> {
         return answer;
     }
     let choice = Choice::of(call)?;
-    let has_place = named.line.is_some() || call.value("path").is_some() || choice.has_document();
-    let wanted = if !has_place {
-        None
-    } else if named.line.is_none() && call.value("path").is_none() {
-        Some(Wanted::path(call, "")?)
-    } else {
-        Some(Wanted::of(call, &word, &named)?)
-    };
+    let wanted = wanted(call, &word, &named, &choice)?;
     let (_, text) = Source::work_on(call, &named.file, |source| {
         let tree = source.any_tree()?;
         let found = match &wanted {
@@ -132,11 +125,52 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(Answer::Fine)
 }
 
+/// `None` for everything in the file.
+fn wanted(call: &Call, word: &str, named: &Named, choice: &Choice) -> Result<Option<Wanted>> {
+    let has_place = named.line.is_some() || call.value("path").is_some() || choice.has_document();
+    if !has_place {
+        return Ok(None);
+    }
+    if named.line.is_none() && call.value("path").is_none() {
+        return Wanted::path(call, "").map(Some);
+    }
+    Wanted::of(call, word, named).map(Some)
+}
+
+/// Shows the same values in another way, one file after the other. True if the path of exactly one value is asked for.
+pub(super) fn show_values(call: &Call, mut show: impl FnMut(&Answers, bool)) -> Result<()> {
+    let word = call.needed("file", "FILE")?;
+    let named = Named::read(&word);
+    if let Some(question) = &Question::of(call, &named, false)? {
+        let rest = question.ask(|file| {
+            show(file, false);
+            Ok(())
+        })?;
+        return rest.finish().map(drop);
+    }
+    let choice = Choice::of(call)?;
+    let wanted = wanted(call, &word, &named, &choice)?;
+    let source = Source::read_one(call, &named.file)?;
+    let tree = source.any_tree()?;
+    let found = match &wanted {
+        None => whole_documents(&tree),
+        Some(wanted) => vec![one(call, &choice, &source, &tree, wanted)?],
+    };
+    let is_one = call.value("path").is_some_and(|path| !path.is_empty());
+    let file = Answers {
+        name: source.shown_name(),
+        tree: &tree,
+        found,
+    };
+    show(&file, is_one);
+    Ok(())
+}
+
 /// What somebody asked for.
 #[derive(Clone, Copy, Default)]
-struct Wants {
-    depth: Option<usize>,
-    has_comments: bool,
+pub(super) struct Wants {
+    pub(super) depth: Option<usize>,
+    pub(super) has_comments: bool,
 }
 
 /// Says why there are only names.
@@ -365,7 +399,7 @@ fn add_comments(lines: &mut [Line], file: &str, tree: &Tree, document: usize, wa
 }
 
 /// Goes to all single values below one, and to maps and lists that are empty or so many steps deep. A large file has millions.
-fn each_place(
+pub(super) fn each_place(
     tree: &Tree,
     (document, start): (usize, NodeId),
     path: &Path,
@@ -428,7 +462,7 @@ fn has_other_comments(tree: &Tree, document: usize, path: &Path, first: &Path) -
     own.iter().any(|comment| !of_first.contains(comment))
 }
 
-fn found_at(value: NodeId) -> Found {
+pub(super) fn found_at(value: NodeId) -> Found {
     Found {
         key: None,
         value,
@@ -442,7 +476,7 @@ fn key_name(tree: &Tree, key: NodeId) -> String {
     name.unwrap_or_else(|| tree.raw(tree.node(key).span).to_string())
 }
 
-fn shown_value(tree: &Tree, id: NodeId) -> String {
+pub(super) fn shown_value(tree: &Tree, id: NodeId) -> String {
     let text = match tree.node(id).kind {
         Kind::Map => match tree.entries(id).count() {
             0 => "{}".into(),

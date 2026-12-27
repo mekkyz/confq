@@ -3,10 +3,8 @@
 use super::own_comments::field;
 use super::questions::{Answered, Answers, Question};
 use crate::failure::{Answer, Failure, Result};
-use crate::fence;
 use crate::output::{plural, print_text, say_note};
 use crate::places::document_names;
-use crate::secrets::Secrets;
 use confq_core::{JsonWriter, Kind, NodeId, Path, Position, Step, Tree, json};
 use std::borrow::Cow;
 
@@ -19,9 +17,6 @@ pub(super) struct Entries {
     is_outline: bool,
     /// Only names are asked for, so the values of a `.env` file are left out.
     is_for_names: bool,
-    /// Exactly one value is asked for.
-    is_for_one: bool,
-    has_hidden: bool,
     /// Comments are asked for, also in a `.env` file.
     has_comments: bool,
 }
@@ -39,11 +34,6 @@ impl Entries {
         self.is_for_names = true;
     }
 
-    /// For `get` with the path of a single value.
-    pub(super) fn only_one(&mut self) {
-        self.is_for_one = true;
-    }
-
     /// For the flag `--comments`.
     pub(super) fn with_comments(&mut self, is_asked: bool) {
         self.has_comments = is_asked;
@@ -53,7 +43,6 @@ impl Entries {
     pub(super) fn add(&mut self, file: &str, tree: &Tree, found: &[Answered]) -> confq_core::Result<()> {
         let names = document_names(tree);
         let mut writer = JsonWriter::new(tree);
-        let secrets = Secrets::of(tree);
         let mut lines = Vec::with_capacity(found.len());
         let word = |text: Option<Cow<str>>| text.map_or_else(|| "null".into(), |text| json::string(&text));
         for Answered { document, path, found } in found {
@@ -70,11 +59,7 @@ impl Entries {
                 Kind::List if self.is_outline => tree.children(value).count(),
                 _ => 0,
             };
-            // an agent gets a password only if it asks for exactly this value
-            let is_asked = self.is_for_one && !tree.node(value).is_collection();
-            let is_secret = !secrets.is_empty() && secrets.hides_at(tree, path);
-            let is_hidden = is_secret && (self.is_for_names || fence::is_closed() && !is_asked);
-            self.has_hidden |= is_hidden && !self.is_for_names;
+            let is_hidden = tree.hides_values() && self.is_for_names;
             let last = match count {
                 _ if is_hidden => "\"data\": null".into(),
                 0 => format!("\"data\": {}", writer.write(value, path)?),
@@ -107,9 +92,6 @@ impl Entries {
             say_note(format!(
                 "{tags} such as !Ref {verb} left out in data, because JSON has none"
             ));
-        }
-        if self.has_hidden {
-            say_note("values that can be passwords are left out, only one file with the path of one value shows it");
         }
         match self.lines.as_slice() {
             [] => "[]\n".into(),

@@ -105,8 +105,65 @@ impl Called {
     }
 
     fn all(&self) -> String {
-        self.texts.concat()
+        self.texts.join("\n")
     }
+
+    #[track_caller]
+    fn rows(&self) -> Vec<Found> {
+        assert!(!self.is_error, "{self:?}");
+        read_rows(&self.texts[0])
+    }
+}
+
+/// A row of an answer with its headings.
+#[derive(PartialEq, Eq, Debug)]
+struct Found {
+    file: String,
+    document: Option<String>,
+    path: String,
+    line: String,
+    value: String,
+}
+
+fn read_rows(text: &str) -> Vec<Found> {
+    let (mut file, mut document, mut found) = (String::new(), None, Vec::new());
+    for line in text.lines() {
+        if let Some(name) = line.strip_prefix("file: ") {
+            (file, document) = (name.to_string(), None);
+        } else if let Some(name) = line.strip_prefix("document: ") {
+            document = Some(name.to_string());
+        } else {
+            let parts: Vec<&str> = line.split('\t').collect();
+            found.push(Found {
+                file: file.clone(),
+                document: document.clone(),
+                path: parts[0].into(),
+                line: parts[1].into(),
+                value: parts[2].into(),
+            });
+        }
+    }
+    found
+}
+
+/// The rows that belong to the JSON of `confq paths`.
+fn rows_of(json: &Json) -> Vec<Found> {
+    let row = |one: &Json| Found {
+        file: one.get("file").text().into(),
+        document: match one.get("document") {
+            Json::Text(name) => Some(name.clone()),
+            _ => None,
+        },
+        path: one.get("path").text().into(),
+        line: one.get("line").number().into(),
+        value: match (one.get("type").text(), one.get("value")) {
+            ("str", Json::Text(text)) => format!("{text:?}"),
+            ("null", _) => "null".into(),
+            (_, Json::Text(text)) => text.clone(),
+            _ => "{}".into(),
+        },
+    };
+    json.list().iter().map(row).collect()
 }
 
 /// The same as a list of changes.
@@ -174,43 +231,427 @@ fn the_answers_are_the_ones_of_the_commands() {
         ("compose.yml", COMPOSE),
         (
             "k8s/a.yml",
-            "kind: Deployment\nspec: {replicas: no}\n---\nkind: Service\nspec: {replicas: 2}\n",
+            "kind: Deployment\nspec: {replicas: no, time: 1.10, x: , e: {}}\n---\nkind: Service\nspec: {replicas: 2, a: &a b, c: *a}\n",
         ),
-        ("Cargo.toml", "[package]\nname = \"a\"\n"),
+        ("Cargo.toml", "[package]\nname = \"a\"\ndate = 2020-01-02\n"),
     ];
     let place = Workplace::new(&files);
     let mut app = App::start(&place, &[]);
-    for (tool, arguments, command) in [
-        ("find", r#"{"file":"compose.yml"}"#, &["paths", "compose.yml"][..]),
+    for (arguments, command) in [
+        (r#"{"file":"compose.yml"}"#, &["compose.yml"][..]),
         (
-            "find",
             r#"{"file":"compose.yml","path":"services.web"}"#,
-            &["get", "compose.yml", "services.web"],
+            &["compose.yml", "services.web"],
         ),
-        ("find", r#"{"file":"compose.yml:4"}"#, &["paths", "compose.yml:4"]),
+        (r#"{"file":"compose.yml:4"}"#, &["compose.yml:4"]),
+        (r#"{"file":".","path":"[**].replicas"}"#, &[".", "[**].replicas"]),
+        (r#"{"file":"**/*.toml"}"#, &["**/*.toml"]),
         (
-            "find",
-            r#"{"file":".","path":"[**].replicas"}"#,
-            &["get", ".", "[**].replicas"],
-        ),
-        ("find", r#"{"file":"**/*.toml"}"#, &["paths", "**/*.toml"]),
-        (
-            "find",
             r#"{"file":"k8s","path":"spec.replicas","where":["kind=Service"]}"#,
-            &["get", "k8s", "spec.replicas", "--where", "kind=Service"],
+            &["k8s", "spec.replicas", "--where", "kind=Service"],
         ),
         (
-            "compare",
-            r#"{"old":"compose.yml","new":"k8s/a.yml"}"#,
-            &["diff", "compose.yml", "k8s/a.yml"],
+            r#"{"file":"k8s","path":"spec","without":["kind=Service"]}"#,
+            &["k8s", "spec", "--without", "kind=Service"],
+        ),
+        (
+            r#"{"file":"k8s/a.yml","path":"spec","document":"2"}"#,
+            &["k8s/a.yml", "spec", "--document", "2"],
+        ),
+        (
+            r#"{"file":"k8s/a.yml","document":1}"#,
+            &["k8s/a.yml", "--document", "1"],
         ),
     ] {
-        let expected = place.run(&[command, &["--format", "json"]].concat()).output;
-        assert_eq!(app.call(tool, arguments).json(), read_json(&expected), "{arguments}");
+        let ran = place.run(&[&["paths"], command, &["--format", "json"]].concat());
+        let called = app.call("find", arguments);
+        let expected = rows_of(&read_json(&ran.output));
+        assert!(!expected.is_empty(), "{arguments}: {}", ran.messages);
+        // a map with a comment has a row of its own
+        let mut rows = called.rows();
+        rows.retain(|row| !row.value.ends_with("keys}"));
+        assert_eq!(rows, expected, "{arguments}");
     }
-    let lint = read_json(&place.run(&["lint", ".", "--format", "json"]).output);
-    assert_eq!(*app.call("check", "{}").json().get("lint"), lint);
-    assert!(!lint.list().is_empty());
+    let compared = place.run(&["diff", "compose.yml", "k8s/a.yml", "--format", "json"]);
+    let answer = app.call("compare", r#"{"old":"compose.yml","new":"k8s/a.yml"}"#);
+    assert_eq!(answer.json(), read_json(&compared.output));
+    let found = |command: &str| read_json(&place.run(&[command, ".", "--format", "json"]).output);
+    let expected = [found("lint"), found("validate")];
+    let expected = expected.iter().flat_map(Json::list);
+    let mut expected: Vec<(String, String)> = expected
+        .map(|one| (one.get("path").text().into(), one.get("message").text().into()))
+        .collect();
+    assert!(!expected.is_empty());
+    let check = app.call("check", "{}");
+    for found in check.rows() {
+        let place = expected
+            .iter()
+            .position(|(path, message)| *path == found.path && found.value.contains(message.as_str()));
+        expected.remove(place.unwrap_or_else(|| panic!("{found:?}")));
+    }
+    assert_eq!(expected, []);
+}
+
+#[test]
+fn an_answer_names_a_file_once_and_each_value_once() {
+    let text = "a:\n  b: \"x\"  # never empty\n  c: [1, null]\n# keep it\nd:\n  e: \"1\\n\\t2\"\n  f: !Ref g\n";
+    let place = Workplace::new(&[("a.yml", text), ("b/c.yml", "a: true\n")]);
+    let mut app = App::start(&place, &[]);
+    let found = app.call("find", r#"{"file":"."}"#);
+    let expected = "file: a.yml\na.b\t2\t\"x\"\t# never empty\na.c[0]\t3\t1\na.c[1]\t3\tnull\nd\t5\t{2 keys}\t# keep it\n\
+                    d.e\t6\t\"1\\n\\t2\"\nd.f\t7\t!Ref \"g\"\nfile: b/c.yml\na\t1\ttrue";
+    assert_eq!(found.texts, [expected]);
+    let outline = app.call("find", r#"{"file":"a.yml","depth":1}"#);
+    assert_eq!(
+        outline.texts,
+        ["file: a.yml\na\t1\t{2 keys}\nd\t5\t{2 keys}\t# keep it"]
+    );
+    app.call("find", r#"{"file":"a.yml","depth":0}"#)
+        .fails("depth has to be a number from 1");
+    // the list of a usual file is about as long as the file
+    let place = Workplace::new(&[("compose.yml", COMPOSE)]);
+    let mut app = App::start(&place, &[]);
+    let whole = app.call("find", r#"{"file":"compose.yml"}"#);
+    assert!(
+        whole.all().len() < COMPOSE.len() * 2,
+        "{} {}",
+        whole.all().len(),
+        COMPOSE.len()
+    );
+}
+
+/// No agent behind it can run a command or knows a flag.
+#[track_caller]
+fn has_no_command(called: &Called) {
+    const COMMANDS: [&str; 22] = [
+        "split",
+        "combine",
+        "check",
+        "merge",
+        "get",
+        "set",
+        "delete",
+        "rename",
+        "move",
+        "sort",
+        "edit",
+        "patch",
+        "paths",
+        "why",
+        "log",
+        "diff",
+        "lint",
+        "validate",
+        "lsp",
+        "completion",
+        "version",
+        "docs",
+    ];
+    // this one is about another program
+    let said = called.all().replace("docker run --env-file", "");
+    for command in COMMANDS {
+        assert!(!said.contains(&format!("confq {command}")), "{command}: {called:?}");
+    }
+    let mut flags = said.split(" --").skip(1);
+    assert!(
+        !flags.any(|rest| rest.starts_with(|first: char| first.is_ascii_lowercase())),
+        "{called:?}"
+    );
+    assert!(!said.contains("curl"), "{called:?}");
+    let is_private = |letter: char| ('\u{E000}'..='\u{F8FF}').contains(&letter);
+    assert!(!said.contains(is_private), "{called:?}");
+}
+
+const SEVERAL: &str = "kind: Deployment
+metadata: {name: web}
+spec: {replicas: 1}
+---
+kind: Deployment
+metadata: {name: db}
+spec: {replicas: 1}
+";
+
+fn entries(json: &Json) -> &[(String, Json)] {
+    match json {
+        Json::Map(entries) => entries,
+        _ => &[],
+    }
+}
+
+/// The call with the argument of a tip in place of the old one.
+fn follow(arguments: &str, tip: &str) -> String {
+    let name = tip.split('"').nth(1).unwrap();
+    let old = read_json(arguments);
+    let mut fields = Vec::new();
+    for (key, value) in entries(&old) {
+        if key == "changes" && name == "path" {
+            let step = entries(&value.list()[0]).iter().filter(|(key, _)| key != "path");
+            let step: String = step
+                .map(|(key, value)| format!(",\"{key}\":{}", as_json(value)))
+                .collect();
+            fields.push(format!("\"changes\":[{{{tip}{step}}}]"));
+        } else if key != name {
+            fields.push(format!("\"{key}\":{}", as_json(value)));
+        }
+    }
+    if !fields.iter().any(|field| field.contains(tip)) {
+        fields.push(tip.into());
+    }
+    format!("{{{}}}", fields.join(","))
+}
+
+fn as_json(value: &Json) -> String {
+    match value {
+        Json::Text(text) => format!("{text:?}"),
+        Json::Number(number) => number.clone(),
+        Json::Boolean(is_true) => is_true.to_string(),
+        Json::Null => "null".into(),
+        Json::List(items) => format!("[{}]", items.iter().map(as_json).collect::<Vec<_>>().join(",")),
+        Json::Map(entries) => {
+            let entries = entries.iter().map(|(key, value)| format!("{key:?}:{}", as_json(value)));
+            format!("{{{}}}", entries.collect::<Vec<_>>().join(","))
+        }
+    }
+}
+
+#[test]
+fn a_tip_is_a_call_that_works() {
+    let place = Workplace::new(&[
+        ("compose.yml", COMPOSE),
+        ("k8s/a.yml", SEVERAL),
+        (
+            "Cargo.toml",
+            "[dependencies]\nserde = { version = \"1.0\", features = [\"derive\"] }\n",
+        ),
+        (".env", "PORT=80\n"),
+    ]);
+    let mut app = App::start(&place, &["--write"]);
+    let change = |file: &str, op: &str, path: &str, value: &str, more: &str| {
+        let value = if value.is_empty() {
+            String::new()
+        } else {
+            format!(r#","value":{value}"#)
+        };
+        format!(r#"{{"file":"{file}","changes":[{{"op":"{op}","path":"{path}"{value}}}]{more}}}"#)
+    };
+    for (tool, arguments, tip) in [
+        (
+            "find",
+            r#"{"file":"compose.yml","path":"services.wbe.image"}"#.to_string(),
+            r#""path": "services.web.image""#,
+        ),
+        (
+            "find",
+            r#"{"file":"compose.yml","path":"services.*.image"}"#.into(),
+            r#""path": "services[*].image""#,
+        ),
+        (
+            "find",
+            r#"{"file":"compose.yml","path":".services.web"}"#.into(),
+            r#""path": "services.web""#,
+        ),
+        (
+            "find",
+            r#"{"file":"compose.yml","path":"$.services[*].image"}"#.into(),
+            r#""path": "services[*].image""#,
+        ),
+        (
+            "find",
+            r#"{"file":"compose.yaml","path":"services"}"#.into(),
+            r#""file": "compose.yml""#,
+        ),
+        (
+            "find",
+            r#"{"file":"k8s/a.yml","path":"spec.replicas"}"#.into(),
+            r#""document": "Deployment/web""#,
+        ),
+        (
+            "find",
+            r#"{"file":"k8s/a.yml","path":"spec.replicas","document":"Deployment/wbe"}"#.into(),
+            r#""document": "Deployment/web""#,
+        ),
+        (
+            "find",
+            r#"{"file":"k8s","path":"spec.replicas","document":"Deployment/web"}"#.into(),
+            r#""where": ["kind=Deployment", "metadata.name=web"], without "document""#,
+        ),
+        (
+            "find",
+            r#"{"file":"k8s","path":"spec.replicas","where":["knid=Deployment"]}"#.into(),
+            r#""where": ["kind=Deployment"]"#,
+        ),
+        ("find", r#"{"file":".env","path":"PROT"}"#.into(), r#""path": "PORT""#),
+        (
+            "compare",
+            r#"{"old":"compose.yaml","new":"k8s/a.yml"}"#.into(),
+            r#""old": "compose.yml""#,
+        ),
+        (
+            "change",
+            change("compose.yml", "set", "services.web.imgae", r#""nginx""#, ""),
+            r#""path": "services.web.image""#,
+        ),
+        (
+            "change",
+            change("compose.yml", "delete", "services.wbe", "", ""),
+            r#""path": "services.web""#,
+        ),
+        (
+            "change",
+            change("compose.yml", "rename", ".services.web", r#""site""#, ""),
+            r#""path": "services.web""#,
+        ),
+        (
+            "change",
+            change("compose.yml", "set", "services.cache.image", r#""redis""#, ""),
+            r#""create": true"#,
+        ),
+        (
+            "change",
+            change("k8s/a.yml", "set", "spec.replicas", r#""3""#, ""),
+            r#""document": "Deployment/web""#,
+        ),
+        (
+            "change",
+            change("k8s", "set", "spec.paused", r#""x""#, r#","create":true"#),
+            r#""where": ["kind=Deployment"]"#,
+        ),
+        (
+            "change",
+            change("Cargo.toml", "set", "dependencies.serde", r#""2.0""#, ""),
+            r#""path": "dependencies.serde.version""#,
+        ),
+        (
+            "change",
+            change(".env", "set", "PORT:", r#""81""#, ""),
+            r#""path": "PORT""#,
+        ),
+    ] {
+        let before = place.all();
+        let failed = app.call(tool, &arguments);
+        assert!(failed.is_error, "{arguments}: {failed:?}");
+        assert!(failed.all().contains(tip), "{arguments}: {tip}: {failed:?}");
+        has_no_command(&failed);
+        assert_eq!(place.all(), before, "{arguments}");
+        if tip.contains("without") {
+            continue;
+        }
+        let right = follow(&arguments, tip);
+        let done = app.call(tool, &right);
+        assert!(!done.is_error, "{right}: {done:?}");
+        has_no_command(&done);
+        for (name, text) in before.iter().filter(|(name, _)| !name.ends_with('/')) {
+            place.write(name, text);
+        }
+    }
+}
+
+#[test]
+fn no_answer_names_a_command() {
+    let place = Workplace::new(&SECRET_FILES);
+    for (name, text) in [
+        ("compose.yml", COMPOSE),
+        ("k8s.yml", SEVERAL),
+        ("broken.yml", "a: b: c\nd: x\n"),
+        ("double.yml", "a: 1\na: 2\n"),
+        ("conflict.yml", "<<<<<<< a\na: 1\n=======\na: 2\n>>>>>>> b\n"),
+        ("clean.toml", "[dependencies]\nserde = \"1.0\"\n"),
+        ("pyproject.toml", "[project]\ndependencies = [\"click>=8\"]\n"),
+        ("chart.yml", "a: {{ .Values.a }}\nb: {{ b }}\n"),
+        (
+            "schema.yml",
+            "# yaml-language-server: $schema=https://example.org/a.json\na: 1\n",
+        ),
+        (
+            "types.yml",
+            "text: a\nnumber: 1\nmap: {a: 1}\nlist: [a]\nlines: |\n  a\n  b\n",
+        ),
+        ("anchor.yml", "x: &x {a: 1}\ny:\n  <<: *x\n  b: 2\n"),
+        ("page.md", "text\n"),
+        ("package.json", "{\"a\": 1,}\n"),
+    ] {
+        place.write(name, text);
+    }
+    let mut app = App::start(&place, &["--write"]);
+    let files = place.names();
+    let names = files.iter().map(String::as_str).filter(|name| !name.ends_with('/'));
+    // each file with every path, for a question or for one kind of change
+    let mut number = 0;
+    for file in names.chain([
+        ".",
+        "*",
+        "**/*",
+        "web",
+        "no.yml",
+        "no",
+        "*.no",
+        "k8s.yml:1",
+        "k8s.yml:99",
+    ]) {
+        let mut calls = vec![
+            ("check", format!(r#"{{"file":"{file}"}}"#)),
+            ("compare", format!(r#"{{"old":"{file}","new":"types.yml"}}"#)),
+            ("find", format!(r#"{{"file":"{file}"}}"#)),
+            (
+                "find",
+                format!(r#"{{"file":"{file}","where":["kind=Deploymnet"],"without":["a>1"]}}"#),
+            ),
+            ("find", format!(r#"{{"file":"{file}","path":"a","document":"3"}}"#)),
+        ];
+        for path in [
+            "a",
+            "a.b",
+            "a[0]",
+            "a[-1]",
+            "[*]",
+            "[**].x",
+            "text.x",
+            "map",
+            "list[+]",
+            "list[+0]",
+            "a | b",
+            "select(.a)",
+            "lines",
+            "y.a",
+            "/a/b",
+            "dependencies.serde",
+            "dependencies.click",
+            "[name=x]",
+            "map[a=1].b",
+            "PASSWORT",
+            "a..b",
+            "spec.replicas",
+            "server",
+            "",
+        ] {
+            number += 1;
+            if number % 2 == 0 {
+                calls.push(("find", format!(r#"{{"file":"{file}","path":"{path}"}}"#)));
+                continue;
+            }
+            let changes = [
+                ("set", r#","value":"1.10""#),
+                ("set", r#","value":5"#),
+                ("set", r#","value":"a: b""#),
+                ("set", r#","value":["x"]"#),
+                ("set", r#","value":"*x # y""#),
+                ("delete", ""),
+                ("rename", r#","value":"q.r""#),
+                ("rename", r#","value":"map""#),
+                ("rename", r#","value":"new""#),
+            ];
+            let (op, value) = changes[number % changes.len()];
+            calls.push((
+                "change",
+                format!(r#"{{"file":"{file}","dry_run":true,"changes":[{{"op":"{op}","path":"{path}"{value}}}]}}"#),
+            ));
+        }
+        for (tool, arguments) in calls {
+            let called = app.call(tool, &arguments);
+            has_no_command(&called);
+            assert!(!called.all().trim().is_empty(), "{tool} {arguments}");
+        }
+    }
 }
 
 #[test]
@@ -361,8 +802,8 @@ const SECRET_FILES: [(&str, &str); 4] = [
 fn a_password_is_only_there_for_its_own_path() {
     let place = Workplace::new(&SECRET_FILES);
     let mut app = App::start(&place, &["--write"]);
-    let one = app.call("find", r#"{"file":".env","path":"PASSWORD"}"#).json();
-    assert_eq!(one.list()[0].get("value").text(), "hunter2");
+    let one = app.call("find", r#"{"file":".env","path":"PASSWORD"}"#).rows();
+    assert_eq!(one[0].value, "\"hunter2\"");
     for (tool, arguments) in [
         ("find", r#"{"file":".env"}"#),
         ("find", r#"{"file":".env","path":""}"#),
@@ -419,7 +860,7 @@ fn a_file_with_passwords_is_quiet_in_yaml_too() {
     ]);
     let mut app = App::start(&place, &["--write"]);
     let one = app.call("find", r#"{"file":".env","path":"PASSWORD"}"#);
-    assert_eq!(one.json().list()[0].get("value").text(), "hunter2");
+    assert_eq!(one.rows()[0].value, "\"hunter2\"");
     assert!(!one.all().contains("hunter0"), "{one:?}");
     for (tool, arguments) in [
         ("find", r#"{"file":".env"}"#),
@@ -696,13 +1137,7 @@ fn nothing_outside_of_the_folder_is_there() {
         );
     }
     let whole = place.path("in/a.yml").to_str().unwrap().replace('\\', "/");
-    assert_eq!(
-        app.call("find", &format!(r#"{{"file":"{whole}"}}"#))
-            .json()
-            .list()
-            .len(),
-        1
-    );
+    assert_eq!(app.call("find", &format!(r#"{{"file":"{whole}"}}"#)).rows().len(), 1);
     assert_eq!(files.map(|name| place.read(name)), before);
 }
 
@@ -794,20 +1229,63 @@ fn wrong_changes_say_what_is_missing() {
 
 #[test]
 fn an_answer_never_gets_too_large() {
-    let long: String = (0..2000)
-        .map(|number| format!("k{number}:\n  text: {}\n", "x".repeat(50)))
-        .collect();
-    let place = Workplace::new(&[("a.yml", &long)]);
+    const MOST: usize = 20_000;
+    let entries = |count: usize| -> String {
+        let one = |number| format!("k{number}:\n  text: {}\n  more: {{a: [1, 2]}}\n", "x".repeat(50));
+        (0..count).map(one).collect()
+    };
+    let services: String = entries(300).lines().map(|line| format!("  {line}\n")).collect();
+    let place = Workplace::new(&[
+        ("a.yml", &entries(2000)),
+        ("services.yml", &format!("services:\n{services}")),
+        ("long.yml", &format!("a: {}\nb: 1\n", "y".repeat(100_000))),
+    ]);
+    for number in 0..200 {
+        place.write(&format!("many/{number}.yml"), "a: no\nb: {c: \"0123456789\", d: 010}\n");
+        place.write(&format!("broken/{number}.yml"), "a: b: c\n");
+    }
     let mut app = App::start(&place, &["--write"]);
-    let found = app.call("find", r#"{"file":"a.yml"}"#);
-    assert!(found.texts[0].len() <= 50_000, "{}", found.texts[0].len());
-    let shown = found.json().list().len();
-    assert_eq!(found.json().list()[1].get("path").text(), "k1");
+    // an outline that fits
+    let found = app.call("find", r#"{"file":"services.yml"}"#);
+    let rows = found.rows();
+    assert_eq!((rows.len(), rows[299].path.as_str()), (300, "services.k299"));
+    assert_eq!(rows[0].value, "{2 keys}");
     assert!(
-        found.texts[1].contains(&format!("{} more are left out", 2000 - shown)),
+        found.texts[1].contains("an outline that is 2 steps deep"),
         "{}",
         found.texts[1]
     );
+    let asked = app.call("find", r#"{"file":"services.yml","depth":1}"#);
+    assert_eq!(asked.texts, ["file: services.yml\nservices\t1\t{300 keys}"]);
+    // one that does not
+    let found = app.call("find", r#"{"file":"a.yml"}"#);
+    let rows = found.rows();
+    assert_eq!(rows[1].path, "k1");
+    let left_out = format!("{} more rows left out", 2000 - rows.len());
+    assert!(found.texts[1].contains(&left_out), "{}", found.texts[1]);
+    let long = app.call("find", r#"{"file":"long.yml"}"#).rows();
+    assert!(long[0].value.ends_with("\" and 99000 more letters") && long[1].value == "1");
+    for (tool, arguments) in [
+        ("find", r#"{"file":"."}"#),
+        ("find", r#"{"file":"a.yml","path":"[*].text"}"#),
+        ("find", r#"{"file":"long.yml","path":"a"}"#),
+        ("find", r#"{"file":"many"}"#),
+        ("find", r#"{"file":"broken"}"#),
+        ("check", "{}"),
+        ("check", r#"{"file":"many"}"#),
+        ("check", r#"{"file":"broken"}"#),
+        ("compare", r#"{"old":"a.yml","new":"services.yml"}"#),
+        ("compare", r#"{"old":"long.yml","new":"services.yml"}"#),
+        ("change", r#"{"file":"broken","changes":[{"op":"delete","path":"a"}]}"#),
+        (
+            "change",
+            r#"{"file":"many","dry_run":true,"changes":[{"op":"set","path":"a","value":"z"}]}"#,
+        ),
+    ] {
+        let called = app.call(tool, arguments);
+        let length = called.all().chars().count();
+        assert!(length <= MOST && length > 0, "{tool} {arguments}: {length}");
+    }
     let changed = app.call("change", &set("a.yml", "[*].text", "\"z\""));
     assert!(
         changed.all().contains("2000 values changed") && changed.all().len() < 500,
@@ -901,4 +1379,23 @@ fn it_needs_a_folder() {
     place
         .run(&["mcp", "--folder", "a.yml"])
         .says(2, &["there is no folder a.yml"]);
+}
+
+#[test]
+fn comments_that_can_have_a_password_are_one_note() {
+    let place = Workplace::new(&[
+        ("a.yml", "a: 1 # b: 2\n"),
+        ("b.yml", "# c: hunter2\na: 1\nb: 2 # x: 1\n"),
+    ]);
+    let mut app = App::start(&place, &[]);
+    let one = app.call("find", r#"{"file":"a.yml"}"#);
+    assert_eq!(
+        one.texts[1],
+        "note: a.yml: line 1: this comment is not shown, because it could be an old value or a password"
+    );
+    let all = app.call("find", r#"{"file":"."}"#);
+    assert_eq!(
+        all.texts[1],
+        "note: 3 comments, the first one in a.yml on line 1, are not shown, because they could be an old value or a password"
+    );
 }

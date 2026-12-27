@@ -4,7 +4,7 @@ use super::built_in::BuiltIn;
 use super::kustomize::Patches;
 use super::names::add_unknown_names;
 use super::schema_files::{Reader, Unread, named_in, schema_of, with_neighbours, without_scheme};
-use crate::command_line::shell_word;
+use crate::command_line::{for_tools, shell_word};
 use crate::failure::Result;
 use crate::input::{STANDARD_INPUT, Source, joined, shown_name};
 use crate::output::{plural, say_note, some_of};
@@ -341,7 +341,8 @@ impl Remarks {
         let word = shell_word(address);
         self.without_own.insert(name.to_string());
         self.notes.push(format!(
-            "{name} names a schema on the internet, and {PROGRAM} never goes online: curl -fLO {word} downloads it"
+            "{name} names a schema on the internet, and {PROGRAM} never goes online: {} downloads it",
+            for_tools(format!("curl -fLO {word}"))
         ));
     }
 

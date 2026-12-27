@@ -7,7 +7,7 @@ mod mistakes;
 mod numbers;
 mod shells;
 
-pub(crate) use call::{Call, HIDDEN_VALUE, command_in, corrected, example, shell_word, suggested};
+pub(crate) use call::{Call, HIDDEN_VALUE, MARKS, command_in, corrected, example, for_tools, shell_word, suggested};
 
 use crate::commands::{self, ALL, Entry, library, look, tool};
 use crate::expression::worker;
@@ -123,6 +123,16 @@ fn takes_list(entry: &Entry) -> bool {
 pub(crate) fn empty_call(entry: &Entry) -> Call {
     let matches = definition(entry).try_get_matches_from([entry.name]);
     Call::new(entry.name, Vec::new(), matches.unwrap_or_default())
+}
+
+/// All flags without their `--`.
+pub(crate) fn flags() -> Vec<String> {
+    let commands = ALL.iter().map(definition);
+    let of = |command: Command| -> Vec<String> {
+        let flags = command.get_arguments().filter_map(clap::Arg::get_long);
+        flags.map(str::to_string).collect()
+    };
+    commands.flat_map(of).collect()
 }
 
 pub(crate) fn command() -> Command {

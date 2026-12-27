@@ -450,6 +450,11 @@ fn refusal(name: &str, language: Language) -> Failure {
         _ => "",
     };
     let language = language.word();
+    if fence::is_closed() {
+        let message =
+            format!("this is {language}, where this does not work, only find, check, compare, set and delete");
+        return Failure::new(message).in_file(shown_name(name));
+    }
     let message = format!(
         "this is {language}, and only get, paths, query, set, update, delete,{only_there} lint, validate, diff and log can read it"
     );

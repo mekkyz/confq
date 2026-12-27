@@ -154,7 +154,6 @@ fn run(call: &Call) -> Result<Answer> {
             let found = [Answered { document, path, found }];
             say_doubts(&found);
             let mut entries = Entries::default();
-            entries.only_one();
             entries.with_comments(has_comments);
             add_as_json(&mut entries, source.shown_name(), &tree, &found).map_err(wrong)?;
             return Ok(entries.into_text());
@@ -245,7 +244,6 @@ fn print_named(call: &Call, (word, named): (&str, &Named), paths: &[String], for
         let in_file = |problem| Failure::from(problem).in_file(name);
         if format == Format::Json {
             let mut entries = Entries::default();
-            entries.only_one();
             entries.with_comments(call.has("comments"));
             let found: Vec<Answered> = found.into_iter().flatten().collect();
             add_as_json(&mut entries, name, &tree, &found).map_err(in_file)?;
