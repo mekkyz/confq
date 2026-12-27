@@ -218,3 +218,27 @@ fn an_item_that_is_missing_is_the_reason_for_without() {
     ]);
     ran.says(2, &["so --without leaves out nothing"]);
 }
+
+#[test]
+fn log_takes_the_last_item_of_today() {
+    let place = Workplace::new(&[("a.yml", "l:\n  - name: x\n    v: 1\n")]);
+    let git = |arguments: &[&str]| {
+        let all = [&["-c", "user.name=a", "-c", "user.email=a@example.com"], arguments].concat();
+        let ran = place.finish(place.command_of("git", &all).output().unwrap());
+        assert_eq!(ran.code, 0, "{}", ran.messages);
+    };
+    git(&["init", "-q", "."]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "first"]);
+    place.write("a.yml", "l:\n  - name: x\n    v: 1\n  - name: y\n    v: 2\n");
+    git(&["commit", "-qam", "second"]);
+    for path in ["l[-1].v", "l[v>1].v"] {
+        let ran = place.run(&["log", "a.yml", path, "--format", "json"]);
+        ran.says(0, &[]);
+        assert!(
+            ran.output.contains("second") && !ran.output.contains("first"),
+            "{path}: {}",
+            ran.output
+        );
+    }
+}
