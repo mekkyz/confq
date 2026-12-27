@@ -248,7 +248,7 @@ it is, `get` returns every value as a text, and `paths` has no values.
 
 ## What does not work
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know `.env`. All other commands say so and change nothing, but
+- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `validate`, `diff` and `log` know `.env`. All other commands say so and change nothing, but
   `combine` takes the whole file as a text, and `merge` with three files joins its lines as git does. `confq .env` lists the names and does
   not open the view, because it would show the values.
 - `.ini`, `.npmrc` and similar files are [INI files](ini.md), with a page of their own.

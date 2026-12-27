@@ -49,7 +49,8 @@ confq delete k8s/shop.yml --document Service/web --whole                 # one o
 - A note such as `Compose does not know services.db.restrat, did you mean restart` is about a key that you have just written. Correct it.
 - A folder means hidden folders such as `.github` too, a pattern with `**` does not.
 - `-` is standard input. If it is not YAML or JSON, say what it is: `confq get - package.version --language toml < Cargo.toml`.
-- `patch`, `move` and `validate` are only for YAML and JSON, and `rename` is not for HCL.
+- `patch` and `move` are only for YAML and JSON, and `rename` is not for HCL.
+- `validate --fix` repairs typing mistakes that can only mean one thing. Look with `validate --fix --dry-run` first.
 - Exit code 0: done, or right already. 1: a finding or a difference. 2: an error, nothing was written. There is no backup file.
 
 `confq COMMAND --help` says more.

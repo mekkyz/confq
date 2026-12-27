@@ -304,7 +304,7 @@ says where. Nothing changes there.
 ## Leave out rules
 
 Write `--ignore` behind `lsp`, with [the names of the rules](lint.md). The ones for schemas are `unknown-key`, `missing-key`, `wrong-type`,
-`wrong-value`, `wrong-number`, `wrong-length`, `wrong-form`, `same-item`, `forbidden` and `unknown-name`. In Neovim, it looks like this:
+`wrong-value`, `wrong-number`, `wrong-length`, `wrong-form`, `same-item`, `forbidden`, `unknown-name` and `circle`. In Neovim, it looks like this:
 
 ```lua
 cmd = { 'confq', 'lsp', '--ignore', 'boolean-word,lost-zero' },
