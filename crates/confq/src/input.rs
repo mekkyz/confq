@@ -445,8 +445,9 @@ fn refusal(name: &str, language: Language) -> Failure {
         _ => "",
     };
     let language = language.word();
-    let message =
-        format!("this is {language}, and only get, paths, set, delete,{only_there} lint, diff and log can read it");
+    let message = format!(
+        "this is {language}, and only get, paths, set, delete,{only_there} lint, validate, diff and log can read it"
+    );
     Failure::new(message).in_file(shown_name(name))
 }
 

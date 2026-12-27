@@ -13,7 +13,7 @@ const MOST_SHOWN: usize = 10;
 impl Judges<'_> {
     /// `None` if it is not certain that one of these schemas is for the file.
     pub(crate) fn wanted(&self, file: &str, tree: &Tree, value: NodeId) -> Option<(BuiltIn, Wanted)> {
-        let Judges::BuiltIn { kinds, others } = self else {
+        let Judges::BuiltIn { kinds, others, .. } = self else {
             return None;
         };
         let wanted = schema_for(file, tree)?;

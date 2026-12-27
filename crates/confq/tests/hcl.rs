@@ -83,13 +83,12 @@ fn a_broken_file_is_explained_and_stays() {
         .run(&["set", "broken.tf", "a", "2"])
         .says(2, &["this is not valid HCL"]);
     assert_eq!(place.read("broken.tf"), "a = 1\nb {\n");
-    let message = "this is HCL, and only get, paths, set, delete, lint, diff and log can read it";
+    let message = "this is HCL, and only get, paths, set, delete, lint, validate, diff and log can read it";
     for command in [
         vec!["split", "main.tf"],
         vec!["rename", "main.tf", "resource.aws_instance.web", "shop"],
         vec!["sort", "main.tf", "resource"],
         vec!["move", "main.tf", "resource.aws_instance.web.ami", "ami"],
-        vec!["validate", "main.tf"],
     ] {
         place.run(&command).says(2, &[message]);
     }

@@ -6,7 +6,7 @@ use super::names::add_unknown_names;
 use super::schema_files::{Reader, Unread, named_in, schema_of, with_neighbours, without_scheme};
 use crate::command_line::shell_word;
 use crate::failure::Result;
-use crate::input::{Source, joined, shown_name};
+use crate::input::{STANDARD_INPUT, Source, joined, shown_name};
 use crate::output::{plural, say_note, some_of};
 use confq_core::lint::Finding;
 use confq_core::program::PROGRAM;
@@ -25,6 +25,8 @@ pub(crate) enum Judges<'t> {
         /// `None` if Kubernetes is not among them.
         kinds: Option<Kinds<'t>>,
         others: Vec<(BuiltIn, Schema<'t>)>,
+        /// The one behind `--schema`, for files with any name.
+        only: Option<BuiltIn>,
     },
 }
 
@@ -48,12 +50,59 @@ pub(crate) struct Remarks {
     /// Objects whose kind a template writes.
     open: usize,
     files: Vec<String>,
+    /// The files that name a schema which was not used.
+    without_own: BTreeSet<String>,
+    /// How many places a `$ref` leads to that are not there, in schemas that files name.
+    missing_parts: usize,
+    /// The names in Compose files that are no findings.
+    left_out: Vec<String>,
     notes: Vec<String>,
+}
+
+/// How much was not compared.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct Skipped {
+    pub(super) objects: usize,
+    pub(super) files: usize,
+    /// The places that a `$ref` leads to and that are not there.
+    pub(super) parts: usize,
+}
+
+impl Skipped {
+    /// Such as `2 objects and 1 file`, `None` if everything was compared.
+    pub(super) fn in_words(self) -> Option<String> {
+        let all = [(self.objects, "object"), (self.files, "file"), (self.parts, "part")];
+        let words: Vec<String> = all
+            .iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, what)| plural(*count, what))
+            .collect();
+        match words.as_slice() {
+            [others @ .., last] if !others.is_empty() => Some(format!("{} and {last}", others.join(", "))),
+            words => words.first().cloned(),
+        }
+    }
+
+    /// The field for `--format json`.
+    pub(super) fn field(self) -> String {
+        let Skipped { objects, files, parts } = self;
+        format!("\"not_compared\": {{\"objects\": {objects}, \"files\": {files}, \"schema_parts\": {parts}}}")
+    }
 }
 
 impl<'t> Judges<'t> {
     /// `definitions` are files with CustomResourceDefinitions.
     pub(crate) fn built_in(trees: &'t [(BuiltIn, Tree<'t>)], definitions: &'t [Tree<'t>]) -> Result<Judges<'t>> {
+        Judges::with_found(trees, definitions, &[], None)
+    }
+
+    /// `beside` are the compared files with CustomResourceDefinitions, each with its name.
+    pub(super) fn with_found(
+        trees: &'t [(BuiltIn, Tree<'t>)],
+        definitions: &'t [Tree<'t>],
+        beside: &'t [(String, Tree<'t>)],
+        only: Option<BuiltIn>,
+    ) -> Result<Judges<'t>> {
         let (kinds, others): (Vec<_>, Vec<_>) = trees.iter().partition(|(schema, _)| *schema == BuiltIn::Kubernetes);
         let kinds: Vec<&Tree> = kinds.into_iter().map(|(_, tree)| tree).chain(definitions).collect();
         let others = others
@@ -61,8 +110,9 @@ impl<'t> Judges<'t> {
             .map(|(schema, tree)| Ok((*schema, Schema::new(&[("", tree)], Draft::Seven)?)));
         let kinds = Some(kinds).filter(|kinds| !kinds.is_empty());
         Ok(Judges::BuiltIn {
-            kinds: kinds.map(|kinds| Kinds::new(&kinds)).transpose()?,
+            kinds: kinds.map(|kinds| Kinds::with_found(&kinds, beside)).transpose()?,
             others: others.collect::<Result<_>>()?,
+            only,
         })
     }
 
@@ -75,13 +125,18 @@ impl<'t> Judges<'t> {
         patches: &mut Patches,
         remarks: &mut Remarks,
     ) -> Option<Vec<Finding<Rule>>> {
-        let (kinds, others) = match self {
+        let (kinds, others, only) = match self {
             Judges::Own(schema, name) => {
                 remarks.add_used(name);
                 return Some(all_documents(schema, tree));
             }
-            Judges::BuiltIn { kinds, others } => (kinds, others),
+            Judges::BuiltIn { kinds, others, only } => (kinds, others, *only),
         };
+        let kinds = || kinds.as_ref();
+        if let Some(only) = only {
+            return compare_by_name(others, only, file, tree, remarks)
+                .or_else(|| compare_objects(kinds()?, file, tree, patches, remarks));
+        }
         let named = named_in(tree).map(|(_, named)| without_scheme(&named).unwrap_or(named));
         let address = named.as_deref().filter(|named| named.contains("://"));
         let wanted = address.and_then(BuiltIn::of_address);
@@ -107,26 +162,9 @@ impl<'t> Judges<'t> {
             return Some(found);
         }
         let wanted = wanted.or_else(|| BuiltIn::of(file.place, tree));
-        if let Some((wanted, schema)) = others.iter().find(|(schema, _)| Some(*schema) == wanted) {
-            remarks.add_built_in(*wanted);
-            let mut found = if wanted.is_first_only() {
-                schema.check(tree, 0)
-            } else {
-                all_documents(schema, tree)
-            };
-            add_unknown_names(*wanted, file.place, tree, &mut found);
-            return Some(found);
-        }
-        let kinds = kinds.as_ref()?;
-        let documents = 0..tree.documents().len();
-        let role = patches.role(file.place);
-        let all: Vec<Compared> = documents.map(|document| kinds.check(tree, document, role)).collect();
-        remarks.add_objects(file.shown, &all);
-        if all.iter().all(|compared| compared.objects == 0) {
-            return None;
-        }
-        remarks.add_built_in(BuiltIn::Kubernetes);
-        Some(all.into_iter().flat_map(|compared| compared.findings).collect())
+        wanted
+            .and_then(|wanted| compare_by_name(others, wanted, file, tree, remarks))
+            .or_else(|| compare_objects(kinds()?, file, tree, patches, remarks))
     }
 
     /// A note at each key that may have come after this version of confq.
@@ -145,16 +183,77 @@ impl<'t> Judges<'t> {
         }
     }
 
+    /// The files that define a kind in different ways, so that it is not compared.
+    fn unclear(&self, kind: &str) -> &[String] {
+        match self {
+            Judges::BuiltIn { kinds: Some(kinds), .. } => kinds.unclear(kind),
+            _ => &[],
+        }
+    }
+
+    /// The number of places that a `$ref` leads to and that are not there.
+    fn count_missing(&self) -> usize {
+        match self {
+            Judges::Own(schema, _) => schema.count_missing(),
+            // the ones inside of confq are whole, and a definition cannot refer to anything
+            Judges::BuiltIn { .. } => 0,
+        }
+    }
+
     /// What could not be checked in the schemas.
     pub(super) fn notes(&self) -> Vec<Note> {
         match self {
             Judges::Own(schema, _) => schema.notes(),
-            Judges::BuiltIn { kinds, others } => {
+            Judges::BuiltIn { kinds, others, .. } => {
                 let others = others.iter().flat_map(|(_, schema)| schema.notes());
                 kinds.iter().flat_map(Kinds::notes).chain(others).collect()
             }
         }
     }
+}
+
+/// With a schema for a whole file. `None` for Kubernetes, where each object has its own.
+fn compare_by_name(
+    others: &[(BuiltIn, Schema)],
+    wanted: BuiltIn,
+    file: File,
+    tree: &Tree,
+    remarks: &mut Remarks,
+) -> Option<Vec<Finding<Rule>>> {
+    let (_, schema) = others.iter().find(|(schema, _)| *schema == wanted)?;
+    remarks.add_built_in(wanted);
+    let mut found = if wanted.is_first_only() {
+        schema.check(tree, 0)
+    } else {
+        all_documents(schema, tree)
+    };
+    // a pipe has all that the program reads
+    let place = (file.place, file.place == STANDARD_INPUT);
+    let left_out = add_unknown_names(wanted, place, tree, &mut found);
+    remarks
+        .left_out
+        .extend(left_out.map(|left_out| left_out.note(file.shown)));
+    Some(found)
+}
+
+fn compare_objects(
+    kinds: &Kinds,
+    file: File,
+    tree: &Tree,
+    patches: &mut Patches,
+    remarks: &mut Remarks,
+) -> Option<Vec<Finding<Rule>>> {
+    let documents = 0..tree.documents().len();
+    let role = patches.role(file.place);
+    let all: Vec<Compared> = documents.map(|document| kinds.check(tree, document, role)).collect();
+    remarks.add_objects(file.shown, &all);
+    if all.iter().all(|compared| compared.objects == 0) {
+        return None;
+    }
+    remarks.add_built_in(BuiltIn::Kubernetes);
+    let definitions = all.iter().flat_map(|compared| &compared.definitions);
+    definitions.for_each(|name| remarks.add_used(name));
+    Some(all.into_iter().flat_map(|compared| compared.findings).collect())
 }
 
 fn all_documents(schema: &Schema, tree: &Tree) -> Vec<Finding<Rule>> {
@@ -201,6 +300,7 @@ fn compare_with_file(
             .into_iter()
             .map(|note| format!("{}: {}", shown_name(place), note.message));
         remarks.notes.extend(notes);
+        remarks.missing_parts += schema.count_missing();
         Ok(found)
     });
     match found {
@@ -232,12 +332,14 @@ impl Remarks {
 
     fn add_unread(&mut self, file: File, place: &str, unread: &Unread) {
         let (name, reason) = (file.shown, unread.reason());
+        self.without_own.insert(name.to_string());
         self.notes
             .push(format!("{name} names the schema {place}, which {reason}"));
     }
 
     fn add_address(&mut self, name: &str, address: &str) {
         let word = shell_word(address);
+        self.without_own.insert(name.to_string());
         self.notes.push(format!(
             "{name} names a schema on the internet, and {PROGRAM} never goes online: curl -fLO {word} downloads it"
         ));
@@ -260,6 +362,17 @@ impl Remarks {
 
     pub(super) fn has_only_other_files(&self) -> bool {
         self.kinds.is_empty() && self.open == 0 && !self.files.is_empty()
+    }
+
+    /// `left_out` are files that could not be read as they are.
+    pub(super) fn skipped(&self, judges: &Judges, left_out: usize) -> Skipped {
+        let objects: usize = self.kinds.values().map(Vec::len).sum();
+        let files: BTreeSet<&String> = self.files.iter().chain(&self.without_own).collect();
+        Skipped {
+            objects: objects + self.open,
+            files: files.len() + left_out,
+            parts: self.missing_parts + judges.count_missing(),
+        }
     }
 
     /// Such as `Kubernetes 1.31 to 1.38 and the Compose Specification`.
@@ -292,6 +405,22 @@ impl Remarks {
         self.about_kinds(judges)
             .into_iter()
             .for_each(|(note, _)| say_note(note));
+        for kind in self.kinds.keys() {
+            let files = judges.unclear(kind);
+            if !files.is_empty() {
+                say_note(format!(
+                    "{kind} is defined in different ways: {}",
+                    some_of(files, MOST_SHOWN)
+                ));
+            }
+        }
+        self.left_out.iter().take(MOST_SHOWN).for_each(say_note);
+        if self.left_out.len() > MOST_SHOWN {
+            say_note(format!(
+                "the same in {}",
+                plural(self.left_out.len() - MOST_SHOWN, "more file")
+            ));
+        }
         let kinds = self.kinds.iter().map(|(kind, places)| (kind.clone(), places.len()));
         for (kinds, what) in [
             (&kinds.collect(), "without a schema, not compared"),

@@ -273,11 +273,17 @@ fn every_command_that_reads_a_pipe_takes_the_language() {
         vec!["why", "-", "name"],
         vec!["split", "-", "--stdout"],
         vec!["check", "-"],
-        vec!["validate", "-"],
     ] {
         let ran = toml(&words);
         ran.expect(2, "", &["standard input: this is TOML, and only get, paths, set"]);
     }
+    place.write(
+        "schema.json",
+        r#"{"properties": {"server": {"properties": {"port": {"type": "string"}}}}}"#,
+    );
+    let line =
+        "standard input:4:8: server.port is a number, but it has to be a text. Write it in quotes. (wrong-type)\n";
+    toml(&["validate", "-", "--schema", "schema.json"]).expect(1, line, &["1 finding"]);
 }
 
 /// `<(command)` of a shell is a file such as `/dev/fd/63`.

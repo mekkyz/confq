@@ -209,6 +209,39 @@ k8s/web.yml:5:3: replcias is no key of spec in a Deployment. Did you mean replic
 }
 
 #[test]
+fn a_word_of_kubernetes_has_to_be_one_of_the_known_ones() {
+    let text = "apiVersion: v1
+kind: Pod
+metadata: {name: a}
+spec:
+  restartPolicy: Allways
+  dnsPolicy: Defualt
+  containers:
+    - {name: a, imagePullPolicy: Alwyas, ports: [{containerPort: 80, protocol: tcp}]}
+  volumes: [{name: a, hostPath: {path: /a, type: ''}}]
+status: {phase: Another, conditions: [{type: Other, status: maybe}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: a}
+spec: {type: Nodeport, ports: [{port: 80, protocol: http}]}
+";
+    let place = Workplace::new(&[("a.yml", text)]);
+    let what = |place: &str, path: &str, fix: &str| {
+        format!("a.yml:{place}: {path} has a value that is not allowed. {fix} (wrong-value)\n")
+    };
+    let expected = [
+        what("5:18", "spec.restartPolicy", "Did you mean Always?"),
+        what("6:14", "spec.dnsPolicy", "Did you mean Default?"),
+        what("8:34", "spec.containers[0].imagePullPolicy", "Did you mean Always?"),
+        what("8:80", "spec.containers[0].ports[0].protocol", "Did you mean TCP?"),
+        what("15:14", "spec.type", "Did you mean NodePort?"),
+        what("15:53", "spec.ports[0].protocol", "Allowed: SCTP, TCP, UDP."),
+    ];
+    place.run(&["validate", "a.yml"]).expect(1, &expected.concat(), &[]);
+}
+
+#[test]
 fn a_folder_can_have_signs_that_end_an_address() {
     // Windows allows no question mark in a name
     let more: &[&str] = if cfg!(windows) { &[] } else { &["what?"] };

@@ -15,10 +15,12 @@ pub(crate) enum BuiltIn {
     Chart,
     Kustomize,
     Dependabot,
+    Cargo,
+    Pyproject,
 }
 
 impl BuiltIn {
-    pub(crate) const ALL: [BuiltIn; 8] = [
+    pub(crate) const ALL: [BuiltIn; 10] = [
         BuiltIn::Kubernetes,
         BuiltIn::Compose,
         BuiltIn::Workflow,
@@ -27,6 +29,8 @@ impl BuiltIn {
         BuiltIn::Chart,
         BuiltIn::Kustomize,
         BuiltIn::Dependabot,
+        BuiltIn::Cargo,
+        BuiltIn::Pyproject,
     ];
 
     // otherwise the program has all of it once for each caller
@@ -41,6 +45,8 @@ impl BuiltIn {
             BuiltIn::Chart => include_str!("../../schemas/helm-chart.json"),
             BuiltIn::Kustomize => include_str!("../../schemas/kustomization.json"),
             BuiltIn::Dependabot => include_str!("../../schemas/github-dependabot.json"),
+            BuiltIn::Cargo => include_str!("../../schemas/cargo.json"),
+            BuiltIn::Pyproject => include_str!("../../schemas/pyproject.json"),
         }
     }
 
@@ -64,6 +70,8 @@ impl BuiltIn {
             BuiltIn::Chart => include_str!("../../schemas/helm-chart-words.txt"),
             BuiltIn::Kustomize => include_str!("../../schemas/kustomization-words.txt"),
             BuiltIn::Dependabot => include_str!("../../schemas/github-dependabot-words.txt"),
+            // no editor asks about TOML
+            BuiltIn::Cargo | BuiltIn::Pyproject => "",
         }
     }
 
@@ -78,7 +86,35 @@ impl BuiltIn {
             BuiltIn::Chart => "the schema for Chart.yaml",
             BuiltIn::Kustomize => "Kustomize 5.8",
             BuiltIn::Dependabot => "the schema for Dependabot",
+            BuiltIn::Cargo => "the schema for Cargo.toml",
+            BuiltIn::Pyproject => "the schema for pyproject.toml",
         }
+    }
+
+    /// For `--schema`.
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            BuiltIn::Kubernetes => "kubernetes",
+            BuiltIn::Compose => "compose",
+            BuiltIn::Workflow => "github-workflow",
+            BuiltIn::Action => "github-action",
+            BuiltIn::GitLab => "gitlab-ci",
+            BuiltIn::Chart => "helm-chart",
+            BuiltIn::Kustomize => "kustomization",
+            BuiltIn::Dependabot => "github-dependabot",
+            BuiltIn::Cargo => "cargo",
+            BuiltIn::Pyproject => "pyproject",
+        }
+    }
+
+    /// The one with this word, if no file has this name.
+    pub(super) fn named(word: &str) -> Option<BuiltIn> {
+        let found = BuiltIn::ALL.into_iter().find(|schema| schema.word() == word);
+        found.filter(|_| !Path::new(word).exists())
+    }
+
+    pub(crate) fn is_for_toml(self) -> bool {
+        matches!(self, BuiltIn::Cargo | BuiltIn::Pyproject)
     }
 
     /// The program that reads the file.
@@ -91,6 +127,8 @@ impl BuiltIn {
             BuiltIn::Chart => "Helm",
             BuiltIn::Kustomize => "Kustomize",
             BuiltIn::Dependabot => "Dependabot",
+            BuiltIn::Cargo => "Cargo",
+            BuiltIn::Pyproject => "Python",
         }
     }
 
@@ -113,6 +151,8 @@ impl BuiltIn {
             "chart" if place.contains("schemastore") => Some(BuiltIn::Chart),
             "kustomization" if place.contains("schemastore") => Some(BuiltIn::Kustomize),
             "dependabot-2.0" if place.contains("schemastore") => Some(BuiltIn::Dependabot),
+            "cargo" if place.contains("schemastore") => Some(BuiltIn::Cargo),
+            "pyproject" if place.contains("schemastore") => Some(BuiltIn::Pyproject),
             _ => None,
         }
     }
@@ -141,6 +181,11 @@ impl BuiltIn {
             let is_own = version.is_empty() || version.starts_with("kustomize.config.k8s.io/");
             return is_own.then_some(BuiltIn::Kustomize);
         }
+        match name {
+            "Cargo.toml" => return Some(BuiltIn::Cargo),
+            "pyproject.toml" => return Some(BuiltIn::Pyproject),
+            _ => {}
+        }
         let stem = name.strip_suffix(".yml").or(name.strip_suffix(".yaml"))?;
         let is_in = |wanted: &str| place.parent().is_some_and(|folder| folder.ends_with(Path::new(wanted)));
         if is_in(".github/workflows") {
@@ -155,7 +200,9 @@ impl BuiltIn {
         if stem == "dependabot" && is_in(".github") {
             return Some(BuiltIn::Dependabot);
         }
-        if stem == "action" {
+        // Forgejo and Gitea need less in an action than GitHub
+        let is_elsewhere = || place.iter().any(|part| part == ".forgejo" || part == ".gitea");
+        if stem == "action" && !is_elsewhere() {
             return value_of("runs").map(|_| BuiltIn::Action);
         }
         let rest = stem.strip_prefix("docker-").unwrap_or(stem).strip_prefix("compose")?;
@@ -194,6 +241,9 @@ mod tests {
             ("workflows/test.yml", None),
             ("action.yaml", None),
             ("chart/values.yaml", None),
+            ("web/Cargo.toml", Some(BuiltIn::Cargo)),
+            ("pyproject.toml", Some(BuiltIn::Pyproject)),
+            ("other.toml", None),
         ] {
             assert_eq!(
                 BuiltIn::of_file(file, |key| (key == "services").then(String::new)),
@@ -206,6 +256,9 @@ mod tests {
                 BuiltIn::of_file(file, |key| (key == "runs").then(String::new)),
                 Some(BuiltIn::Action)
             );
+        }
+        for file in [".forgejo/actions/a/action.yml", ".gitea/actions/a/action.yml"] {
+            assert_eq!(BuiltIn::of_file(file, |key| (key == "runs").then(String::new)), None);
         }
         for (version, expected) in [
             ("kustomize.config.k8s.io/v1alpha1", Some(BuiltIn::Kustomize)),

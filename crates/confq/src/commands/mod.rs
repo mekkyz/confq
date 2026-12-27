@@ -12,6 +12,7 @@ mod diff;
 mod docs;
 mod edit;
 mod findings;
+mod fixes;
 mod generated;
 mod get;
 mod image_map;
