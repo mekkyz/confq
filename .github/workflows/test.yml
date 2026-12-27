@@ -63,6 +63,10 @@ jobs:
           JSON_SCHEMA_TESTS: ${{ github.workspace }}/target/json-schema-tests
           JSON_PATCH_TESTS: ${{ github.workspace }}/target/json-patch-tests
           TOML_TESTS: ${{ github.workspace }}/target/toml-tests
+      # what people install is a release build, and some mistakes are only there
+      - name: The program as in a release
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cargo test --locked --package confq --release --no-fail-fast
 
   # The modules for Python and JavaScript, with the oldest version that they promise and with a newer one.
   modules:

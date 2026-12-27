@@ -36,6 +36,27 @@ fn stops(name: &str, text: &str, arguments: &[&str], messages: &[&str]) {
 }
 
 #[test]
+fn an_item_that_is_not_there_stops_every_command() {
+    // clap checks the names of flags only in a debug build, so this one has to run in a release build too
+    for arguments in [
+        &["get", "l[9]"][..],
+        &["paths", "l[9]"],
+        &["why", "l[9]"],
+        &["log", "l[9]"],
+        &["delete", "l[9]"],
+        &["rename", "l[9]", "z"],
+        &["move", "l[9]", "z"],
+        &["sort", "l[9]"],
+        &["edit", "l[9]"],
+        &["split", "--at", "l[9]"],
+        &["set", "l[9]", "1"],
+        &["set", "l[9]", "1", "--create"],
+    ] {
+        stops("s.yml", "l:\n  - a\nm: 1\n", arguments, &[]);
+    }
+}
+
+#[test]
 fn get_prints_a_line_for_each_path() {
     let place = Workplace::new(&[
         ("s.yml", SHOP),

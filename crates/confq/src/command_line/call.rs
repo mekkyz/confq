@@ -58,7 +58,12 @@ impl Call {
 
     /// The same for a flag that only some commands know.
     pub(crate) fn is_on(&self, flag: &str) -> bool {
-        self.matches.try_contains_id(flag).is_ok() && self.has(flag)
+        self.knows(flag) && self.has(flag)
+    }
+
+    /// clap itself refuses the name of an unknown flag only in a debug build.
+    fn knows(&self, name: &str) -> bool {
+        self.matches.ids().any(|known| known == name)
     }
 
     /// Also for a flag with a value.
@@ -98,16 +103,13 @@ impl Call {
     /// The files that the command reads.
     pub(crate) fn files(&self) -> Vec<String> {
         const FILES: [&str; 7] = ["file", "files", "old", "new", "base", "ours", "theirs"];
-        let known = FILES
-            .into_iter()
-            .filter(|name| self.matches.try_contains_id(name).is_ok());
+        let known = FILES.into_iter().filter(|name| self.knows(name));
         known.flat_map(|name| self.values(name)).collect()
     }
 
     /// The word of `--language`, also for a command without this flag.
     pub(crate) fn language(&self) -> Option<String> {
-        let is_known = self.matches.try_contains_id("language").is_ok();
-        is_known.then(|| self.value("language")).flatten()
+        self.knows("language").then(|| self.value("language")).flatten()
     }
 
     pub(crate) fn needed(&self, name: &str, shown: &str) -> Result<String> {
