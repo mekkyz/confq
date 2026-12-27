@@ -223,6 +223,16 @@ fn if_missing_adds_nothing_twice() {
         }
         becomes(name, text, &["set", path, new, "--if-missing"], expected);
     }
+    // an alias is the item that it leads to
+    let aliases = "b: &b {v: 1}\nl:\n  - *b\nm:\n  - <<: *b\n";
+    for (list, value) in [("l[+]", "*b"), ("l[+]", "{v: 1}"), ("m[+]", "{<<: *b}")] {
+        becomes(
+            "a.yml",
+            aliases,
+            &["set", list, value, "--yaml", "--if-missing"],
+            aliases,
+        );
+    }
     // a single block is an item too
     let block = "r \"b\" \"c\" {\n  t {\n    n = 1\n  }\n}\n";
     becomes(

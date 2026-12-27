@@ -25,6 +25,7 @@ use crate::template;
 use crate::toml;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use crate::write::{Braces, in_braces, in_lines, parse_plain, parse_value};
+use std::collections::HashSet;
 
 /// Limit for the new text, on top of ten times the size of the file and the patch.
 const MOST_WRITTEN: usize = 1 << 20;
@@ -660,8 +661,16 @@ pub(crate) fn place_before(places: &Places, entries: &[Entry], next: &Entry) -> 
 /// Equality as in JSON Patch: numbers by value, maps in any order.
 fn is_equal(one: &Tree, first: NodeId, two: &Tree, second: NodeId) -> bool {
     let mut open = vec![(first, second)];
+    // aliases in aliases lead to the same two values again and again
+    let mut known = HashSet::new();
     while let Some((first, second)) = open.pop() {
-        let Ok(first) = one.resolve(first) else { return false };
+        let is_alias = one.node(first).kind == Kind::Alias || two.node(second).kind == Kind::Alias;
+        let (Ok(first), Ok(second)) = (one.resolve(first), two.resolve(second)) else {
+            return false;
+        };
+        if is_alias && !known.insert((first, second)) {
+            continue;
+        }
         let kinds = (one.node(first).kind, two.node(second).kind);
         match kinds {
             (Kind::Scalar, Kind::Scalar)
@@ -1109,5 +1118,25 @@ mod tests {
         let is_same = |one: usize, two: usize| is_equal(&tree, items[one], &tree, items[two]);
         assert!(is_same(0, 1) && is_same(1, 2) && is_same(4, 5) && is_same(7, 8));
         assert!(!is_same(0, 3) && !is_same(0, 6) && !is_same(4, 3));
+    }
+
+    #[test]
+    fn an_alias_is_equal_to_what_it_leads_to() {
+        let mut text = "- &a0 {v: 1}\n- {v: 1}\n- *a0\n- [*a0]\n- [{v: 1}]\n- {<<: *a0}\n- {<<: *a0}\n".to_string();
+        // each one has the one before it many times
+        for level in 1..=30 {
+            let below = level - 1;
+            text.push_str(&format!("- &a{level} [*a{below}, *a{below}, *a{below}]\n"));
+        }
+        text.push_str("- *a30\n- [*a29, *a29, *a28]\n");
+        let tree = parse(&text).valid().unwrap();
+        let items: Vec<_> = tree.children(tree.documents()[0].root.unwrap()).collect();
+        let is_same = |one: usize, two: usize| {
+            let found = is_equal(&tree, items[one], &tree, items[two]);
+            assert_eq!(is_equal(&tree, items[two], &tree, items[one]), found);
+            found
+        };
+        assert!(is_same(0, 1) && is_same(0, 2) && is_same(1, 2) && is_same(3, 4) && is_same(5, 6));
+        assert!(is_same(36, 37) && !is_same(36, 38) && !is_same(2, 3));
     }
 }
