@@ -699,6 +699,7 @@ mod tests {
             ("$.spec..containers[*].image", "spec[**].containers[*].image"),
             (".spec.containers[name=web].image", "spec.containers[name=web].image"),
             ("types[\"@types/node\"]", "types.@types/node"),
+            (".a[-1]", "a[-1]"),
             ("jobs.*.steps[uses=a/b@v1].uses", "jobs[*].steps[uses=a/b@v1].uses"),
         ] {
             let found = from_other_tools(typed).map(|address| address.to_string());
@@ -724,7 +725,6 @@ mod tests {
             "$",
             "..",
             "...a",
-            ".a[-1]",
             ".a[1:2]",
             ".a[?(@.b)]",
             "a[",

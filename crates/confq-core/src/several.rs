@@ -1,6 +1,7 @@
 //! Addresses that lead to several places: `[*]` is every entry of a map or a list, `[**]` is any depth.
 
 use crate::address::Address;
+use crate::comparison::Comparison;
 use crate::find::Found;
 use crate::path::{Path, Step, Typed};
 use crate::problem::{Problem, Result};
@@ -104,11 +105,13 @@ impl Address {
 
     /// `[key=value]` is an item of a list. This is the path with `[*]` and the condition that ask the same in a map.
     pub fn for_entries_of_map(&self) -> Option<(Address, String)> {
-        let is_item = |typed: &Typed| matches!(typed, Typed::Item { .. });
+        let is_item = |typed: &Typed| matches!(typed, Typed::Item { .. } | Typed::Compared { .. });
         let place = self.0.iter().position(is_item)?;
         let (before, rest) = self.0.split_at(place);
-        let Some((Typed::Item { key, value }, rest)) = rest.split_first() else {
-            return None;
+        let (key, sign, value, rest) = match rest.split_first()? {
+            (Typed::Item { key, value }, rest) => (key, Comparison::Same, value, rest),
+            (Typed::Compared { key, sign, value }, rest) => (key, *sign, value, rest),
+            _ => return None,
         };
         if value.is_empty() || rest.iter().any(is_item) {
             return None;
@@ -116,7 +119,7 @@ impl Address {
         let entries = || before.iter().cloned().chain([Typed::Every]);
         let path = entries().chain(rest.iter().cloned()).collect();
         let asked = entries().chain([Typed::Step(Step::Key(key.clone()))]).collect();
-        Some((Address(path), format!("{}={value}", Address(asked))))
+        Some((Address(path), format!("{}{}{value}", Address(asked), sign.sign())))
     }
 
     /// The steps in front of the first star, and the ones from there on.

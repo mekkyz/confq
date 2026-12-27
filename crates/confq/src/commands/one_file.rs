@@ -104,7 +104,9 @@ struct Images {
     left_out: LeftOut,
 }
 
-const TAKE_AWAY: &str = "take this --without away if that is right";
+fn take_away(condition: &Condition) -> String {
+    format!("take this {} away if that is right", condition.flag())
+}
 
 impl Count {
     pub(super) fn new(request: &Request) -> Count {
@@ -145,10 +147,10 @@ impl Count {
 
     /// The failure if a key of a condition or a path is most likely a mistake.
     pub(super) fn mistake(&self, call: &Call, request: &Request) -> Option<Failure> {
-        let idle = |spelling: &Spelling| {
-            let (message, tip) = spelling.idle(call)?;
+        let idle = |spelling: &Spelling, condition: &Condition| {
+            let (message, tip) = spelling.idle(call).filter(|_| !asks_for_new_item(request, condition))?;
             let tip = Some(tip).filter(|tip| !tip.is_empty());
-            Some(Failure::new(message).tip(tip.unwrap_or_else(|| TAKE_AWAY.into())))
+            Some(Failure::new(message).tip(tip.unwrap_or_else(|| take_away(condition))))
         };
         let words = self.words(request);
         let paths: Vec<&Address> = request
@@ -159,7 +161,7 @@ impl Count {
         let of_condition = |(spelling, condition): (&Spelling, &Condition)| {
             let mistake = spelling.mistake(call, &words, &paths);
             let mistake = mistake.or_else(|| only_deeper(call, request, spelling, condition));
-            mistake.or_else(|| idle(spelling))
+            mistake.or_else(|| idle(spelling, condition))
         };
         let mut conditions = self.conditions.iter().zip(request.choice.conditions().iter());
         let condition = conditions.find_map(of_condition);
@@ -185,17 +187,20 @@ impl Count {
     }
 
     /// What to say about each `--without` with a key that is nowhere, unless it asks for the places that get this key.
-    fn idle(&self, request: &Request) -> impl Iterator<Item = String> {
+    fn idle<'count>(&'count self, request: &'count Request) -> impl Iterator<Item = (String, &'count Condition)> {
         let is_new = |address: &Address| {
             let mut paths = request.steps.iter().map(|work| work.wanted().address());
             paths.any(|path| path == Some(address))
         };
         let conditions = self.conditions.iter().zip(request.choice.conditions().iter());
-        conditions.filter_map(move |(spelling, condition)| spelling.idle_key().filter(|_| !is_new(&condition.address)))
+        conditions.filter_map(move |(spelling, condition)| {
+            let is_meant = is_new(&condition.address) || asks_for_new_item(request, condition);
+            Some((spelling.idle_key().filter(|_| !is_meant)?, condition))
+        })
     }
 
     pub(super) fn say_idle(&self, request: &Request, place: &str) {
-        for message in self.idle(request).chain(self.empty.notes()) {
+        for message in self.idle(request).map(|(message, _)| message).chain(self.empty.notes()) {
             say_note(format!("{place}: {message}"));
         }
     }
@@ -300,7 +305,8 @@ impl Count {
                 (true, false) => entries(count),
                 (false, _) => plural(count, "document"),
             };
-            say_note(format!("{place}: {what} {verb} left out by --without"));
+            let flag = request.choice.conditions().leaving_flag();
+            say_note(format!("{place}: {what} {verb} left out by {flag}"));
         }
     }
 
@@ -310,7 +316,10 @@ impl Count {
         let deeper: String = self.conditions.iter().map(Spelling::but_deeper).collect();
         let mut works = self.seen.iter().zip(&request.steps);
         if works.any(|(seen, work)| seen.has_target && !work.is_set()) {
-            let stop = |message| Failure::new(message).in_file(shown_name(place.0)).tip(TAKE_AWAY);
+            let stop = |(message, condition)| {
+                let failure = Failure::new(message).in_file(shown_name(place.0));
+                failure.tip(take_away(condition))
+            };
             failures.extend(self.idle(request).map(stop));
         }
         for ((seen, spelling), work) in self.seen.iter().zip(&self.paths).zip(&request.steps) {
@@ -346,6 +355,19 @@ impl Count {
         }
         failures
     }
+}
+
+/// True for `--without 'ports[*]=80'` if `ports[+]` gets this value. That it is nowhere is the reason for the call.
+fn asks_for_new_item(request: &Request, condition: &Condition) -> bool {
+    let gets_it = |work: &Work| {
+        let Work::Set { wanted, value, .. } = work else {
+            return false;
+        };
+        let list = wanted.address().and_then(Address::list_of_new_item);
+        let items = list.map(|list| list.with_every_entry());
+        condition.has_value_in(value) && items.is_some_and(|items| condition.address.is_in(&items))
+    };
+    condition.is_without && request.steps.iter().any(gets_it)
 }
 
 /// The failure if a key is only deeper than its condition says. It can be meant that way, so the first tip asks the same.
@@ -385,7 +407,7 @@ fn only_deeper(call: &Call, request: &Request, spelling: &Spelling, condition: &
         let command = call.corrected_words(&words)?;
         Some(example(format!("if that is right: {command}")))
     };
-    Some(failure.tip(same().unwrap_or_else(|| TAKE_AWAY.into())).tip(deeper))
+    Some(failure.tip(same().unwrap_or_else(|| take_away(condition))).tip(deeper))
 }
 
 /// Cargo takes only texts in the `[env]` of its own settings. Other programs also take `true` in a table with this name.

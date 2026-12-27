@@ -148,9 +148,6 @@ pub(super) fn error_text(message: &Message, language: Language) -> String {
     {
         text = before.into();
     }
-    if text.contains(" in place of [-") {
-        text.push_str(", items cannot be counted from the end");
-    }
     let names_the_right_one = text.contains(" typo of ") || text.contains(", but there is ");
     // the whole text would show the old one
     let hides_tip = names_the_right_one || message.cause.code == "other-package";

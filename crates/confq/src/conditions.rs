@@ -8,7 +8,7 @@ use crate::spelling::read_path;
 use clap::{Arg, ArgAction, Command};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::{closest, deeper_below_entries};
-use confq_core::{Address, Kind, Match, NodeId, Path, Tree};
+use confq_core::{Address, Comparison, Kind, Match, NodeId, Path, Tree};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -17,9 +17,54 @@ pub(crate) struct Condition {
     pub(crate) address: Address,
     /// `None` if any value counts.
     value: Option<String>,
+    sign: Comparison,
+    flag: Flag,
+    /// True if the value has to be missing, so for `--without`, for `--where` with `!=`, but not for both.
     pub(crate) is_without: bool,
+    /// The same text as it was read before there were signs: `c>=3` is the value 3 behind the key `c>`. It counts where this key is.
+    before_signs: Option<Box<Condition>>,
 }
 
+/// The flag in front of a condition.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Flag {
+    Where,
+    /// Another way to fulfil the condition before it.
+    Or,
+    Without,
+}
+
+impl Flag {
+    const ALL: [Flag; 3] = [Flag::Where, Flag::Or, Flag::Without];
+
+    fn name(self) -> &'static str {
+        match self {
+            Flag::Where => "where",
+            Flag::Or => "or",
+            Flag::Without => "without",
+        }
+    }
+
+    fn typed(self) -> &'static str {
+        match self {
+            Flag::Where => "--where",
+            Flag::Or => "--or",
+            Flag::Without => "--without",
+        }
+    }
+}
+
+/// What is wrong with the sign between a path and a value.
+pub(crate) enum WrongSign {
+    /// `==`, with the same condition as confq writes it.
+    Double(String),
+    /// `<` or `>` in front of something that is no number.
+    NoNumber(&'static str),
+    /// A value in quotes, with the same condition without them.
+    Quotes(String),
+}
+
+/// Each `--or` stands behind the condition that it belongs to.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub(crate) struct Conditions(Vec<Condition>);
 
@@ -119,6 +164,11 @@ impl Conditions {
                 "Only where this key or value is, such as\nkind=Deployment. Several must all be true",
             ))
             .arg(flag(
+                "or",
+                "PATH[=VALUE]",
+                "Or where this is, belongs to the --where before",
+            ))
+            .arg(flag(
                 "without",
                 "PATH[=VALUE]",
                 "Only where it is not. A key with null is there",
@@ -126,19 +176,45 @@ impl Conditions {
     }
 
     pub(crate) fn of(call: &Call) -> Result<Conditions> {
-        let with = call.values("where").into_iter().map(|typed| (typed, false));
-        let without = call.values("without").into_iter().map(|typed| (typed, true));
         let file = call.file().unwrap_or_default();
-        let read = |(typed, is_without): (String, bool)| {
+        let read = |flag: Flag, typed: String| -> Result<Condition> {
             let typed = with_quotes_for(&file, &typed);
-            let mut condition = Condition::read(&typed, is_without, |path, end| read_path(call, path, end))?;
+            let mut condition = Condition::read(&typed, flag, |path, end| read_path(call, path, end))?;
             if let Some(value) = condition.value.as_ref().filter(|_| call.hides_values()) {
                 let path = typed.strip_suffix(value.as_str()).unwrap_or_default();
                 condition.typed = format!("{path}{HIDDEN_VALUE}");
             }
             Ok(condition)
         };
-        with.chain(without).map(read).collect::<Result<_>>().map(Conditions)
+        let (mut with, mut without, mut before) = (Vec::new(), Vec::new(), None);
+        for (name, typed) in call.values_in_order(&Flag::ALL.map(Flag::name)) {
+            let Some(flag) = Flag::ALL.into_iter().find(|flag| flag.name() == name) else {
+                continue;
+            };
+            match (flag, before) {
+                (Flag::Without, _) => without.push(read(flag, typed)?),
+                (Flag::Where, _) | (Flag::Or, Some(Flag::Where | Flag::Or)) => with.push(read(flag, typed)?),
+                (Flag::Or, None) => return Err(Failure::wrong_use("--or needs a --where in front of it")),
+                (Flag::Or, Some(Flag::Without)) => {
+                    let failure = Failure::wrong_use("--or belongs to a --where, and there is a --without before it");
+                    return Err(failure.tip("a second --without leaves out more, so take that one"));
+                }
+            }
+            before = Some(flag);
+        }
+        with.append(&mut without);
+        Ok(Conditions(with))
+    }
+
+    /// Each condition with its `--or`.
+    fn groups(&self) -> impl Iterator<Item = &[Condition]> {
+        self.0.chunk_by(|_, next| next.flag == Flag::Or)
+    }
+
+    /// The flag that leaves something out although nothing is wrong with it, for a message.
+    pub(crate) fn leaving_flag(&self) -> &'static str {
+        let mut flags = self.0.iter().filter(|one| one.is_without).map(Condition::flag);
+        flags.next().unwrap_or("--without")
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -152,7 +228,7 @@ impl Conditions {
     /// Such as `with kind=Deployment and without spec.replicas`.
     pub(crate) fn in_words(&self) -> String {
         let without = self.0.iter().filter(|one| one.is_without);
-        let without: Vec<_> = without.map(|one| one.typed.as_str()).collect();
+        let without: Vec<_> = without.map(Condition::without_opposite).collect();
         let parts = [("with", self.wanted()), ("without", without.join(" or "))];
         let parts = parts.iter().filter(|(_, conditions)| !conditions.is_empty());
         parts
@@ -171,8 +247,14 @@ impl Conditions {
     }
 
     fn list<'conditions>(conditions: impl Iterator<Item = &'conditions Condition>) -> String {
-        let typed = conditions.map(|condition| condition.typed.as_str());
-        typed.collect::<Vec<_>>().join(" and ")
+        conditions.fold(String::new(), |text, condition| {
+            let word = match condition.flag {
+                _ if text.is_empty() => "",
+                Flag::Or => " or ",
+                Flag::Where | Flag::Without => " and ",
+            };
+            text + word + &condition.without_opposite()
+        })
     }
 
     /// Only the ones with `--where`.
@@ -242,9 +324,9 @@ impl Conditions {
     }
 
     pub(crate) fn fit_document(&self, tree: &Tree, number: usize, path: &Address) -> confq_core::Result<Fit> {
-        let about_document = self.0.iter().filter(|condition| !condition.is_about_entries(path));
-        fit(about_document, |condition| {
-            Ok(condition.is_true(tree, &condition.values_in(tree, number)?))
+        let is_about_document = |group: &&[Condition]| !group.iter().any(|condition| condition.is_about_entries(path));
+        fit(self.groups().filter(is_about_document), |condition| {
+            condition.is_true_for(tree, |address| values_in(tree, number, address))
         })
     }
 
@@ -255,20 +337,25 @@ impl Conditions {
         path: &Address,
         (document, place): (usize, &Match),
     ) -> confq_core::Result<Fit> {
-        fit(self.0.iter(), |condition| {
+        let is_about_entries = |group: &&[Condition]| group.iter().any(|condition| condition.is_about_entries(path));
+        fit(self.groups().filter(is_about_entries), |condition| {
             let star = path.count_shared_stars(&condition.address);
-            let (_, rest) = condition.address.split_at_star(star);
+            if star == 0 {
+                let tree = before.unwrap_or(tree);
+                return condition.is_true_for(tree, |address| values_in(tree, document, address));
+            }
             let (Some(entry), Some(path)) = (place.entry(star), place.entry_path(star)) else {
                 return Ok(true);
             };
+            let rest = |address: &Address| address.split_at_star(star).1;
             let Some(before) = before else {
-                return Ok(condition.is_true(tree, &tree.values_below(entry, &rest)?));
+                return condition.is_true_for(tree, |address| tree.values_below(entry, &rest(address)));
             };
-            let values = match before.find(document, &path) {
-                Ok(found) => before.values_below(found.value, &rest)?,
-                Err(_) => Vec::new(),
-            };
-            Ok(condition.is_true(before, &values))
+            let found = before.find(document, &path);
+            condition.is_true_for(before, |address| match &found {
+                Ok(found) => before.values_below(found.value, &rest(address)),
+                Err(_) => Ok(Vec::new()),
+            })
         })
     }
 
@@ -281,23 +368,32 @@ impl Conditions {
         (document, place): (usize, Option<&Match>),
     ) {
         let is_null = |value: &NodeId| tree.resolve(*value).is_ok_and(|value| tree.is_tagged(value, "null"));
-        let mut reason = None;
-        for condition in &self.0 {
+        let values_of = |condition: &Condition| {
             let star = path.count_shared_stars(&condition.address);
             let entry = place.and_then(|place| Some((place.entry(star)?, place.entry_path(star)?)));
             let (values, entry) = match entry {
-                None if star > 0 => continue,
-                None => (condition.values_in(tree, document), Path::default()),
+                None if star > 0 => return None,
+                None => (values_in(tree, document, &condition.address), Path::default()),
                 Some((node, entry)) => (tree.values_below(node, &condition.address.split_at_star(star).1), entry),
             };
-            let values = values.unwrap_or_default();
-            if condition.is_true(tree, &values) {
+            Some((values.unwrap_or_default(), entry, star > 0))
+        };
+        let mut reason = None;
+        for group in self.groups() {
+            let is_right = |condition: &Condition| {
+                values_of(condition).is_none_or(|(values, ..)| condition.is_true(tree, &values))
+            };
+            if group.iter().any(is_right) {
                 continue;
             }
+            let [condition] = group else { return };
+            let Some((values, entry, is_entry)) = values_of(condition) else {
+                continue;
+            };
             if !condition.is_without || condition.has_value() || !values.iter().all(is_null) {
                 return;
             }
-            reason.get_or_insert(((condition.typed.clone(), star > 0), entry));
+            reason.get_or_insert(((condition.typed.clone(), is_entry), entry));
         }
         if let Some((key, entry)) = reason {
             empty
@@ -316,10 +412,15 @@ impl Conditions {
         let has_value = |is_open| move |condition: &&Condition| condition.has_value() && is_name(condition) == is_open;
         let has_other = wanted.iter().any(has_value(false));
         let is_near = |number, condition: &Condition| {
-            let values = condition.values_in(tree, number).unwrap_or_default();
+            let values = values_in(tree, number, &condition.address).unwrap_or_default();
             !values.is_empty() && (!has_other || !is_name(condition) || condition.is_true(tree, &values))
         };
-        let has_all = |number| wanted.iter().all(|condition| is_near(number, condition));
+        let is_near_one = |number, group: &[Condition]| {
+            group
+                .iter()
+                .any(|condition| condition.is_without || is_near(number, condition))
+        };
+        let has_all = |number| self.groups().all(|group| is_near_one(number, group));
         (has_other || wanted.iter().any(has_value(true))) && (0..tree.documents().len()).any(has_all)
     }
 
@@ -328,7 +429,8 @@ impl Conditions {
         let ([condition], [_]) = (self.0.as_slice(), tree.documents()) else {
             return None;
         };
-        condition.value.as_ref().filter(|_| self.has_other_value(tree))?;
+        let is_other = condition.sign == Comparison::Same && self.has_other_value(tree);
+        condition.value.as_ref().filter(|_| is_other)?;
         let value = condition.end().split_off(1);
         let address = &condition.address;
         (address.count_stars() == 0).then(|| format!("{address} has another value than {value}"))
@@ -343,29 +445,54 @@ impl Conditions {
 
 impl Condition {
     /// `read` gets the path and what stands behind it.
-    fn read(typed: &str, is_without: bool, read: impl Fn(&str, &str) -> Result<Address>) -> Result<Condition> {
-        let (path, value) = Address::split_value(typed).unzip();
-        let (path, value) = (path.unwrap_or(typed), value.map(str::to_string));
+    fn read(typed: &str, flag: Flag, read: impl Fn(&str, &str) -> Result<Address>) -> Result<Condition> {
+        let (path, sign, value) = match Address::split_condition(typed) {
+            Some((path, sign, value)) => (path, sign, Some(value.to_string())),
+            None => (typed, Comparison::Same, None),
+        };
         if path.is_empty() {
-            let flag = if is_without { "--without" } else { "--where" };
+            let flag = flag.typed();
             let message = format!("{flag} needs a path, such as kind=Deployment or spec.replicas, not \"{typed}\"");
             return Err(Failure::wrong_use(message));
         }
+        let is_old = |value: Option<&str>| {
+            // such as the key "c>" or "a<3"
+            let end = value.map_or(typed.len(), |value| typed.len() - value.len() - 1);
+            let address = typed.get(..end)?.parse().ok()?;
+            Some(Box::new(Condition {
+                typed: typed.to_string(),
+                address,
+                value: value.map(str::to_string),
+                sign: Comparison::Same,
+                flag,
+                is_without: flag == Flag::Without,
+                before_signs: None,
+            }))
+        };
+        let before_signs = match sign {
+            Comparison::Same => None,
+            Comparison::Less | Comparison::More => is_old(None),
+            _ => Address::split_value(typed).and_then(|(_, value)| is_old(Some(value))),
+        };
         Ok(Condition {
+            before_signs,
             typed: typed.to_string(),
             address: read(path, typed.get(path.len()..).unwrap_or_default())?,
             value,
-            is_without,
+            sign,
+            flag,
+            is_without: (flag == Flag::Without) != (sign == Comparison::Other),
         })
     }
 
     /// True if a document has this key or value somewhere.
     pub(crate) fn is_somewhere(&self, tree: &Tree) -> bool {
         let is_in = |number| {
-            let values = self.values_in(tree, number);
+            let values = values_in(tree, number, &self.address);
             values.map_or(true, |values| self.has(tree, &values))
         };
-        (0..tree.documents().len()).any(is_in)
+        let before_signs = || self.before_signs.as_ref().is_some_and(|one| one.is_somewhere(tree));
+        (0..tree.documents().len()).any(is_in) || before_signs()
     }
 
     /// What the entries of the path have, for a condition about the map in which `[**]` finds the path.
@@ -390,13 +517,12 @@ impl Condition {
         deeper_below_entries(tree, path, &self.address, |value| self.has(tree, &[value]))
     }
 
-    /// The operator of another language, such as `!=`, and the condition with the flag that says the same if there is one.
-    pub(crate) fn operator(&self) -> Option<(&'static str, Option<(&'static str, String)>)> {
+    /// The sign of another language, or one that stands in front of a value that it cannot compare.
+    pub(crate) fn wrong_sign(&self) -> Option<WrongSign> {
         let Some(value) = &self.value else {
-            let operator = ["<", ">"].into_iter().find(|one| self.typed.contains(one))?;
-            return Some((operator, None));
+            let sign = ["<", ">"].into_iter().find(|one| self.typed.contains(one))?;
+            return Some(WrongSign::NoNumber(sign));
         };
-        let path = self.typed.strip_suffix(value.as_str())?.strip_suffix('=')?.trim_end();
         // other languages have quotes around a text
         let bare = |value: &str| {
             let inside = |quote| value.strip_prefix(quote)?.strip_suffix(quote).map(str::to_string);
@@ -404,28 +530,31 @@ impl Condition {
                 .or_else(|| inside('\''))
                 .unwrap_or_else(|| value.to_string())
         };
-        let with = |path: &str, value: &str| format!("{}={}", path.trim_end(), bare(value.trim()));
-        if let Some(path) = path.strip_suffix('!') {
-            return Some(("!=", Some((self.opposite_flag(), with(path, value)))));
+        if self.sign != Comparison::Same {
+            let is_quoted = bare(value) != *value;
+            let right = || format!("{}{}{}", self.address, self.sign.sign(), bare(value));
+            return is_quoted.then(|| WrongSign::Quotes(right()));
         }
+        let path = self.typed.strip_suffix(value.as_str())?.strip_suffix('=')?.trim_end();
         if let Some(value) = value.trim_start().strip_prefix('=') {
-            return Some(("==", Some((self.flag(), with(path, value)))));
+            return Some(WrongSign::Double(format!("{path}={}", bare(value.trim()))));
         }
-        let operators = [('<', "<="), ('>', ">="), ('~', "~=")];
-        let found = operators.into_iter().find(|(end, _)| path.ends_with(*end))?;
-        Some((found.1, None))
-    }
-
-    fn opposite_flag(&self) -> &'static str {
-        if self.is_without { "--where" } else { "--without" }
+        let signs = [('<', "<="), ('>', ">=")];
+        let (_, sign) = signs.into_iter().find(|(end, _)| path.ends_with(*end))?;
+        Some(WrongSign::NoNumber(sign))
     }
 
     /// `None` if the file has nothing that could have been meant.
     pub(crate) fn other_value(&self, tree: &Tree) -> Option<OtherValue> {
         let wanted = self.value.as_deref()?;
-        let ids = (0..tree.documents().len()).filter_map(|number| self.values_in(tree, number).ok());
+        let ids = (0..tree.documents().len()).filter_map(|number| values_in(tree, number, &self.address).ok());
         let values: BTreeSet<_> = ids.flatten().filter_map(|id| text_of(tree, id)).collect();
-        if self.address.has_open_values() {
+        let has_stars = self.sign == Comparison::Same && wanted.contains('*');
+        if has_stars && values.iter().any(|value| Comparison::Like.fits(value, wanted)) {
+            let path = self.typed.strip_suffix(wanted)?.strip_suffix('=')?;
+            return Some(OtherValue::Meant(format!("{path}~={wanted}")));
+        }
+        if self.address.has_open_values() && self.sign == Comparison::Same {
             let value = similar_value(wanted, &values).filter(|_| !tree.hides_values())?;
             return Some(OtherValue::Meant(format!(
                 "{}{value}",
@@ -443,7 +572,25 @@ impl Condition {
     }
 
     pub(crate) fn flag(&self) -> &'static str {
-        if self.is_without { "--without" } else { "--where" }
+        self.flag.typed()
+    }
+
+    /// True for a value that has to be written like this. Of a number or a text with stars, there can always be none.
+    pub(crate) fn has_exact_value(&self) -> bool {
+        self.has_value() && matches!(self.sign, Comparison::Same | Comparison::Other)
+    }
+
+    /// True if this text has the value in it.
+    pub(crate) fn has_value_in(&self, text: &str) -> bool {
+        self.value.as_ref().is_some_and(|value| text.contains(value.as_str()))
+    }
+
+    /// For words such as `without a=1`, also if `--where a!=1` was typed.
+    pub(crate) fn without_opposite(&self) -> String {
+        if self.sign == Comparison::Other {
+            return format!("{}{}", self.address, self.end().replacen("!=", "=", 1));
+        }
+        self.typed.clone()
     }
 
     fn with_flag(&self) -> String {
@@ -459,12 +606,14 @@ impl Condition {
         self.value.is_some()
     }
 
-    /// `=VALUE` as it was typed.
+    /// The sign and the value.
     pub(crate) fn end(&self) -> String {
         let is_hidden = self.typed.ends_with(HIDDEN_VALUE);
         let shown = |value| if is_hidden { HIDDEN_VALUE } else { value };
         let value = self.value.as_deref().map(shown);
-        value.map(|value| format!("={value}")).unwrap_or_default()
+        value
+            .map(|value| format!("{}{value}", self.sign.sign()))
+            .unwrap_or_default()
     }
 
     /// The same condition for the entries of a path.
@@ -479,12 +628,19 @@ impl Condition {
         format!("such as {} {}", self.flag(), shell_word(&(address + &self.end())))
     }
 
-    fn values_in(&self, tree: &Tree, number: usize) -> confq_core::Result<Vec<NodeId>> {
-        match tree.matches(number, &self.address) {
-            Ok(places) => Ok(places.iter().filter_map(|place| Some(place.found?.value)).collect()),
-            Err(problem) if problem.is_missing() => Ok(Vec::new()),
-            Err(problem) => Err(problem),
+    /// `find` looks up an address at one place.
+    fn is_true_for(
+        &self,
+        tree: &Tree,
+        find: impl Fn(&Address) -> confq_core::Result<Vec<NodeId>>,
+    ) -> confq_core::Result<bool> {
+        if let Some(before) = &self.before_signs {
+            let values = find(&before.address)?;
+            if !values.is_empty() {
+                return Ok(before.is_true(tree, &values));
+            }
         }
+        Ok(self.is_true(tree, &find(&self.address)?))
     }
 
     fn is_true(&self, tree: &Tree, values: &[NodeId]) -> bool {
@@ -494,27 +650,44 @@ impl Condition {
     /// True if one of the values is the wanted one.
     fn has(&self, tree: &Tree, values: &[NodeId]) -> bool {
         match &self.value {
-            Some(wanted) => values
-                .iter()
-                .any(|value| text_of(tree, *value).as_ref() == Some(wanted)),
+            Some(wanted) => {
+                // is_without says that the other values are meant
+                let sign = match self.sign {
+                    Comparison::Other => Comparison::Same,
+                    sign => sign,
+                };
+                let texts = values.iter().filter_map(|value| text_of(tree, *value));
+                texts.into_iter().any(|text| sign.fits(&text, wanted))
+            }
             None => !values.is_empty(),
         }
     }
 }
 
+fn values_in(tree: &Tree, number: usize, address: &Address) -> confq_core::Result<Vec<NodeId>> {
+    match tree.matches(number, address) {
+        Ok(places) => Ok(places.iter().filter_map(|place| Some(place.found?.value)).collect()),
+        Err(problem) if problem.is_missing() => Ok(Vec::new()),
+        Err(problem) => Err(problem),
+    }
+}
+
 fn fit<'conditions>(
-    conditions: impl Iterator<Item = &'conditions Condition>,
+    groups: impl Iterator<Item = &'conditions [Condition]>,
     is_true: impl Fn(&Condition) -> confq_core::Result<bool>,
 ) -> confq_core::Result<Fit> {
     let mut fit = Fit::Yes;
-    for condition in conditions {
-        if !is_true(condition)? {
-            if !condition.is_without {
-                // the next condition can be about something that this document does not have
-                return Ok(Fit::No);
+    'groups: for group in groups {
+        for condition in group {
+            if is_true(condition)? {
+                continue 'groups;
             }
-            fit = Fit::LeftOut;
         }
+        if !group.iter().all(|condition| condition.is_without) {
+            // the next condition can be about something that this document does not have
+            return Ok(Fit::No);
+        }
+        fit = Fit::LeftOut;
     }
     Ok(fit)
 }
@@ -551,7 +724,8 @@ mod tests {
     use super::*;
 
     fn condition(typed: &str, is_without: bool) -> Result<Condition> {
-        Condition::read(typed, is_without, |path, _| path.parse().map_err(Failure::from))
+        let flag = if is_without { Flag::Without } else { Flag::Where };
+        Condition::read(typed, flag, |path, _| path.parse().map_err(Failure::from))
     }
 
     fn conditions(with: &[&str], without: &[&str]) -> Conditions {

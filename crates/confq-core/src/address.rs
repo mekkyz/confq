@@ -1,7 +1,8 @@
 //! Addresses: paths the way people type them, and `line:column`.
 
+use crate::comparison::{Comparison, split_condition};
 use crate::entries::is_gap;
-use crate::find::Found;
+use crate::find::{Found, plural};
 use crate::path::{Path, Step, Typed, read_steps, split_value};
 use crate::problem::{Problem, Result};
 use crate::suggest::path_of;
@@ -53,6 +54,14 @@ impl fmt::Display for Address {
                     show(&mut steps, formatter)?;
                     formatter.write_str(&item(key, value))?;
                 }
+                Typed::Compared { key, sign, value } => {
+                    show(&mut steps, formatter)?;
+                    formatter.write_str(&compared(key, *sign, value))?;
+                }
+                Typed::FromEnd(number) => {
+                    show(&mut steps, formatter)?;
+                    write!(formatter, "[-{number}]")?;
+                }
                 Typed::Every | Typed::Anywhere => {
                     show(&mut steps, formatter)?;
                     formatter.write_str(if *step == Typed::Every { "[*]" } else { "[**]" })?;
@@ -63,9 +72,22 @@ impl fmt::Display for Address {
     }
 }
 
+fn quoted(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn compared(key: &str, sign: Comparison, value: &str) -> String {
+    let needs_quotes = key.contains([']', '[', '=', '"', '\\', '<', '>', '!', '~']);
+    let key = if needs_quotes { quoted(key) } else { key.to_string() };
+    let is_plain = !value.contains([']', '"', '\\']);
+    let value = if is_plain { value.to_string() } else { quoted(value) };
+    format!("[{key}{}{value}]", sign.sign())
+}
+
 fn item(key: &str, value: &str) -> String {
-    let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
-    let key = if key.contains([']', '[', '=', '"', '\\']) {
+    // [a>=3] is a comparison
+    let is_like_sign = !value.is_empty() && key.ends_with(['!', '~', '<', '>']);
+    let key = if is_like_sign || key.contains([']', '[', '=', '"', '\\']) {
         quoted(key)
     } else {
         key.to_string()
@@ -93,6 +115,11 @@ impl Address {
     /// Splits a condition such as `kind=Deployment` into its path and its value. `None` if there is only a path.
     pub fn split_value(text: &str) -> Option<(&str, &str)> {
         split_value(text)
+    }
+
+    /// Splits a condition such as `replicas>=3` into its path, its comparison and its value. `None` if there is only a path.
+    pub fn split_condition(text: &str) -> Option<(&str, Comparison, &str)> {
+        split_condition(text)
     }
 
     #[cfg(feature = "second-opinion")]
@@ -143,6 +170,11 @@ impl Address {
     pub fn with_last_key(&self, key: &str) -> Address {
         let around = self.0.split_last().map_or(&[][..], |(_, around)| around);
         Address([around, &[Typed::Step(Step::Key(key.into()))]].concat())
+    }
+
+    /// Every entry of the map or the list at this address.
+    pub fn with_every_entry(&self) -> Address {
+        Address([self.0.as_slice(), &[Typed::Every]].concat())
     }
 
     /// The list that gets a new item, if the address ends with `[+]`.
@@ -198,11 +230,93 @@ impl Tree<'_> {
             }
             Typed::Step(step) => Ok(step.clone()),
             Typed::Item { key, value } => self.item_with(&around(), collection, key, value).map(Step::Index),
+            Typed::Compared { key, sign, value } => self
+                .item_that_fits(&around(), collection, (key, *sign, value))
+                .map(Step::Index),
+            Typed::FromEnd(number) => self.item_from_end(&around(), collection, *number).map(Step::Index),
             Typed::Every | Typed::Anywhere => {
                 let star = Address(vec![typed.clone()]);
                 let message = format!("{}{star} means several values, and here only one is possible", around());
                 Err(Problem::new("several-places", message, "name one of them"))
             }
+        }
+    }
+
+    fn item_from_end(&self, around: &Path, list: NodeId, number: usize) -> Result<usize> {
+        let wrong = |code, message: String, hint: &str| {
+            let message = format!("there is nothing at {around}[-{number}]: {message}");
+            Err(Problem::new(code, message, hint).at(self.place_of(list)))
+        };
+        let count = match self.node(list).kind {
+            _ if self.is_only_block(list, around) => 1,
+            Kind::List => self.children(list).count(),
+            _ => return wrong("not-a-list", format!("this is {}, not a list", self.describe(list)), ""),
+        };
+        let index = count.checked_sub(number);
+        index.map_or_else(
+            || {
+                wrong(
+                    "no-such-item",
+                    format!("the list has {}", plural(count, "item")),
+                    "the last one is [-1] and the first one is [0]",
+                )
+            },
+            Ok,
+        )
+    }
+
+    /// The only item for which a comparison is true. Under `!=`, an item without the key counts too.
+    fn item_that_fits(
+        &self,
+        around: &Path,
+        list: NodeId,
+        (key, sign, wanted): (&str, Comparison, &str),
+    ) -> Result<usize> {
+        // before there were comparisons, [a>=3] was the item with 3 behind the key "a>"
+        let key_before = sign.sign().strip_suffix('=').map(|start| format!("{key}{start}"));
+        if let Some(Ok(found)) = key_before.map(|key| self.item_with(around, list, &key, wanted)) {
+            return Ok(found);
+        }
+        let wrong = |code, message: String| {
+            let message = format!("there is nothing at {around}{}: {message}", compared(key, sign, wanted));
+            Err(Problem::new(code, message, "").at(self.place_of(list)))
+        };
+        let is_block = self.is_only_block(list, around);
+        if !is_block && self.node(list).kind != Kind::List {
+            return wrong("not-a-list", format!("this is {}, not a list", self.describe(list)));
+        }
+        let items: Vec<NodeId> = if is_block {
+            vec![list]
+        } else {
+            self.children(list).collect()
+        };
+        let step = Step::Key(key.to_string());
+        let fits = |item: NodeId| -> Result<bool> {
+            let map = self.resolve(item)?;
+            if self.node(map).kind != Kind::Map {
+                return Ok(false);
+            }
+            let value = match self.child(map, &step) {
+                Ok(found) => self.resolve(found.value)?,
+                Err(problem) if problem.is_missing() => return Ok(sign == Comparison::Other),
+                Err(problem) => return Err(problem),
+            };
+            let is_single = self.node(value).kind == Kind::Scalar;
+            Ok(if is_single {
+                sign.fits(&self.value(value), wanted)
+            } else {
+                sign == Comparison::Other
+            })
+        };
+        let all: Vec<bool> = items.into_iter().map(fits).collect::<Result<_>>()?;
+        let mut found = all.iter().enumerate().filter(|(_, fits)| **fits);
+        match (found.next(), found.count()) {
+            (Some((number, _)), 0) => Ok(number),
+            (Some((first, _)), others) => wrong(
+                "several-items",
+                format!("{} items fit, the first is [{first}]", others + 1),
+            ),
+            (None, _) => wrong("no-such-item", "no item of the list fits".into()),
         }
     }
 
@@ -704,6 +818,73 @@ mod tests {
     }
 
     #[test]
+    fn items_are_counted_from_the_end() {
+        for (typed, expected) in [
+            ("spec.containers[-1]", "spec.containers[4]"),
+            ("spec.containers[-5].ports[-2]", "spec.containers[0].ports[0]"),
+            ("spec.containers[-2].new", "spec.containers[3].new"),
+        ] {
+            assert_eq!(locate(DEPLOYMENT, typed).as_deref(), Ok(expected), "{typed}");
+        }
+        for (typed, expected) in [
+            (
+                "spec.containers[-6]",
+                "no-such-item: there is nothing at spec.containers[-6]: the list has 5 items",
+            ),
+            (
+                "spec[-1]",
+                "not-a-list: there is nothing at spec[-1]: this is a map, not a list",
+            ),
+            ("a[-0]", "the path a[-0] needs a number such as [0] in place of [-0]"),
+        ] {
+            let problem = locate(DEPLOYMENT, typed).unwrap_err();
+            assert!(problem.starts_with(expected), "{typed}: {problem}");
+        }
+        assert!(
+            locate("a: []\n", "a[-1]")
+                .unwrap_err()
+                .ends_with("the list has 0 items")
+        );
+    }
+
+    #[test]
+    fn an_item_is_found_by_a_comparison() {
+        let text = "l:\n  - {name: web, port: 80, image: 'nginx:1'}\n  - {name: db, port: 5432, image: 'pg:1', a>: 3}\n  \
+                    - {name: job, a: 5}\n  - text\n";
+        for (typed, expected) in [
+            ("l[port>80]", "l[1]"),
+            ("l[port<=80].name", "l[0].name"),
+            ("l[ port > 80 ]", "l[1]"),
+            ("l[image~=nginx:*]", "l[0]"),
+            ("l[\"port\"<100]", "l[0]"),
+            ("l[a>4]", "l[2]"),
+            // this is what it was before there were comparisons
+            ("l[a>=3]", "l[1]"),
+            (r#"l["a>"=3]"#, "l[1]"),
+        ] {
+            assert_eq!(locate(text, typed).as_deref(), Ok(expected), "{typed}");
+        }
+        for (typed, expected) in [
+            (
+                "l[port!=80]",
+                "several-items: there is nothing at l[port!=80]: 2 items fit, the first is [1]",
+            ),
+            (
+                "l[port>9999]",
+                "no-such-item: there is nothing at l[port>9999]: no item of the list fits",
+            ),
+            (
+                "l[0][port>1]",
+                "not-a-list: there is nothing at l[0][port>1]: this is a map, not a list",
+            ),
+        ] {
+            assert_eq!(locate(text, typed), Err(expected.to_string()), "{typed}");
+        }
+        assert!(locate(text, "l[port>x]").unwrap_err().contains("needs a number"));
+        assert_eq!(locate("l: ['click>=8.1', x]\n", "l[click>=]").as_deref(), Ok("l[0]"));
+    }
+
+    #[test]
     fn a_text_is_found_by_the_part_before_its_equals_sign() {
         let text = "port: &port PORT=80\nenv: [*port, HOST, 'C:\\x=1', A=1, A=2, {name: ''}, {id: }, PORTS=1]\nnames: [{name: web}]\n";
         for (typed, expected) in [
@@ -786,6 +967,10 @@ mod tests {
             r#"["a=b"=c].d"#,
             "a[*].b[**].c[name=x].*[*]",
             "[**].a[*][0]",
+            "a[-1].b[-20]",
+            "a[port>80][name!=web].c[image~=nginx:*]",
+            r#"a["x]y"!=1]["a>"=3][b~="c]"]"#,
+            "deps[click>=]",
         ] {
             let address: Address = text.parse().unwrap();
             assert_eq!(address.to_string(), text);

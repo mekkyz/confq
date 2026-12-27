@@ -1,7 +1,7 @@
 //! Keys that none of the files has, and the ones that were probably meant.
 
 use crate::command_line::{Call, example, shell_word};
-use crate::conditions::{AtEntries, Condition, Conditions, Fit, OtherValue};
+use crate::conditions::{AtEntries, Condition, Conditions, Fit, OtherValue, WrongSign};
 use crate::failure::{Cause, Failure, Result};
 use crate::files::read_content;
 use crate::input::{STANDARD_INPUT, yaml_of};
@@ -219,8 +219,7 @@ pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> 
             no_language()
         } else {
             let command = insert_command(call, typed);
-            let command = command.unwrap_or_else(|| problem.hint + &items_command(call, typed).unwrap_or_default());
-            failure.tip(command)
+            failure.tip(command.unwrap_or(problem.hint))
         });
     };
     let is_there = is_known(&Some(right.clone()));
@@ -237,14 +236,6 @@ pub(crate) fn read_path(call: &Call, typed: &str, end: &str) -> Result<Address> 
     } else {
         failure
     })
-}
-
-/// The command that shows the numbers of the items, for a path such as `ports[-1]`.
-fn items_command(call: &Call, typed: &str) -> Option<String> {
-    let (list, _) = typed.split_once("[-")?;
-    let items: Address = format!("{list}[*]").parse().ok()?;
-    let file = Named::read(&call.file().filter(|file| file != STANDARD_INPUT)?).file;
-    Some(format!(", and {}", lists_them(&file, &items)))
 }
 
 /// A key such as `.hidden` needs quotes.
@@ -291,7 +282,7 @@ pub(crate) fn as_condition(call: &Call, typed: &str, address: &Address) -> Optio
     };
     let has_star = |flag: &&str| call.values(flag).iter().any(|condition| condition.contains("[*"));
     // the condition would not fit the other paths, or another one would not fit this path
-    let command = if has_other_paths || call.is_unclear(typed) || ["where", "without"].iter().any(has_star) {
+    let command = if has_other_paths || call.is_unclear(typed) || ["where", "or", "without"].iter().any(has_star) {
         format!("{} --where {}", shell_word(&path.to_string()), shell_word(&condition))
     } else {
         call.with_condition(typed, &path.to_string(), &condition)
@@ -412,13 +403,22 @@ impl Spelling {
     /// The failure if the key is most likely a mistake. The tip corrects it in all `words`, the `paths` and conditions.
     pub(crate) fn mistake(&self, call: &Call, words: &[Word], paths: &[&Address]) -> Option<Failure> {
         if let Some(condition) = self.condition.as_ref().filter(|_| !self.fits)
-            && let Some((operator, right)) = condition.operator()
+            && let Some(wrong) = condition.wrong_sign()
         {
             let flag = condition.flag();
-            let failure = Failure::wrong_use(format!("{flag} compares with = and knows no {operator}"));
-            return Some(match right {
-                Some((other, right)) => failure.tip(call.did_you_mean_flag((flag, &condition.typed), &[other, &right])),
-                None => failure.tip(YQ),
+            return Some(match wrong {
+                WrongSign::Double(right) => Failure::wrong_use(format!("{flag} compares with = and knows no =="))
+                    .tip(call.did_you_mean_flag((flag, &condition.typed), &[flag, &right])),
+                WrongSign::Quotes(right) => {
+                    let message = format!(
+                        "nothing here has {}, and its quotes are a part of the value",
+                        condition.typed
+                    );
+                    Failure::wrong_use(message).tip(call.did_you_mean_flag((flag, &condition.typed), &[flag, &right]))
+                }
+                WrongSign::NoNumber(sign) => Failure::wrong_use(format!(
+                    "{flag} compares with {sign} only numbers, such as replicas{sign}3"
+                )),
             });
         }
         let meant = self.meant.as_ref().filter(|_| !self.is_there)?;
@@ -492,14 +492,14 @@ impl Spelling {
         let condition = self
             .condition
             .as_ref()
-            .filter(|one| one.is_without && one.has_value())?;
+            .filter(|one| one.is_without && one.has_exact_value())?;
         let has = match self.at_entries {
             _ if !self.fits => "nothing here",
             AtEntries::Nothing | AtEntries::Key => "no entry here",
             AtEntries::NoEntry | AtEntries::Value => return None,
         };
         let tip = self.other_value.as_ref().and_then(|other| other.tip(call, &self.typed));
-        Some((leaves_out_nothing(has, &condition.typed), tip.unwrap_or_default()))
+        Some((leaves_out_nothing(has, condition), tip.unwrap_or_default()))
     }
 
     /// The same for a key alone. This can be right, so it is no error for every command.
@@ -510,7 +510,7 @@ impl Spelling {
             AtEntries::Nothing => "no entry here",
             _ => return None,
         };
-        Some(leaves_out_nothing(has, &condition.typed))
+        Some(leaves_out_nothing(has, condition))
     }
 
     /// The command with another path if this one starts with a key that is nowhere.
@@ -542,8 +542,9 @@ impl Spelling {
     }
 }
 
-fn leaves_out_nothing(who: &str, typed: &str) -> String {
-    format!("{who} has {typed}, so --without leaves out nothing")
+fn leaves_out_nothing(who: &str, condition: &Condition) -> String {
+    let (what, flag) = (condition.without_opposite(), condition.flag());
+    format!("{who} has {what}, so {flag} leaves out nothing")
 }
 
 fn leads_somewhere(tree: &Tree, address: &Address) -> bool {

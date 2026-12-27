@@ -5,6 +5,7 @@ use crate::places::Named;
 use crate::search::hides_values;
 use clap::ArgMatches;
 use clap::parser::ValueSource;
+use confq_core::Address;
 use confq_core::program::PROGRAM;
 use confq_core::suggest::closest;
 use std::cell::RefCell;
@@ -73,6 +74,19 @@ impl Call {
     pub(crate) fn values(&self, name: &str) -> Vec<String> {
         let values = self.matches.get_many::<String>(name).into_iter().flatten();
         values.map(|value| super::numbers::restore(value)).collect()
+    }
+
+    /// The values of several flags in the order of the command line, each with the name of its flag.
+    pub(crate) fn values_in_order(&self, names: &[&'static str]) -> Vec<(&'static str, String)> {
+        let of_flag = |name: &'static str| {
+            let places = self.matches.indices_of(name).into_iter().flatten();
+            places
+                .zip(self.values(name))
+                .map(move |(place, value)| (place, name, value))
+        };
+        let mut found: Vec<_> = names.iter().copied().flat_map(of_flag).collect();
+        found.sort_by_key(|(place, ..)| *place);
+        found.into_iter().map(|(_, name, value)| (name, value)).collect()
     }
 
     /// The files that the command reads.
@@ -275,9 +289,15 @@ impl Call {
 
 /// The words without the values of `set` and of conditions, `None` for a file that shows its values.
 pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<String>> {
-    const FLAGS_WITH_WORD: [&str; 5] = ["--where", "--without", "--document", "--format", "--language"];
-    let is_condition = |flag: &str| matches!(flag, "--where" | "--without");
+    const FLAGS_WITH_WORD: [&str; 6] = ["--where", "--or", "--without", "--document", "--format", "--language"];
+    let is_condition = |flag: &str| matches!(flag, "--where" | "--or" | "--without");
     let condition = |typed: &str| {
+        let parts = Address::split_condition(typed);
+        parts.map_or(typed.to_string(), |(path, sign, _)| {
+            format!("{path}{}{HIDDEN_VALUE}", sign.sign())
+        })
+    };
+    let pair = |typed: &str| {
         let path = typed.split_once('=').map(|(path, _)| path);
         path.map_or(typed.to_string(), |path| format!("{path}={HIDDEN_VALUE}"))
     };
@@ -312,7 +332,7 @@ pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<
         let is_first_a_value = !std::path::Path::new(file.as_str()).exists() && Named::read(file).line.is_some();
         hidden.push(match command {
             "set" if (count % 2 == 0) != is_first_a_value => HIDDEN_WORD.into(),
-            "set" => condition(word),
+            "set" => pair(word),
             _ => word.clone(),
         });
     }

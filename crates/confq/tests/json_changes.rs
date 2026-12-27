@@ -476,7 +476,7 @@ fn the_command_of_an_error_is_the_same_one_corrected() {
         vec!["set", "kinds.yml", "x", "1", "--document", "2"],
         vec!["set", "kinds.yml", "l[+]", "1", "--document", "2"],
         vec!["delete", "compose.yml", "services", "--where", "services.web.image=b"],
-        vec!["get", "compose.yml", "services.web.ports[-1]"],
+        vec!["get", "compose.yml", "services.web.ports[-9]"],
         vec!["patch", "k8s", "patch.yml"],
         vec!["patch", "kinds.yml", "test.yml", "--document", "2"],
         vec!["set", "compose.yml", "services.web", "x"],

@@ -1,5 +1,6 @@
 //! Paths to a value, in our own syntax or as a JSON Pointer.
 
+use crate::comparison::Comparison;
 use crate::problem::{Problem, Result};
 use crate::text::{excerpt, is_dangerous, on_one_line};
 use std::fmt;
@@ -147,6 +148,8 @@ impl FromStr for Path {
         let step = |step| match step {
             Typed::Step(step) => Ok(step),
             Typed::Item { key, value } => Err(no_number(text, &format!("{key}={value}"))),
+            Typed::Compared { key, sign, value } => Err(no_number(text, &format!("{key}{}{value}", sign.sign()))),
+            Typed::FromEnd(number) => Err(no_number(text, &format!("-{number}"))),
             Typed::Every | Typed::Anywhere => {
                 let message = format!("the path {text} means several values, and here only one is possible");
                 Err(Problem::new("several-places", message, "name one of them"))
@@ -165,6 +168,14 @@ pub(crate) enum Typed {
         key: String,
         value: String,
     },
+    /// The only list item for which this is true, `[port>80]`.
+    Compared {
+        key: String,
+        sign: Comparison,
+        value: String,
+    },
+    /// An item counted from the end, `[-1]` is the last one.
+    FromEnd(usize),
     /// Every entry of a map or a list, `[*]`.
     Every,
     /// Any number of steps, `[**]`. A key follows.
@@ -178,7 +189,7 @@ fn no_number(path: &str, inside: &str) -> Problem {
         .is_some_and(|number| number.parse::<usize>().is_ok());
     let is_star = !inside.is_empty() && inside.bytes().all(|byte| matches!(byte, b'*' | b' '));
     let hint = if is_from_end {
-        "items count from the first one, which is [0]"
+        "the first item is [0], and the last one is [-1]"
     } else if is_star {
         "[*] is every entry, and [**] is any depth"
     } else if inside.starts_with('+') || inside.ends_with('+') {
@@ -224,6 +235,8 @@ pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
                 "*" => Typed::Every,
                 "**" => Typed::Anywhere,
                 "+" => Typed::Step(Step::NewItem),
+                _ if let Some(number) = number_from_end(inside) => Typed::FromEnd(number),
+                _ if let Some((key, sign, value)) = Comparison::split_number(inside) => compared(key, sign, value),
                 _ => Typed::Step(Step::Index(parse_index(inside).ok_or_else(|| no_number(text, inside))?)),
             });
             rest = after;
@@ -266,6 +279,20 @@ pub(crate) fn read_steps(text: &str) -> Result<Vec<Typed>> {
     }
 }
 
+/// `-1` is the last item. There is no `-0`.
+fn number_from_end(inside: &str) -> Option<usize> {
+    let number = inside.strip_prefix('-').and_then(parse_index)?;
+    (number > 0).then_some(number)
+}
+
+fn compared(key: &str, sign: Comparison, value: &str) -> Typed {
+    Typed::Compared {
+        key: key.trim().to_string(),
+        sign,
+        value: value.trim().to_string(),
+    }
+}
+
 /// Splits `path=value` at the first `=` that is not part of the path, as in `list[name=web].on=a[0]`.
 pub(crate) fn split_value(text: &str) -> Option<(&str, &str)> {
     let mut rest = text;
@@ -286,14 +313,16 @@ pub(crate) fn split_value(text: &str) -> Option<(&str, &str)> {
 
 /// Parses `name=web]` and returns the rest. Both parts may be in double quotes.
 fn read_item(text: &str) -> Option<(Typed, &str)> {
-    let (key, rest) = if text.starts_with('"') {
+    let is_quoted = text.starts_with('"');
+    let (key, sign, rest) = if is_quoted {
         let (key, after) = quoted_key(text)?;
-        (key, after.strip_prefix('=')?)
+        let (sign, rest) = Comparison::sign_at_start(after)?;
+        (key, sign, rest)
     } else {
         let (key, rest) = text.split_once('=')?;
-        (key.to_string(), rest)
+        (key.to_string(), Comparison::Same, rest)
     };
-    if key.is_empty() || !text.starts_with('"') && key.contains([']', '[', '"']) {
+    if key.is_empty() || !is_quoted && key.contains([']', '[', '"']) {
         return None;
     }
     let (value, after) = if rest.starts_with('"') {
@@ -303,7 +332,16 @@ fn read_item(text: &str) -> Option<(Typed, &str)> {
         let (value, after) = rest.split_once(']')?;
         (value.to_string(), after)
     };
-    Some((Typed::Item { key, value }, after))
+    // [click>=] is the text that starts with click>=
+    let (name, sign) = match sign {
+        Comparison::Same if !is_quoted && !value.is_empty() => Comparison::before_equals(&key, &value),
+        sign => (key.as_str(), sign),
+    };
+    let step = match sign {
+        Comparison::Same => Typed::Item { key, value },
+        sign => Some(compared(name, sign, &value)).filter(|_| sign.takes(&value) && !value.is_empty())?,
+    };
+    Some((step, after))
 }
 
 /// Reads the escape after a `\`. Before an unknown letter the `\` is kept.
@@ -476,7 +514,6 @@ mod tests {
             ("a.[0]", "no key after the dot"),
             ("a[0]b", "needs a dot or a bracket at position 5"),
             ("a[x]", "needs a number"),
-            ("a[-1]", "needs a number"),
             ("a[name=web]", "needs a number such as [0] in place of [name=web]"),
             ("a[-1]", "needs a number such as [0] in place of [-1]"),
             ("a[PORT=]", "needs a number such as [0] in place of [PORT=]"),
