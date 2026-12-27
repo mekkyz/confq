@@ -83,6 +83,17 @@ fn walk(versions: [&Version; 3], values: [NodeId; 3], found: &mut [Found; 3], de
             walk(versions, [*own, ours, theirs], found, depth + 1);
         }
     }
+    // the item of the base is one piece too, if one side has another one there
+    let is_replaced = |name: &Name| {
+        [&ours, &theirs]
+            .into_iter()
+            .flatten()
+            .any(|(other, is_replaced)| *is_replaced && other == name)
+    };
+    let base: Names = base
+        .into_iter()
+        .map(|(name, _)| (name.clone(), is_replaced(&name)))
+        .collect();
     for (((found, names), items), value) in found.iter_mut().zip([base, ours, theirs]).zip(&lists).zip(values) {
         let replaced = items.iter().zip(&names).filter(|(_, (_, is_replaced))| *is_replaced);
         found.replaced.extend(replaced.map(|(item, _)| *item));

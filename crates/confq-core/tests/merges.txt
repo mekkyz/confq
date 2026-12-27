@@ -9183,7 +9183,7 @@ steps:
 steps:
   - uses: a@v1
   - run: make test
--> like git: both sides changed steps[1].run (line 3 of the base)
+-> like git: both sides changed steps[1] (line 3 of the base)
 === both add the same key at different places, with other entries in it
 a: 1
 b: 1

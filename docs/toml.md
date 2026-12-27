@@ -1,7 +1,7 @@
 # Change values in TOML and keep the comments
 
 confq also reads and changes TOML files such as `Cargo.toml` and `pyproject.toml`, with the same paths as in YAML. Only the value that you
-name changes. [Some commands](#what-does-not-work-yet), such as `split` and `merge`, do not know TOML yet.
+name changes. [Some commands](#what-does-not-work-yet), such as `split` and `edit`, do not know TOML yet.
 
 <!-- file: Cargo.toml -->
 ```toml
@@ -431,9 +431,9 @@ Before a file is written, the new text is read twice, by confq and by
 
 ## What does not work yet
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `validate`, `diff` and `log` know TOML, and `lsp` in part. All other commands, such as
-  `split` and `edit`, and the interactive view say so and change nothing. But `combine` takes the whole file as a text, and `merge` with
-  three files joins its lines as git does, and says that it could not check them.
+- Only `get`, `paths`, `query`, `set`, `update`, `delete`, `rename`, `sort`, `lint`, `validate`, `diff`, `log` and
+  [`merge`](merge.md#toml-env-and-ini-files) know TOML, and `lsp` in part. All other commands, such as `split` and `edit`, and the interactive
+  view say so and change nothing. But `combine` takes the whole file as a text.
 - Standard input (`-`) has no name, so say what it is with [`--language toml`](formats.md#standard-input). Without it, it is read as YAML,
   and only `diff` reads it like the other file.
 - `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but confq reads only a file that ends with `.toml` as TOML.

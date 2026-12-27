@@ -320,11 +320,13 @@ impl<'text> Version<'text> {
         let mut here = roots
             .filter(|root| self.line_of(self.tree.node(*root).outer_start) <= first)
             .last();
-        while let Some(value) = here {
+        let mut is_piece = false;
+        while let Some(value) = here.filter(|_| !is_piece) {
             let mut entries = self.entries(value).unwrap_or_default().into_iter();
             let around = |entry: &Entry| entry.first <= first && last < entry.last;
             here = entries.rfind(around).map(|entry| {
                 steps.push(entry.name.step(self.tree.node(value).kind));
+                is_piece = self.replaced.contains(&entry.value);
                 entry.value
             });
         }

@@ -3,18 +3,21 @@
 Merge two changed versions of a file.
 
 ```text
-confq merge FILE [--ours PATH]... [--theirs PATH]...
+confq merge [--dry-run]
+confq merge FILE [--ours PATH]... [--theirs PATH]... [--both PATH]...
 confq merge BASE OURS THEIRS [-o FILE]
-confq merge --install [--json] | --uninstall [--global]
+confq merge --install [--json] [--toml] | --uninstall [--global]
 ```
 
-In the middle of a git conflict, give it only the file. confq looks at the entries and takes the changes of both sides, if it can prove that they do not touch each other. Otherwise it names the places where both sides changed the same, and writes nothing until `--ours` `PATH` or `--theirs` `PATH` says what to take for each of them. In a rebase, theirs is your own commit.
+In the middle of a git conflict, give it only the file. confq looks at the entries and takes the changes of both sides, if it can prove that they do not touch each other. Otherwise it names the places where both sides changed the same, and writes nothing until `--ours` `PATH` or `--theirs` `PATH` says what to take for each of them. `--both` `PATH` is for a list to which both sides only added items. In a rebase, theirs is your own commit.
+
+Without a file, it does this for every file with a conflict that it can read, and lists what is open in each of them.
 
 With three files, `BASE` is the version that `OURS` and `THEIRS` come from. The result goes to standard output, with the marks of git (`<<<<<<<`) if a conflict is left. confq also names a place that neither side wrote, such as a key that is there twice. The exit code is 1 then, and if a conflict is left.
 
-In JSON, each entry has to be on a line of its own. The comments stay.
+It reads YAML, JSON, TOML, `.env` and INI, and the comments stay. For a file that a program writes, such as `Cargo.lock`, it names the command that does it again.
 
-`--install` lets git merge `*.yml` and `*.yaml` with confq in this repository, with `--json` also `*.json` and `*.jsonc`, with `--global` in all of yours. Your own rules in `.gitattributes` still count. Every line that changes is shown, and `--uninstall` takes the settings back.
+`--install` lets git merge `*.yml` and `*.yaml` with confq in this repository, with `--json` also `*.json` and `*.jsonc`, with `--toml` also `*.toml`, with `--global` in all of yours. Your own rules in `.gitattributes` still count. Every line that changes is shown, and `--uninstall` takes the settings back.
 
 ## Examples
 
@@ -58,16 +61,17 @@ git show $(git merge-base main cache):a.yml | confq merge - my.yml new.yml
 confq merge --install --global --dry-run
 ```
 
-In the middle of a conflict, git knows the three versions already. The first call names the places that need a side, and the second one
-writes the file:
+In the middle of a conflict, git knows the three versions already. The first call solves all files where nothing is open. The second one
+names the places in one file that need a side, and the third one writes this file:
 
 <!-- not run: needs a repository with a conflict -->
 ```sh
+confq merge
 confq merge compose.yml
 confq merge compose.yml --theirs services.web.image --ours services.db
 ```
 
-An example with its output, and when confq stops, is in [Solve a git conflict in a YAML or JSON file](../merge.md).
+An example with its output, and when confq stops, is in [Solve a git conflict in a YAML, JSON or TOML file](../merge.md).
 
 ## Flags
 
@@ -88,6 +92,12 @@ Take ours where both sides changed `PATH`.
 `--theirs <PATH>`
 
 Take theirs there.
+
+### `--both`
+
+`--both <PATH>`
+
+Take the new items of both for a list.
 
 ### `--format`
 
@@ -112,6 +122,10 @@ Let git merge them alone again.
 ### `--json`
 
 With `--install`, JSON files too.
+
+### `--toml`
+
+With `--install`, TOML files too.
 
 ### `--global`
 

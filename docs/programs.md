@@ -444,8 +444,8 @@ $ confq merge web.yml --dry-run --format json 2> /dev/null || echo "exit code $?
 {
   "written": false,
   "open": [
-    {"file": "web.yml", "path": "image", "what": "value", "base": {"line": 1, "type": "str", "text": "image: nginx:1.27"}, "ours": {"line": 1, "type": "str", "text": "image: nginx:1.28"}, "theirs": {"line": 1, "type": "str", "text": "image: nginx:1.29"}},
-    {"file": "web.yml", "path": "replicas", "what": "value", "base": {"line": 2, "type": "int", "text": "replicas: 1"}, "ours": {"line": 2, "type": "int", "text": "replicas: 3"}, "theirs": null}
+    {"file": "web.yml", "path": "image", "what": "value", "base": {"line": 1, "type": "str", "text": "image: nginx:1.27"}, "ours": {"line": 1, "type": "str", "text": "image: nginx:1.28"}, "theirs": {"line": 1, "type": "str", "text": "image: nginx:1.29"}, "can_take_both": false},
+    {"file": "web.yml", "path": "replicas", "what": "value", "base": {"line": 2, "type": "int", "text": "replicas: 1"}, "ours": {"line": 2, "type": "int", "text": "replicas: 3"}, "theirs": null, "can_take_both": false}
   ],
   "reason": null,
   "changes": []
@@ -468,10 +468,14 @@ $ confq merge web.yml --theirs image --ours replicas --format json 2> /dev/null
 | `written` | true if the file was written |
 | `open` | the places without a side. Give each `path` to `--ours` or `--theirs`, all in one call |
 | `what` | `value`, or `comment` if only the comment of this entry is open |
+| `can_take_both` | true for a list to which both sides only added items, so its `path` can also go to `--both` |
 | `base`, `ours`, `theirs` | the entry in this version, null if it is not there. `line` is the line of its key, `type` as for `get` |
 | `text` | the lines of the entry with the comment above it, only with `--dry-run` |
 | `reason` | null, or why a side for each place is not enough. Then somebody has to repair the marks in the file |
 | `changes` | after the merge, what comes from where: `by` is `ours`, `theirs` or `both` |
+
+Without a name, `confq merge --format json` gives all files with a conflict: an object with the field `files`, and each of them has the
+fields above and its name in `file`.
 
 ## JSON Patch
 
