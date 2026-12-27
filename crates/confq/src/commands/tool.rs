@@ -10,6 +10,7 @@ use crate::output::{keep_notes, keep_output, plural, say, say_note, take_notes, 
 use crate::places::{Choice, Wanted};
 use crate::server::hide_the_words_of_panics;
 use crate::server::message::{Field, parse};
+use crate::writing::until_nobody_disturbs;
 use confq_core::{ReadAs, SetOptions};
 use std::collections::HashSet;
 use std::io::{Read as _, Write as _};
@@ -259,7 +260,7 @@ fn change_all(arguments: Arguments) -> Result<String> {
         has_json: true,
         is_secret: false,
     };
-    change(&call, &file, &request)?;
+    until_nobody_disturbs(|| change(&call, &file, &request))?;
     let text = take_output();
     if text.len() > LARGEST_ANSWER {
         let (count, what) = (

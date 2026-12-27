@@ -1,13 +1,14 @@
 //! Writes files for the commands, stops at Ctrl-C and says what happened.
 
-use crate::failure::{Failure, Result};
-use crate::files::{self, Action, Options, Outcome, Planned};
+use crate::failure::{Answer, Failure, Result};
+use crate::files::{self, Action, CHANGED, Options, Outcome, Planned};
 use crate::input::is_inside;
-use crate::output::{say, say_messages, say_note};
+use crate::output::{drop_messages, has_printed, hold_messages, say, say_messages, say_note, stop_holding};
 use crate::preview::Changes;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 #[cfg(unix)]
 pub(crate) const STOPPING: &[i32] = &[
@@ -28,11 +29,30 @@ pub(crate) fn listen(signals: &[i32]) -> Arc<AtomicBool> {
     flag
 }
 
+/// Does the work of a command, and once more if somebody else changed a file after it was read. Nothing was written then.
+pub(crate) fn until_nobody_disturbs(work: impl Fn() -> Result<Answer>) -> Result<Answer> {
+    let (start, longest) = (Instant::now(), Options::default().wait);
+    hold_messages();
+    let done = loop {
+        match work() {
+            Err(failure) if failure.is_only(CHANGED) && !has_printed() && start.elapsed() < longest => drop_messages(),
+            done => break done,
+        }
+    };
+    stop_holding();
+    done
+}
+
+/// Becomes true with Ctrl-C and stays so, also if the work starts again.
+fn stop() -> &'static AtomicBool {
+    static STOP: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+    STOP.get_or_init(|| listen(STOPPING))
+}
+
 /// Writes all files or none, also after Ctrl-C.
 pub(crate) fn write_all(folder: &Path, planned: Vec<Planned>, options: &Options) -> Result<Outcome> {
-    let stop = listen(STOPPING);
     let options = Options {
-        stop: Some(&stop),
+        stop: Some(stop()),
         ..*options
     };
     let outcome = files::write(folder, planned, &options)?;
@@ -50,9 +70,8 @@ pub(crate) fn write_named(
     made_from: Option<&[u8]>,
     options: &Options,
 ) -> Result<Action> {
-    let stop = listen(STOPPING);
     let options = Options {
-        stop: Some(&stop),
+        stop: Some(stop()),
         ..*options
     };
     let made_from = made_from.map(<[u8]>::to_vec);

@@ -123,6 +123,11 @@ impl Failure {
         self
     }
 
+    /// True if this code of a [`Problem`] is the cause of every message.
+    pub(crate) fn is_only(&self, code: &str) -> bool {
+        self.messages.iter().all(|message| message.cause.code == code) && !self.messages.is_empty()
+    }
+
     pub(crate) fn only_tip(mut self, tip: impl Into<String>) -> Failure {
         if let Some(message) = self.messages.last_mut() {
             message.tips.clear();
@@ -241,13 +246,16 @@ impl From<Problems> for Failure {
             return Failure::new("stopped, nothing was changed").tip("run the command again to write the files");
         }
         let hidden = problems.0.len().saturating_sub(MOST_SHOWN);
+        let first = problems.0.first().map_or("", |problem| problem.code);
+        let has_one_code = problems.0.iter().all(|problem| problem.code == first);
+        let cause = Cause::of(if has_one_code { first } else { "" });
         let mut all = Failure::default();
         for problem in problems.0.into_iter().take(MOST_SHOWN) {
             all.messages.append(&mut Failure::from(problem).messages);
         }
         if hidden > 0 {
-            all.messages
-                .append(&mut Failure::new(format!("and {hidden} more problems")).messages);
+            let more = Failure::new(format!("and {hidden} more problems")).because(cause);
+            all.messages.extend(more.messages);
         }
         all
     }
@@ -308,6 +316,7 @@ mod tests {
             (failure.messages.len(), failure.messages[10].text.as_str()),
             (11, "and 2 more problems")
         );
+        assert!(failure.is_only("x") && !failure.is_only("y") && !Failure::default().is_only("x"));
         let stopped = Failure::from(Problems(vec![Problem::new("stopped", "stopped", "")]));
         assert_eq!(stopped.messages[0].text, "stopped, nothing was changed");
     }

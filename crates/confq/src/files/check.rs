@@ -376,10 +376,13 @@ fn is_link(place: &str) -> Problem {
     Problem::new("link", message, "remove the link or choose another target folder")
 }
 
+/// The code of [`changed`]. The folder is as it was before, so the work can be done again with the new content.
+pub const CHANGED: &str = "changed";
+
 /// Somebody else did something to a file after it was read.
 pub(super) fn changed(place: &str, what: &str) -> Problem {
     Problem::new(
-        "changed",
+        CHANGED,
         format!("{place} was {what} in the meantime"),
         "look at it and run the command again",
     )

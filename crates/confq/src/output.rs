@@ -121,6 +121,7 @@ pub(crate) fn print_bytes(content: &[u8]) -> Result<()> {
         return Ok(());
     }
     HAS_PRINTED.store(true, Ordering::Relaxed);
+    release_messages();
     let mut output = std::io::stdout().lock();
     match output.write_all(content).and_then(|()| output.flush()) {
         Ok(()) => Ok(()),
@@ -143,8 +144,72 @@ pub(crate) fn print_text(text: &str) -> Result<()> {
 
 /// For lines with colours. Anything from a file has to go through `visible` before.
 pub(crate) fn say_line(line: &str) {
+    if let Some(held) = held_messages().as_mut() {
+        held.lines.push(line.to_string());
+        return;
+    }
+    say_line_now(line);
+}
+
+fn say_line_now(line: &str) {
     // without standard error there is nobody to tell
     let _ = writeln!(std::io::stderr().lock(), "{line}");
+}
+
+/// What a command said that perhaps has to start again.
+#[derive(Default)]
+struct Held {
+    lines: Vec<String>,
+    /// How many notes for an answer were there before.
+    notes: usize,
+}
+
+/// `None` if a person sees all messages at once.
+static HELD_MESSAGES: Mutex<Option<Held>> = Mutex::new(None);
+
+fn held_messages() -> MutexGuard<'static, Option<Held>> {
+    HELD_MESSAGES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn count_notes() -> usize {
+    notes_of_answer().as_ref().map_or(0, Vec::len)
+}
+
+/// From now on, nobody sees the messages before [`release_messages`], and [`drop_messages`] takes them back.
+pub(crate) fn hold_messages() {
+    let notes = count_notes();
+    *held_messages() = Some(Held {
+        notes,
+        ..Held::default()
+    });
+}
+
+pub(crate) fn are_messages_held() -> bool {
+    held_messages().is_some()
+}
+
+/// Shows the messages so far, and later ones are held again.
+pub(crate) fn release_messages() {
+    let notes = count_notes();
+    if let Some(held) = held_messages().as_mut() {
+        held.notes = notes;
+        held.lines.drain(..).for_each(|line| say_line_now(&line));
+    }
+}
+
+pub(crate) fn drop_messages() {
+    if let Some(held) = held_messages().as_mut() {
+        held.lines.clear();
+        if let Some(notes) = notes_of_answer().as_mut() {
+            notes.truncate(held.notes);
+        }
+    }
+}
+
+/// Shows the messages so far and holds none any more.
+pub(crate) fn stop_holding() {
+    release_messages();
+    *held_messages() = None;
 }
 
 pub(crate) fn say(text: impl AsRef<str>) {

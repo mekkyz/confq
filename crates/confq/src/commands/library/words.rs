@@ -223,7 +223,7 @@ pub(super) fn error(text: &str, line: Option<usize>, code: &str) -> String {
 /// The code for a script. The pages promise these words, so they stay when a message changes.
 pub(super) fn code(cause: Cause, is_saving: bool) -> &'static str {
     match cause.code {
-        "changed" => "file-changed",
+        "changed" | "created" | "half-changed" | "replaced" => "file-changed",
         _ if is_saving => "not-written",
         _ if cause.is_missing => "missing",
         "broken" | "broken-toml" | "broken-hcl" | "broken-env" | "broken-ini" => "not-valid",

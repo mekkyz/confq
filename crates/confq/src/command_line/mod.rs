@@ -14,6 +14,7 @@ use crate::failure::{Answer, Failure, Result};
 use crate::language;
 use crate::output::{has_printed, print_bytes, say_note};
 use crate::view::Options;
+use crate::writing::until_nobody_disturbs;
 use clap::{Arg, ArgAction, Command};
 use confq_core::program::PROGRAM;
 use std::process::ExitCode;
@@ -74,11 +75,20 @@ pub(crate) fn run_entry(entry: &Entry, arguments: Vec<String>) -> Result<Answer>
     match read_call(entry, arguments)? {
         Some(call) => {
             say_repeated(entry, &call);
-            (entry.run)(&call)
+            if WRITING.contains(&entry.name) {
+                until_nobody_disturbs(|| (entry.run)(&call))
+            } else {
+                (entry.run)(&call)
+            }
         }
         None => help::show(&[entry.name.to_string()]),
     }
 }
+
+/// The commands that work out a change of files again if somebody else was quicker. `edit` keeps what a person has typed.
+const WRITING: [&str; 10] = [
+    "combine", "delete", "lint", "merge", "move", "patch", "rename", "set", "sort", "split",
+];
 
 /// Names a flag that takes one value and got two different ones, because the first one does nothing.
 fn say_repeated(entry: &Entry, call: &Call) {

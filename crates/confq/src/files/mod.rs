@@ -12,6 +12,7 @@ mod stopped;
 #[cfg(test)]
 mod tests;
 
+pub use check::CHANGED;
 pub use name::{folded, is_own};
 pub use stopped::StoppedRuns;
 

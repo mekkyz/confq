@@ -22,5 +22,12 @@ confq only trusts such a file if it wrote it itself. To recognise it, it keeps a
 
 ## Two commands at the same time
 
-If two commands write into the same folder, one of them waits up to 30 seconds for the other, so no change gets lost. But a command for a
-folder and one for a folder below it do not see each other, so run these one after the other.
+If two commands write into the same folder, one of them waits up to 30 seconds for the other. If the other one changed the same file, the
+command reads it again and makes its change in the new text. So 40 calls of `set` for one file at the same time all arrive, and
+[a condition such as `--where`](commands/confq-set.md) counts for the new text too. Only if a file changes again and again for 30 seconds,
+the command stops, says so and writes nothing.
+
+`edit`, the interactive view and the modules for Python and JavaScript do not do that, because a person or a script has seen the old text.
+They write nothing over the change of somebody else.
+
+A command for a folder and one for a folder below it do not see each other, so run these one after the other.

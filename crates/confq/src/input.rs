@@ -6,7 +6,7 @@ use crate::failure::{Cause, Failure, Result};
 use crate::fence;
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
 use crate::language::{is_given_for, is_markdown_name, parse_named, telling_name};
-use crate::output::{say_messages, say_note};
+use crate::output::{are_messages_held, release_messages, say_messages, say_note};
 use crate::search::hides_values;
 use confq_core::lint::lint_in;
 use confq_core::markdown::{Top, top};
@@ -31,6 +31,9 @@ pub(crate) fn shown_name(name: &str) -> &str {
     if name == STANDARD_INPUT { "standard input" } else { name }
 }
 
+/// Standard input can be read only once, but a command perhaps has to start again.
+static KNOWN_INPUT: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
 static STOPPED_RUNS: Mutex<StoppedRuns> = Mutex::new(StoppedRuns::new());
 
 pub(crate) fn read(call: &Call, name: &str) -> Result<Vec<u8>> {
@@ -38,12 +41,19 @@ pub(crate) fn read(call: &Call, name: &str) -> Result<Vec<u8>> {
         note_stopped(name);
         return read_content(Path::new(name)).map_err(|error| explain(call, name, &error));
     }
+    let mut known = KNOWN_INPUT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(content) = known.as_ref() {
+        return Ok(content.clone());
+    }
     check_input(call)?;
     let mut content = Vec::new();
     std::io::stdin()
         .lock()
         .read_to_end(&mut content)
         .map_err(|error| Failure::new(format!("standard input cannot be read: {error}")))?;
+    if are_messages_held() {
+        *known = Some(content.clone());
+    }
     Ok(content)
 }
 
@@ -64,6 +74,8 @@ pub(crate) fn settle(name: &str) -> Result<bool> {
     }
     let notes = stopped_runs().take_back(Path::new(name), &Options::default())?;
     say_messages(&notes);
+    // this has happened, also if the command starts again
+    release_messages();
     Ok(!notes.is_empty())
 }
 
@@ -71,6 +83,7 @@ pub(crate) fn settle(name: &str) -> Result<bool> {
 pub(crate) fn settle_folder(folder: &str) -> Result<()> {
     if unfinished(Path::new(folder)).is_some() {
         say_messages(&repair(Path::new(folder), &Options::default())?);
+        release_messages();
     }
     Ok(())
 }

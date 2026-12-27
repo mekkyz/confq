@@ -81,7 +81,7 @@ impl<'a> Session<'a> {
             }
             if !may_be_gone {
                 let message = format!("the folder {} is replaced again and again", in_folder(path, ""));
-                return Err(Problem::new("changed", message, "find out which program does that"));
+                return Err(Problem::new("replaced", message, "find out which program does that"));
             }
         }
     }
@@ -516,7 +516,7 @@ impl Run<'_> {
     fn created(&self, entry: &Entry) -> Problem {
         let place = in_folder(self.path, &entry.name);
         let message = format!("{place} was created in the meantime, or two names are the same file here");
-        Problem::new("changed", message, "check the names and run the command again")
+        Problem::new("created", message, "check the names and run the command again")
     }
 
     /// Takes everything back after a problem. The result is what could not be restored.
@@ -739,6 +739,7 @@ fn with_rest(mut problem: Problem, rest: Vec<Problem>) -> Problems {
         problem.message.push_str(" (nothing was changed)");
         return problem.into();
     }
+    problem.code = "half-changed";
     let causes: Vec<String> = rest.iter().map(|problem| problem.message.clone()).collect();
     problem.message.push_str(&format!(
         "\nthe old state could not be restored completely: {}\nthe old files are named .confq-*.old, the next run there tries it again",
