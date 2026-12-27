@@ -178,7 +178,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         report.add_unknown(&unknown);
         report.print(!request.is_trial && !changes.is_empty())?;
     } else if request.shows_values() {
-        print_bytes(as_list(&changes, |value| value.line.clone(), with_values).as_bytes())?;
+        print_bytes(as_list_of_changes(&changes).as_bytes())?;
     } else if !changes.is_empty() {
         say_changes(&changes);
     }
@@ -202,7 +202,7 @@ fn check(call: &Call, request: &Request, count: &Count, (word, files): (&str, us
     count.check_images(call, request, word)
 }
 
-fn is_link(file: &FoundFile) -> bool {
+pub(super) fn is_link(file: &FoundFile) -> bool {
     std::fs::symlink_metadata(&file.place).is_ok_and(|found| found.file_type().is_symlink())
 }
 
@@ -368,6 +368,11 @@ fn without_values(value: &ChangedValue) -> String {
     }
 }
 
+/// The list for `--dry-run`, with the values.
+pub(super) fn as_list_of_changes(changes: &[FileChange]) -> String {
+    as_list(changes, |value| value.line.clone(), with_values)
+}
+
 /// The list for `--dry-run` with a `.env` file.
 pub(super) fn names(changes: &[FileChange]) -> String {
     as_list(changes, |value| value.line.clone(), without_values)
@@ -490,13 +495,13 @@ fn summary(changes: &[FileChange], count: &Count, request: &Request, files: usiz
 }
 
 /// Takes back what a stopped run did to these files. True if there was something.
-fn settle_all(files: &[FoundFile]) -> Result<bool> {
+pub(super) fn settle_all(files: &[FoundFile]) -> Result<bool> {
     files
         .iter()
         .try_fold(false, |is_settled, file| Ok(settle(&file.place)? || is_settled))
 }
 
-fn write(folder: &str, changes: &[FileChange], is_list: bool) -> Result<()> {
+pub(super) fn write(folder: &str, changes: &[FileChange], is_list: bool) -> Result<()> {
     // "k8s//a" and "k8s/a" are the same
     let name = |place: &str| -> Result<String> {
         // the names in a list can lead out of the folder and back

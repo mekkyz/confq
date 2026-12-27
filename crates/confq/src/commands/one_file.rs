@@ -1201,7 +1201,7 @@ fn typed_line(wanted: &Wanted) -> String {
     }
 }
 
-fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {
+pub(super) fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {
     let found = tree.find(document, path).ok()?;
     Some((line_in_list(tree, &found), text_of(tree, document, path)))
 }
@@ -1236,7 +1236,7 @@ fn place_of_new_item(after: &Tree, document: usize, path: &Path) -> Path {
     place
 }
 
-fn text_of(tree: &Tree, document: usize, path: &Path) -> String {
+pub(super) fn text_of(tree: &Tree, document: usize, path: &Path) -> String {
     tree.get(document, path).map(|shown| shown.text).unwrap_or_default()
 }
 

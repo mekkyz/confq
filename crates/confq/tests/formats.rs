@@ -275,7 +275,11 @@ fn every_command_that_reads_a_pipe_takes_the_language() {
         vec!["check", "-"],
     ] {
         let ran = toml(&words);
-        ran.expect(2, "", &["standard input: this is TOML, and only get, paths, set"]);
+        ran.expect(
+            2,
+            "",
+            &["standard input: this is TOML, and only get, paths, query, set"],
+        );
     }
     place.write(
         "schema.json",

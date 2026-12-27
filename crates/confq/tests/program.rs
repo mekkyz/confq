@@ -18,6 +18,8 @@ const COMMANDS: &[&str] = &[
     "sort",
     "edit",
     "patch",
+    "query",
+    "update",
     "paths",
     "why",
     "log",
@@ -864,6 +866,7 @@ fn every_example_of_the_help_works() {
             "old/Cargo.toml",
             "dependencies = { log = '1' }\n[package]\nname = 'shop'\n",
         ),
+        (".env", "PORT=80\n"),
         ("home/.config/fish/completions/x", ""),
         ("functions/x", ""),
     ];

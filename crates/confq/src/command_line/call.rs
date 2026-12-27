@@ -295,7 +295,7 @@ impl Call {
 
 /// The words without the values of `set` and of conditions, `None` for a file that shows its values.
 pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<String>> {
-    const FLAGS_WITH_WORD: [&str; 9] = [
+    const FLAGS_WITH_WORD: [&str; 10] = [
         "--where",
         "--or",
         "--without",
@@ -305,6 +305,7 @@ pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<
         "--files-from",
         "--before",
         "--after",
+        "--env",
     ];
     let is_condition = |flag: &str| matches!(flag, "--where" | "--or" | "--without");
     let condition = |typed: &str| {
@@ -329,7 +330,8 @@ pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<
             });
             continue;
         }
-        if has_flags && word.len() > 1 && word.starts_with('-') && !super::numbers::is_value(word) {
+        let is_word = super::numbers::is_value(word) || super::numbers::is_word_of(command, word);
+        if has_flags && word.len() > 1 && word.starts_with('-') && !is_word {
             has_flags = word != "--";
             flag_before = FLAGS_WITH_WORD.contains(&word.as_str()).then_some(word);
             hidden.push(match word.split_once('=') {
@@ -350,6 +352,7 @@ pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<
         hidden.push(match command {
             "set" if (count % 2 == 0) != is_first_a_value => HIDDEN_WORD.into(),
             "set" => pair(word),
+            "query" | "update" if count == 1 => HIDDEN_WORD.into(),
             _ => word.clone(),
         });
     }

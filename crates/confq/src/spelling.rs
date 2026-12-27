@@ -292,14 +292,15 @@ pub(crate) fn as_condition(call: &Call, typed: &str, address: &Address) -> Optio
     ))
 }
 
-const YQ: &str = "https://github.com/mikefarah/yq can do this";
+const EXPRESSION: &str =
+    "an expression can do this, see 'confq query --help', and 'confq update --help' to change a file with one";
 
 pub(crate) fn no_language() -> Failure {
-    Failure::wrong_use(format!("{PROGRAM} has paths, but no language like the one of yq"))
+    Failure::wrong_use("a path cannot calculate, compare or choose")
         .tip(format!(
             "for entries that have a key or a value, or do not, see --where and --without in '{PROGRAM} get --help'"
         ))
-        .tip(YQ)
+        .tip(EXPRESSION)
 }
 
 impl Spelling {

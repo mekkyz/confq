@@ -1,0 +1,1294 @@
+Expressions with the results of jq 1.7. A line with = is one result, as compact JSON.
+
+document {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+10/2|"\(.) \(.*2)"
+= "5 10"
+
+1.10, .b[0], (.e|tonumber)
+= 1.10
+= 3
+= 1.10
+
+del(.b[0,1])
+= {"a":1,"b":[2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+del(.c.x, .a)
+= {"b":[3,1,2],"c":{"y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+del(.b[]|select(.>1))
+= {"a":1,"b":[1],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.z.y.x = 1
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true,"z":{"y":{"x":1}}}
+
+.n[2]=1
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true,"n":[null,null,1]}
+
+.b[-1]=9
+= {"a":1,"b":[3,1,9],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.b[-9]=9
+! error
+
+.b[1:]=["x"]
+= {"a":1,"b":[3,"x"],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.b[1:]|=map(.+1)
+= {"a":1,"b":[3,2,3],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.b[:1]
+= [3]
+
+.b[1.7]
+= 1
+
+.c|to_entries
+= [{"key":"x","value":"héllo"},{"key":"y","value":null}]
+
+.c|with_entries(.key|=ascii_upcase)
+= {"X":"héllo","Y":null}
+
+[{"name":"a","value":1},{"k":"b","v":2},{"key":null,"value":3},{"key":false},{"key":1}]|from_entries
+! error
+
+[paths]
+= [["a"],["b"],["b",0],["b",1],["b",2],["c"],["c","x"],["c","y"],["d"],["d",0],["d",0,"name"],["d",0,"v"],["d",1],["d",1,"name"],["d",1,"v"],["e"],["t"]]
+
+[paths(type=="number")]
+= [["a"],["b",0],["b",1],["b",2],["d",0,"v"],["d",1,"v"]]
+
+[tostream]
+= [[["a"],1],[["b",0],3],[["b",1],1],[["b",2],2],[["b",2]],[["c","x"],"héllo"],[["c","y"],null],[["c","y"]],[["d",0,"name"],"w"],[["d",0,"v"],1.5],[["d",0,"v"]],[["d",1,"name"],"q"],[["d",1,"v"],2],[["d",1,"v"]],[["d",1]],[["e"],"1.10"],[["t"],true],[["t"]]]
+
+fromstream(tostream)
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+[1|truncate_stream({"a":[1,{"b":2}]}|tostream)]
+= [[[0],1],[[1,"b"],2],[[1,"b"]],[[1]]]
+
+.b|sort,min,max,add,length,reverse,first,last,nth(1),any,all,unique
+= [1,2,3]
+= 1
+= 3
+= 6
+= 3
+= [2,1,3]
+= 3
+= 2
+= 1
+= true
+= true
+= [1,2,3]
+
+.d|map(.v)|add
+= 3.5
+
+.d|sort_by(.name),group_by(.v>1.6),min_by(.v),max_by(.v),unique_by(.name)
+= [{"name":"q","v":2},{"name":"w","v":1.5}]
+= [[{"name":"w","v":1.5}],[{"name":"q","v":2}]]
+= {"name":"w","v":1.5}
+= {"name":"q","v":2}
+= [{"name":"q","v":2},{"name":"w","v":1.5}]
+
+.d[]|select(.name=="w").v
+= 1.5
+
+.c.x|[match("l";"g")]
+= [{"offset":2,"length":1,"string":"l","captures":[]},{"offset":3,"length":1,"string":"l","captures":[]}]
+
+.c.x|[match("(?<z>l)(q)?";"g")|.captures]
+= [[{"offset":2,"length":1,"string":"l","name":"z"},{"offset":-1,"length":0,"string":null,"name":null}],[{"offset":3,"length":1,"string":"l","name":"z"},{"offset":-1,"length":0,"string":null,"name":null}]]
+
+"a,b, c"|split(","),split(", *";null),[splits(", *")],[scan("[a-z]")],[scan("([a-z]),")]
+= ["a","b"," c"]
+= ["a","b","c"]
+= ["a","b","c"]
+= ["a","b","c"]
+= [["a"],["b"]]
+
+"foo bar"|capture("(?<a>\\w+) (?<b>\\w+)")
+= {"a":"foo","b":"bar"}
+
+"a\nb"|test("^b"),test("a.b"),test("a.b";"p"),test("a.b";"s"),test("a$"),test("b$")
+= false
+= false
+= true
+= false
+= false
+= true
+
+"abc"|ltrimstr("a"),rtrimstr("c"),ltrimstr(1),startswith("a"),endswith("c")
+= "bc"
+= "ab"
+= "abc"
+= true
+= true
+
+"x"*3,("x"*0)
+= "xxx"
+= ""
+
+"x"*1.5
+= "x"
+
+1,null,"a"|try ascii_downcase catch "err"
+= "err"
+= "err"
+= "a"
+
+[1,[2,[3]]]|flatten,flatten(1),flatten(0)
+= [1,2,3]
+= [1,2,[3]]
+= [1,[2,[3]]]
+
+[]|flatten(1)
+= []
+
+[1,null,"a",true]|join("-")
+= "1--a-true"
+
+[]|join("-")
+= ""
+
+[[1,2],[3]]|transpose
+= [[1,3],[2,null]]
+
+[[1,2],[3,4]]|[combinations]
+= [[1,3],[1,4],[2,3],[2,4]]
+
+[range(5)],[range(2;5)],[range(0;10;3)],[range(5;0;-2)]
+= [0,1,2,3,4]
+= [2,3,4]
+= [0,3,6,9]
+= [5,3,1]
+
+[limit(3;range(10))],[first(range(10))],[last(range(10))],nth(2;range(10))
+= [0,1,2]
+= [0]
+= [9]
+= 2
+
+[limit(0;1,2)]
+= []
+
+[.b[]|if .>1 then "big" elif .==1 then "one" else "no" end]
+= ["big","one","big"]
+
+[recurse]|length
+= 18
+
+[..|numbers]
+= [1,3,1,2,1.5,2]
+
+.b as [$x,$y] | $x+$y
+= 4
+
+.c as {x:$q} | $q
+= "héllo"
+
+. as {b:[$x],$a}|[$x,$a]
+= [3,1]
+
+reduce .b[] as $x (0;.+$x)
+= 6
+
+[foreach .b[] as $x (0;.+$x;[$x,.])]
+= [[3,3],[1,4],[2,6]]
+
+.c.y//"d"
+= "d"
+
+(.zz//empty)//7
+= 7
+
+[.b[]|.>1 and .<3]
+= [false,false,true]
+
+.t|not
+= false
+
+try error("x") catch .
+= "x"
+
+try error({a:1}) catch .a
+= 1
+
+error("x")
+! error
+
+.a.b
+! error
+
+.a[]
+! error
+
+.a[]?
+= nothing
+
+[.b[]|tostring]
+= ["3","1","2"]
+
+.b|tostring,tojson,@json,@text
+= "[3,1,2]"
+= "[3,1,2]"
+= "[3,1,2]"
+= "[3,1,2]"
+
+"[1,2]"|fromjson
+= [1,2]
+
+[1,"a b",null,true]|@csv,@tsv,@sh
+= "1,\"a b\",,true"
+= "1\ta b\t\ttrue"
+= "1 'a b' null true"
+
+"aGk="|@base64d
+= "hi"
+
+"aGk"|@base64d
+= "hi"
+
+@base64 "x\(.a)y"
+= "xMQ==y"
+
+{a:1,"b":2,(.e):3,"q\(.a)":4,@text "z":5}
+= {"a":1,"b":2,"1.10":3,"q1":4,"z":5}
+
+{a,b:.b[0]}
+= {"a":1,"b":3}
+
+{(.d[].name):1}
+= {"w":1}
+= {"q":1}
+
+{a:(1,2)}
+= {"a":1}
+= {"a":2}
+
+.c|has("x"),has("z")
+= true
+= false
+
+.b|has(0),has(5)
+= true
+= false
+
+.b|contains([1]),inside([1,2,3,4])
+= true
+= true
+
+"foobar"|contains("bar")
+= true
+
+{"a":[1,"ab"]}|contains({"a":["b"]})
+= true
+
+.b|index(1),(.[1:]|index(2)),indices([1,2])
+= 1
+= 1
+= [1]
+
+[1,2,1,2]|indices([1,2]),indices(1)
+= [0,2]
+= [0,2]
+
+walk(if type=="number" then .+1 else . end)
+= {"a":2,"b":[4,2,3],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":2.5},{"name":"q","v":3}],"e":"1.10","t":true}
+
+map_values(1)
+= {"a":1,"b":1,"c":1,"d":1,"e":1,"t":1}
+
+.b|map_values(empty)
+= []
+
+.d|=map(select(.v>1.6))
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"q","v":2}],"e":"1.10","t":true}
+
+.d[].v+=1
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":2.5},{"name":"q","v":3}],"e":"1.10","t":true}
+
+.a-=1|.a*=5|.a/=2|.a%=3
+= {"a":0,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.c.y//=5
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":5},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.a//=5
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.a|=.+1
+= {"a":2,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+(.a,.b[0])=7
+= {"a":7,"b":[7,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+(.d[]|select(.name=="w")|.v)=9
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":9},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.b|=sort
+= {"a":1,"b":[1,2,3],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.c+={z:1}
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null,"z":1},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.c*={x:{y:1}}
+= {"a":1,"b":[3,1,2],"c":{"x":{"y":1},"y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+{"a":{"b":1,"c":2}}*{"a":{"b":{"d":3}}}
+= {"a":{"b":{"d":3},"c":2}}
+
+.b-[1]
+= [3,2]
+
+[1,2]+[3]
+= [1,2,3]
+
+{}+{a:1}
+= {"a":1}
+
+null+1
+= 1
+
+"a"+1
+! error
+
+"a,b"/","
+= ["a","b"]
+
+5%3,-5%3,5%-3
+= 2
+= -2
+= 2
+
+5.9%3.1
+= 2
+
+5%0
+! error
+
+1/0
+! error
+
+[.b[]|sqrt|floor]
+= [1,1,1]
+
+pow(2;10),log2,(8|log2),(100|log10),(1|exp)
+! error
+
+1.5|floor,ceil,round,trunc,fabs
+= 1
+= 2
+= 2
+= 1
+= 1.5
+
+-1.5|floor,ceil,round,trunc,fabs,abs
+= -2
+= -1
+= -2
+= -1
+= 1.5
+= 1.5
+
+[1,1.0,1.5]|unique
+= [1,1.5]
+
+[{},[],"a",1,null,true,false]|sort
+= [null,false,true,1,"a",[],{}]
+
+[{"b":1},{"a":2},{"a":1,"b":0}]|sort
+= [{"a":2},{"a":1,"b":0},{"b":1}]
+
+infinite|isinfinite
+= true
+
+splits("a")
+! error
+
+[.b[]|{x:.}]
+= [{"x":3},{"x":1},{"x":2}]
+
+.b[]|=empty
+= {"a":1,"b":[],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.b|=empty
+= {"a":1,"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+del(.)
+= null
+
+del(..)
+= null
+
+del(.b[0:2])
+= {"a":1,"b":[2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+delpaths([["b",0],["b",2]])
+= {"a":1,"b":[1],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+getpath(["c","x"]),getpath(["q","r"])
+= "héllo"
+= null
+
+setpath(["c","x"];1)
+= {"a":1,"b":[3,1,2],"c":{"x":1,"y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+setpath([];1)
+= 1
+
+path(..)
+= []
+= ["a"]
+= ["b"]
+= ["b",0]
+= ["b",1]
+= ["b",2]
+= ["c"]
+= ["c","x"]
+= ["c","y"]
+= ["d"]
+= ["d",0]
+= ["d",0,"name"]
+= ["d",0,"v"]
+= ["d",1]
+= ["d",1,"name"]
+= ["d",1,"v"]
+= ["e"]
+= ["t"]
+
+path(.b[0:1])
+= ["b",{"start":0,"end":1}]
+
+[path(.d[]|select(.v>1.6))]
+= [["d",1]]
+
+pick(.c.x)
+= {"c":{"x":"héllo"}}
+
+pick(.b[1])
+= {"b":[null,1]}
+
+[.b[]|IN(1,2)]
+= [false,true,true]
+
+IN(.b[];1)
+= true
+
+INDEX(.d[];.name)
+= {"w":{"name":"w","v":1.5},"q":{"name":"q","v":2}}
+
+[.d|INDEX(.name)|keys]
+= [["q","w"]]
+
+any(.b[];.>2),all(.b[];.>2)
+= true
+= false
+
+isempty(empty),isempty(1)
+= true
+= false
+
+[limit(5;repeat("a";.))]
+! error
+
+[.a|while(.<100;.*2)],(.a|until(.>100;.*2))
+= [1,2,4,8,16,32,64]
+= 128
+
+def f(x):x*2;f(.a)
+= 2
+
+def f($x;$y):$x+$y;f(1;2)
+= 3
+
+def fac:if .<=1 then 1 else .*(.-1|fac) end;5|fac
+= 120
+
+label $out|foreach .b[] as $x (0;.+$x;if .>3 then .,break $out else . end)
+= 3
+= 4
+
+"2015-03-05T23:51:47Z"|fromdate
+= 1425599507
+
+1425599507|todate
+= "2015-03-05T23:51:47Z"
+
+1425599507.5|todate
+= "2015-03-05T23:51:47Z"
+
+"1 2"|tonumber
+! error
+
+"0x10"|tonumber
+! error
+
+"007"|tonumber
+= 7
+
+"-5"|tonumber
+= -5
+
+"1e3"|tonumber
+= 1e3
+
+.b|bsearch(1),bsearch(7)
+= 1
+= -4
+
+[1,2,3]|bsearch(2),bsearch(0),bsearch(4)
+= 1
+= -1
+= -4
+
+"abc"|.[1:]
+= "bc"
+
+"abc"|.[0]
+! error
+
+.c["x"],.c.["x"],.["c"].x,."c"."x"
+= "héllo"
+= "héllo"
+= "héllo"
+= "héllo"
+
+.d.name
+! error
+
+.b.["a"]?
+= nothing
+
+..
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+= 1
+= [3,1,2]
+= 3
+= 1
+= 2
+= {"x":"héllo","y":null}
+= "héllo"
+= null
+= [{"name":"w","v":1.5},{"name":"q","v":2}]
+= {"name":"w","v":1.5}
+= "w"
+= 1.5
+= {"name":"q","v":2}
+= "q"
+= 2
+= "1.10"
+= true
+
+[.[]?]
+= [1,[3,1,2],{"x":"héllo","y":null},[{"name":"w","v":1.5},{"name":"q","v":2}],"1.10",true]
+
+.. |= .
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.b[1]|=empty
+= {"a":1,"b":[3,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.d[0]|=(.v,.name)
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[1.5,{"name":"q","v":2}],"e":"1.10","t":true}
+
+.a=(1,2)
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+= {"a":2,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.a|=(1,2)
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.b[]+=(1,2)
+= {"a":1,"b":[4,2,3],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+= {"a":1,"b":[5,3,4],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+(.x,.y)|=1
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true,"x":1,"y":1}
+
+first(.b[])=9
+= {"a":1,"b":[9,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+limit(1;.b[])=9
+= {"a":1,"b":[9,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+(.b|first)=9
+= {"a":1,"b":[9,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+(.b|last)=9
+= {"a":1,"b":[3,1,9],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+getpath(["c","x"])=2
+= {"a":1,"b":[3,1,2],"c":{"x":2,"y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+(if .a==1 then .b else .c end)=1
+= {"a":1,"b":1,"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+(.zz//.a)=5
+= {"a":5,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.b[1:][0]=5
+= {"a":1,"b":[3,5,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.b[.a]=5
+= {"a":1,"b":[3,5,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+.["b"][0]
+= 3
+
+.b|.[length-1]
+= 2
+
+[splits("x")]
+! error
+
+@uri "a=\("é &")"
+= "a=%C3%A9%20%26"
+
+"é"|ascii_downcase,@json,explode
+= "é"
+= "\"é\""
+= [233]
+
+"a\tb"|@tsv
+! error
+
+ltrimstr("x")
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+tojson|fromjson==.
+= false
+
+[.b|.[]|select(.>1)]|length
+= 2
+
+error(null)
+! error
+
+try error(null) catch .
+= null
+
+error
+! error
+
+.b|implode
+= "\u0003\u0001\u0002"
+
+keys,(.b|keys),(.c|keys_unsorted)
+= ["a","b","c","d","e","t"]
+= [0,1,2]
+= ["x","y"]
+
+length,(null|length),(-3|length)
+= 6
+= 0
+= 3
+
+true|length
+! error
+
+[true,false]|any,all
+= true
+= false
+
+{}|.a.b.c
+= null
+
+{}|.a[0].b=1
+= {"a":[{"b":1}]}
+
+{}|.["a","b"]=1
+= {"a":1,"b":1}
+
+[3,2]|.[0]as$x|$x
+= 3
+
+if empty then 1 else 2 end
+= nothing
+
+if .a then 1 end
+= 1
+
+[.[]|numbers,strings]
+= [1,"1.10"]
+
+splits
+! error
+
+.a as $x|[$x,$x+1]
+= [1,2]
+
+. as [$a]|$a
+! error
+
+"x" as $x|"y" as $y|$x+$y
+= "xy"
+
+reduce empty as $x(0;1)
+= 0
+
+[.b[]as$x|$x*2]
+= [6,2,4]
+
+.b|to_entries|map("\(.key)=\(.value)")|join(",")
+= "0=3,1=1,2=2"
+
+have_literal_numbers
+! error
+
+ascii
+! error
+
+@base32
+! error
+
+ltrimstr("a";"b")
+! error
+
+getpath(1)
+! error
+
+{"a":1}|has(1)
+! error
+
+{"a":1}|.[0]
+! error
+
+[1]|.["a"]
+! error
+
+[1]|.a=1
+! error
+
+{"a":1}|.[0]=1
+! error
+
+1|.a=1
+! error
+
+"x"|.a=1
+! error
+
+[1,2,3]|.[1:]=5
+! error
+
+[1]|.[1:2]=["a","b"]
+= [1,"a","b"]
+
+null|.[1:2]=["a"]
+= ["a"]
+
+"abc"|.[0:1]="z"
+! error
+
+[[1,2],[1]]|sort,min,max
+= [[1],[1,2]]
+= [1]
+= [1,2]
+
+[1,2]|combinations
+! error
+
+tojson
+= "{\"a\":1,\"b\":[3,1,2],\"c\":{\"x\":\"héllo\",\"y\":null},\"d\":[{\"name\":\"w\",\"v\":1.5},{\"name\":\"q\",\"v\":2}],\"e\":\"1.10\",\"t\":true}"
+
+[1e1000]
+= [1e1000]
+
+100000000000000000000
+= 100000000000000000000
+
+[9007199254740993]
+= [9007199254740993]
+
+1e3,1E-5,0.00001,1.0,-0,0.10
+= 1e3
+= 1E-5
+= 0.00001
+= 1.0
+= 0
+= 0.10
+
+3.0*1
+= 3
+
+1e17+0,1e18+0,1e19+0
+= 1e17
+= 1e18
+= 1e19
+
+[1,2]|.[0]+=1
+= [2,2]
+
+splits(1)
+! error
+
+.b|any(.>2),all(.>0)
+= true
+= true
+
+[.b[]|[.]|implode]
+= ["\u0003","\u0001","\u0002"]
+
+significand
+! error
+
+gsub("a";"b";"c")
+! error
+
+"aXbxc"|ascii_downcase|gsub("x";"")|.
+= "abc"
+
+"test"|gsub("t";"T";"g"),sub("(?<x>t)";"1\(.x)","2")
+= "TesT"
+= "1test"
+= "2est"
+
+"aaa"|sub("a";"b","c")
+= "baa"
+= "caa"
+
+"ab"|[match("";"g").offset]
+= [0,1,2]
+
+"ab"|[match("";"gn").offset]
+= []
+
+"xyz"|sub("y";.+"!")
+! error
+
+"abab"|gsub("(?<x>a)(?<y>b)";"\(.y)\(.x)")
+= "baba"
+
+"a.b"|split(".")
+= ["a","b"]
+
+""|split(",")
+= []
+
+"a"|split("")
+= ["a"]
+
+"abc"|split("")
+= ["a","b","c"]
+
+tojson|test("[[:digit:]]")
+= true
+
+[.b[]|tojson]|join("")
+= "312"
+
+map(.)|length
+= 6
+
+[.d[]|to_entries[]|.value]
+= ["w",1.5,"q",2]
+
+{"a":[{"b":1},{"b":2}]}|[.a[].b]|add/length
+= 1.5
+
+.d|map({(.name):.v})|add
+= {"w":1.5,"q":2}
+
+[.d[]|"\(.name)=\(.v)"]
+= ["w=1.5","q=2"]
+
+.c|del(.x)
+= {"y":null}
+
+.d|del(.[0].v)
+= [{"name":"w"},{"name":"q","v":2}]
+
+.b|del(.[-1])
+= [3,1]
+
+.b|del(.[5])
+= [3,1,2]
+
+del(.q.r)
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+
+del(.a.r)
+! error
+
+to_entries|map(select(.value|type=="number"))|from_entries
+= {"a":1}
+
+@json "v=\(.b)"
+= "v=[3,1,2]"
+
+@sh "echo \(.c.x)"
+= "echo 'héllo'"
+
+@csv "\([1,"a"])"
+= "1,\"a\""
+
+getpath(["a","b"])
+! error
+
+ascii(65)
+! error
+
+[65]|implode
+= "A"
+
+finites
+= nothing
+
+splits("a";"g";"x")
+! error
+
+.b|min_by(-.),max_by(-.)
+= 3
+= 1
+
+[]|min,max,add,first,last
+= null
+= null
+= null
+= null
+= null
+
+{}|add,length,keys
+= null
+= 0
+= []
+
+.b|.[1:]|.[0]
+= 1
+
+try (1/0) catch "z"
+= "z"
+
+[1,[2]]|getpath([1,0])
+= 2
+
+.b as [$h] | {h:$h}
+= {"h":3}
+
+[.[]|scalars]
+= [1,"1.10",true]
+
+"abc" | [.[1:2], .[-1:], .[:-1]]
+= ["b","c","ab"]
+
+.a < "x", .b > .a, null < false, [] < {}, {} == {}
+= true
+= true
+= true
+= true
+= true
+
+1 == 1.0, "a" == "a"
+= true
+= true
+
+[1,2,3] | IN(.[]; 2, 5)
+= true
+
+ltrimstr("x") , ("x"|ltrimstr("x"))
+= {"a":1,"b":[3,1,2],"c":{"x":"héllo","y":null},"d":[{"name":"w","v":1.5},{"name":"q","v":2}],"e":"1.10","t":true}
+= ""
+
+{"a":1,"b":2} | with_entries(select(.value>1))
+= {"b":2}
+
+{"a":1} | map_values(.+1, 5)
+= {"a":2}
+
+[1,2] | map_values(.+1, 5)
+= [2,3]
+
+[1,2] | map(.,.)
+= [1,1,2,2]
+
+input_filename|type
+= "string"
+
+document {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+.q[]? = 1
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+(.q|select(.x)|.y) = 1
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+(.q|select(.x==null)|.y) = 1
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x","q":{"y":1}}
+
+.q.r |= empty
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+.q |= empty
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+.q |= .
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x","q":null}
+
+.q = null
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x","q":null}
+
+first(.l[]) = 1
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[1,[3,4]],"s":"x"}
+
+(.l|last) = 1
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],1],"s":"x"}
+
+limit(1;.a.b[]) = 9
+= {"a":{"b":[9,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+(.a.b[]|select(type=="number")) |= empty
+= {"a":{"b":[{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+.l[][0] |= empty
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[2],[4]],"s":"x"}
+
+.l[0][0:1] |= empty
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[2],[3,4]],"s":"x"}
+
+.a.b[1:] |= map(1)
+= {"a":{"b":[1,1,1,1]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+.a.b[1:][0] = 7
+= {"a":{"b":[1,7,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+(.a.b,.l) |= length
+= {"a":{"b":4},"n":null,"l":2,"s":"x"}
+
+.. = 1
+! error
+
+(..|numbers) += 1
+= {"a":{"b":[2,3,4,{"c":null}]},"n":null,"l":[[2,3],[4,5]],"s":"x"}
+
+.l[] += [.s]
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2,"x"],[3,4,"x"]],"s":"x"}
+
+.s += (1|tostring)
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x1"}
+
+.s //= 1
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+.zz.y //= (1,2)
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x","zz":{"y":1}}
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x","zz":{"y":2}}
+
+.a.b[5] = 1
+= {"a":{"b":[1,2,3,{"c":null},null,1]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+.a.b[-5] = 1
+! error
+
+(try .a catch .) = 1
+= {"a":1,"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+(if .s=="x" then .a else .l end) = 1
+= {"a":1,"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+(.zz // .s) = 1
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":1}
+
+getpath(["a","b",0]) = 5
+= {"a":{"b":[5,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+.a["b"][0] |= (. as $x | $x+1)
+= {"a":{"b":[2,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+.a.b[.a.b[0]] = 5
+= {"a":{"b":[1,5,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+.a |= (.b[0] = 9 | .z = 1)
+= {"a":{"b":[9,2,3,{"c":null}],"z":1},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+.s |= error("no")
+! error
+
+(.a|to_entries) = 1
+! error
+
+.l |= (.[0] |= (.[1] = 5))
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,5],[3,4]],"s":"x"}
+
+"\(.s |= "q")"
+= "{\"a\":{\"b\":[1,2,3,{\"c\":null}]},\"n\":null,\"l\":[[1,2],[3,4]],\"s\":\"q\"}"
+
+[.l[] |= .[0]]
+= [{"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[1,3],"s":"x"}]
+
+{a: (.a |= 1)}
+= {"a":{"a":1,"n":null,"l":[[1,2],[3,4]],"s":"x"}}
+
+def f(p): p |= 3; f(.s)
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":3}
+
+reduce range(3) as $i (.; .l[0] += [$i])
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2,0,1,2],[3,4]],"s":"x"}
+
+.a.b |= map_values(.)
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+map_values(empty)
+= {}
+
+. |= 5
+= 5
+
+.[] = 1
+= {"a":1,"n":1,"l":1,"s":1}
+
+.[]? = 1
+= {"a":1,"n":1,"l":1,"s":1}
+
+.s[0] = 1
+! error
+
+.s.x = 1
+! error
+
+.s.x? = 1
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+to_entries[0].key = 1
+! error
+
+.l[1:][] |= .[0]
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],3],"s":"x"}
+
+label $f | .s |= (1, break $f)
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":1}
+
+paths |= 1
+! error
+
+.a.b[] |= (.c? // .)
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+. as {$s} | .n = $s
+= {"a":{"b":[1,2,3,{"c":null}]},"n":"x","l":[[1,2],[3,4]],"s":"x"}
+
+(.a.b[0],.a.b[1]) = (5,6)
+= {"a":{"b":[5,5,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+= {"a":{"b":[6,6,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+.l |= del(.[0])
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[3,4]],"s":"x"}
+
+del(first(.l[]))
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[3,4]],"s":"x"}
+
+del(.. | select(. == 1))
+= {"a":{"b":[2,3,{"c":null}]},"n":null,"l":[[2],[3,4]],"s":"x"}
+
+del(.zz.y[0].x)
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]],"s":"x"}
+
+del(.s.x)
+! error
+
+del(.a.b[0].x)
+! error
+
+to_entries |= 1
+! error
+
+document {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.q.r)
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.a.b[0,2])
+= {"a":{"b":[2,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.a.b[1:])
+= {"a":{"b":[1]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.a.b[3].c)
+= {"a":{"b":[1,2,3,{}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.n)
+= {"a":{"b":[1,2,3,{"c":null}]},"l":[[1,2],[3,4]]}
+
+del(.n.x)
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.l[][0])
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[2],[4]]}
+
+del(.a,.a.b)
+= {"n":null,"l":[[1,2],[3,4]]}
+
+del(..|select(.==1))
+= {"a":{"b":[2,3,{"c":null}]},"n":null,"l":[[2],[3,4]]}
+
+del(.a.b[9])
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.a.b[-1])
+= {"a":{"b":[1,2,3]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.a.b[-9])
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.a.x)
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.a.b.x)
+! error
+
+delpaths([[]])
+= null
+
+delpaths([])
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.l[0],.l[1][1])
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[3]]}
+
+del(.a.b[0:1],.a.b[2])
+= {"a":{"b":[2,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.[])
+= {}
+
+del(.a|.b)
+= {"a":{},"n":null,"l":[[1,2],[3,4]]}
+
+to_entries|del(.[0].key)
+= [{"value":{"b":[1,2,3,{"c":null}]}},{"key":"n","value":null},{"key":"l","value":[[1,2],[3,4]]}]
+
+del(.a.b[]|numbers)
+= {"a":{"b":[{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.a["b"][1])
+= {"a":{"b":[1,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(1)
+! error
+
+delpaths(1)
+! error
+
+delpaths([1])
+! error
+
+del(.l[0:1][0])
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[3,4]]}
+
+del(.a.b[-1],.a.b[3])
+= {"a":{"b":[1,2,3]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.a.b[1:][1:2])
+= {"a":{"b":[1,2,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.l[0:1][])
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[3,4]]}
+
+del(.l[1:][0][0])
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[4]]}
+
+del(.n[1:2])
+= {"a":{"b":[1,2,3,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
+
+del(.a.b[0,-4,1])
+= {"a":{"b":[3,{"c":null}]},"n":null,"l":[[1,2],[3,4]]}
