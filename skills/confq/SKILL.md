@@ -1,7 +1,7 @@
 ---
 name: confq
 license: MIT
-description: Reads and changes values in YAML, JSON, TOML, HCL, .env and INI files with the command line program confq, so that comments and all other lines stay as they are. Use it to look up, set, add, delete or rename values in compose.yml, Kubernetes files, Helm values, workflows, package.json, Cargo.toml, pyproject.toml, main.tf, .env, setup.cfg or the YAML at the top of Markdown files, in one file or a whole folder, to find out who changed a value, and to repair a file that does not load. Not for new files or the text of comments.
+description: Reads and changes values in YAML, JSON, TOML, HCL, .env and INI files with the command line program confq, so that comments and all other lines stay as they are. Use it to look up, set, add, delete, rename, comment or switch off values in compose.yml, Kubernetes files, Helm values, workflows, package.json, Cargo.toml, pyproject.toml, main.tf, .env, setup.cfg or the YAML at the top of Markdown files, in one file or a whole folder, to find out who changed a value, and to repair a file that does not load. Not for new files.
 ---
 
 # confq
@@ -10,7 +10,7 @@ Change values with `confq`, not with sed, a script or by writing the file again.
 `paths` shows where a value is, and each command says what it changed. If `confq version` finds no program, ask before you install it, such
 as with `npm install --global @confq/cli`.
 
-Edit the file as usual, without confq, for a new file, for the text of a comment, and where confq stops because of `{{ }}` in a template.
+Edit the file as usual, without confq, for a new file, for a comment that belongs to no value, and where confq stops because of `{{ }}` in a template.
 
 ```sh
 confq paths compose.yml                              # every value with its path
@@ -27,6 +27,9 @@ confq delete compose.yml services.cache              # a note names other places
 confq delete compose.yml 'services.web.depends_on[*]' --where 'services.web.depends_on[*]=db'   # an item by its value
 confq delete compose.yml services.web.depends_on services.web.tty --if-exists   # exit code 0 also if one is gone
 confq rename compose.yml services.db data            # with the same note
+confq comment compose.yml services.web.image 'not newer than 1.29'   # beside the value and without the #, --above writes it above
+confq comment compose.yml services.db --off          # turns it into comment lines, --on turns it back
+confq set ci.yml 'jobs.test.steps[1].uses' actions/checkout@11bd719 --comment v4.2.2   # a value with its comment
 confq sort compose.yml '' --deep                     # the keys of all maps
 confq set .env DB_PASSWORD --stdin < password.txt    # a password that no output shows
 confq diff old.yml new.yml                           # only what is different in meaning

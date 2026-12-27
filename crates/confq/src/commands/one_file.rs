@@ -4,6 +4,7 @@ use super::changes::{
     After, ChangedValue, Changing, Deleted, Form, Request, Work, already_there, check_value, close_key, leave_out,
     say_typed_break, there_is,
 };
+use super::comment_changes::ChangedComment;
 use super::get::LeftOut;
 use super::image_map::{ImageMap, MapFit};
 use super::image_tag::{self, NewTag};
@@ -438,7 +439,7 @@ impl Changing<'_> {
         let mut editor = Editor::new(self.tree).map_err(in_file)?;
         let mut values = Vec::new();
         let (mut is_meant, mut deleted) = (false, Deleted::default());
-        let mut sorted = Vec::new();
+        let (mut sorted, mut off) = (Vec::new(), Vec::new());
         for (number, work) in self.request.steps.iter().enumerate() {
             let is_set = work.is_set();
             let added = self.add_items(work, &mut editor)?;
@@ -449,8 +450,32 @@ impl Changing<'_> {
             let text = editor.text().to_string();
             let again = (number > 0 && is_set || !added.is_empty()).then(|| self.tree.read_again(&text));
             let mut seen = Seen::default();
+            if let Work::On { wanted, step } = work
+                && !work.has_star()
+                && !self.is_one_of_several
+                && !self.request.choice.has_conditions()
+            {
+                let found = self.places_around(wanted, step.as_ref())?;
+                values.extend(self.switch_on(wanted, step.as_ref(), &found, &mut editor)?);
+                is_meant = true;
+                continue;
+            }
             let found = self.find(number, work, again.as_ref(), &editor, &mut seen, count)?;
             is_meant |= seen.has_target || seen.lacking > 0;
+            if let Work::On { wanted, step } = work {
+                values.extend(self.switch_on(wanted, step.as_ref(), &found, &mut editor)?);
+                continue;
+            }
+            if let Work::Comment { wanted, place, change } = work {
+                let done = self.comment(wanted, &found, (*place, change), &mut editor)?;
+                count.same += found.len() - done.len();
+                values.extend(done);
+                continue;
+            }
+            if let Work::Off { .. } = work {
+                off.extend(found);
+                continue;
+            }
             if let Work::Tag { tag, .. } = work {
                 values.extend(self.set_tag(tag, work, found, &mut editor, count)?);
                 continue;
@@ -504,6 +529,7 @@ impl Changing<'_> {
                         new: None,
                         name: None,
                         to: None,
+                        comment: None,
                     });
                 }
             }
@@ -511,6 +537,7 @@ impl Changing<'_> {
         editor.keep_aliases();
         count.other_files += usize::from(!is_meant);
         self.sort(&sorted, &mut editor)?;
+        values.extend(self.switch_off(&off, &mut editor)?);
         if values.is_empty() && editor.text() == self.tree.text() {
             if !self.is_one_of_several {
                 count.notes = editor.finish().map_err(in_file)?.notes;
@@ -520,6 +547,7 @@ impl Changing<'_> {
         let has_star = self.request.has_star();
         deleted.delete(&mut editor, self.tree, has_star).map_err(in_file)?;
         let mut after = editor.finish().map_err(in_file)?;
+        self.leave_out_notes(&mut after.notes);
         values.extend(self.new_orders(&after.changes));
         let written = self.tree.read_again(&after.text);
         // a place such as `users[+].name` is not found again
@@ -580,6 +608,7 @@ impl Changing<'_> {
             new: None,
             name: None,
             to: None,
+            comment: None,
         };
         found.into_iter().map(value).collect()
     }
@@ -631,6 +660,7 @@ impl Changing<'_> {
             new: None,
             name: Some(name.to_string()),
             to: Some(renamed(place)),
+            comment: None,
         };
         Ok(found.iter().filter(is_new).map(value).collect())
     }
@@ -660,6 +690,7 @@ impl Changing<'_> {
             new: None,
             name: None,
             to: Some(new),
+            comment: None,
         };
         Ok(changed.map(value).collect())
     }
@@ -959,6 +990,7 @@ impl Changing<'_> {
         say_typed_break(self.source, now, &places, value, options);
         if let Some(slot) = self.request.rules.slot.as_ref().filter(|_| added.is_empty()) {
             let added = self.set_at((now, slot), work, places, value, options, editor)?;
+            self.comment_beside(&added, editor)?;
             return Ok(added_values(now, added, editor));
         }
         let others = self.set_over_merge_keys((now, work), places.clone(), value, options, editor)?;
@@ -977,7 +1009,17 @@ impl Changing<'_> {
                 _ => failure,
             }
         })?;
-        Ok(changed_values(now, places, editor, count))
+        self.comment_beside(&places, editor)?;
+        let mut changed = changed_values(now, places, editor, count);
+        for value in changed
+            .iter_mut()
+            .filter(|value| value.old.is_some() && value.old == value.new)
+        {
+            let has_comment = self.request.rules.comment.is_some();
+            // only the comment is another one
+            value.comment = has_comment.then_some(ChangedComment::Text(Some(String::new()), Some(String::new())));
+        }
+        Ok(changed)
     }
 
     pub(super) fn look_at_conditions(&self, count: &mut Count) -> Result<()> {
@@ -1128,6 +1170,7 @@ fn added_values(now: &Tree, places: Vec<(usize, Path)>, editor: &Editor) -> Vec<
             path,
             name: None,
             to: None,
+            comment: None,
         }
     };
     places.into_iter().map(value).collect()
@@ -1161,6 +1204,7 @@ fn changed_values(now: &Tree, places: Vec<(usize, Path)>, editor: &Editor, count
             place,
             name: None,
             to: None,
+            comment: None,
         });
     }
     values
@@ -1201,13 +1245,13 @@ fn typed_line(wanted: &Wanted) -> String {
     }
 }
 
-fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {
+pub(super) fn old_value(tree: &Tree, document: usize, path: &Path) -> Option<(String, String)> {
     let found = tree.find(document, path).ok()?;
     Some((line_in_list(tree, &found), text_of(tree, document, path)))
 }
 
 /// The place of a new item is only known after it is there.
-fn new_path(after: &Tree, document: usize, path: &Path) -> Path {
+pub(super) fn new_path(after: &Tree, document: usize, path: &Path) -> Path {
     let Some((list, Step::NewItem)) = path.split_last() else {
         return path.clone();
     };

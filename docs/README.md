@@ -18,6 +18,7 @@ New here? Start with the [first steps](first-steps.md), or try it in the [playgr
 - [Split a Kubernetes manifest](documents.md): one file holds many objects with `---` between them
 - [Include one YAML file in another](include.md): your program reads only one file, or has its own word for it
 - [Change a value and keep the comments](changing-values.md): one line should change, one key at every service, a name or the order
+- [Change the comments](comments.md): a script should write why a value is as it is, or switch an entry off for a while
 - [Change values in TOML](toml.md): the same for `Cargo.toml` or `pyproject.toml`
 - [Change a value in .env and show no password](env.md): `sed` breaks on a `/`, and the output of a command ends in a log
 - [Change a value in an INI file](ini.md): the same for `app.ini`, `setup.cfg`, `.npmrc` and `.gitmodules`

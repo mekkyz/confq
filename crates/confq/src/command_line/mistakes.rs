@@ -60,6 +60,7 @@ fn with_dashes(failure: Failure, entry: &Entry, word: &str) -> Failure {
     let what = match entry.name {
         "set" => "value",
         "rename" => "new key",
+        "comment" => "text",
         _ => return failure,
     };
     failure.tip(format!("if {word} is the {what}, put -- in front of it"))

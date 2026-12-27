@@ -30,6 +30,7 @@ In TOML files, [some commands do not work yet](../toml.md#what-does-not-work-yet
 - [get](confq-get.md): print values
 - [set](confq-set.md): change or add values
 - [delete](confq-delete.md): remove entries
+- [comment](confq-comment.md): show and change comments
 - [rename](confq-rename.md): give a key another name
 - [move](confq-move.md): move an entry to another map
 - [sort](confq-sort.md): put keys or items in order

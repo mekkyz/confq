@@ -48,6 +48,8 @@ note: app.ini: cache.size is a new key
 dry run, nothing was written (3 lines added, 8 stay exactly as they are)
 ```
 
+[`comment`](comments.md) writes a comment above a key or a section, and switches it off and on.
+
 `delete` and `rename` take a key or a whole section. A comment directly above it goes with it:
 
 ```console

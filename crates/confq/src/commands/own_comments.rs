@@ -84,7 +84,7 @@ pub(super) fn warnings<'p>(tree: &Tree, places: impl IntoIterator<Item = (usize,
 pub(super) fn warnings_of(tree: &Tree, changed: &Changed) -> Vec<OwnComment> {
     let mut after = None;
     let is_other = |change: &&Change| {
-        if warnings(tree, [(change.document, &change.path)]).is_empty() {
+        if change.action == Action::Comment || warnings(tree, [(change.document, &change.path)]).is_empty() {
             return false;
         }
         let after = after.get_or_insert_with(|| tree.read_again(&changed.text));

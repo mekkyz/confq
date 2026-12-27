@@ -13,6 +13,7 @@ const COMMANDS: &[&str] = &[
     "get",
     "set",
     "delete",
+    "comment",
     "rename",
     "move",
     "sort",
@@ -851,7 +852,7 @@ fn every_example_of_the_help_works() {
         ("other.yml", SHOP),
         (
             "k8s.yml",
-            "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, namespace: shop}\nspec: {replicas: 1, paused: no, containers: [{image: ghcr.io/shop/web:2.0}]}\n\
+            "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web, namespace: shop}\nspec:\n  replicas: 1\n  paused: no\n  containers: [{image: ghcr.io/shop/web:2.0}]\n\
              ---\napiVersion: v1\nkind: Service\nmetadata: {name: web, labels: {app: web}}\n",
         ),
         (

@@ -10,6 +10,7 @@ The name of a file says what it is: `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndj
 |---|---|---|---|---|---|---|
 | `get`, `paths`, `set`, `delete` | yes | yes | yes | yes | yes | yes |
 | `set` with a whole map as JSON | yes | yes | yes | yes | no | no |
+| `comment --above`, `comment --off` | yes | no | yes | yes | yes | yes |
 | `diff`, `log`, `lint`, `validate` | yes | yes | yes | yes | yes | yes |
 | `rename` | yes | yes | yes | no | yes | yes |
 | `sort` | yes | yes | yes | no | no | no |
@@ -23,6 +24,8 @@ The name of a file says what it is: `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndj
 A command that cannot work in a file says so and changes nothing. The exit code is 2 then.
 
 - `merge` with three files joins the lines of the other formats as git does, and does not look at their values.
+- [`comment`](comments.md#what-works-in-which-file) writes into a `.json` file only if its program reads comments, or if there are some
+  already. Without `--above` it stops in `.env` and INI files.
 - `combine` always writes YAML. A file in another format becomes a text in it, with all its lines, also the ones with passwords.
 - In Terraform, other files use the name of a block or a variable. `rename` would not change it there, so it stops.
 - In a `.env` file, a line can use the ones above it, as in `URL=http://$HOST`. So `sort` stops.

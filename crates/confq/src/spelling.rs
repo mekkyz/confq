@@ -273,7 +273,7 @@ pub(crate) fn instead_of(call: &Call, typed: &str, right: &Address) -> String {
 
 /// The command for `services[image=nginx].ports` if `services` is a map.
 pub(crate) fn as_condition(call: &Call, typed: &str, address: &Address) -> Option<String> {
-    let takes_conditions = matches!(call.name(), "get" | "paths" | "set" | "delete");
+    let takes_conditions = matches!(call.name(), "get" | "paths" | "set" | "delete" | "comment");
     let (path, condition) = address.for_entries_of_map().filter(|_| takes_conditions)?;
     let has_other_paths = match call.name() {
         "set" => call.values("words").len() > 2,

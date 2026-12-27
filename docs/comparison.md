@@ -160,8 +160,8 @@ dasel -i json --root '$this["include"][0] = "index.d.ts-new"' < tsconfig.json > 
 
 confq knows YAML, JSON, TOML, HCL, `.env` and INI, and no XML or CSV. It converts nothing, except that `get --format json` prints a value of
 a file as JSON. `--where` can ask if a value is there, if it is a certain one, and if a number is larger or smaller, but confq cannot
-calculate or put maps together. It has no command for comments either, so you change them in an editor. For all of that,
-take one of these:
+calculate or put maps together. [Its command for comments](comments.md) writes and removes them, but has no language to choose them by their
+text. For all of that, take one of these:
 
 - **yq**: conditions, regular expressions, calculating, sorting, merging, and converting between YAML, JSON, XML, TOML, CSV and more. It is
   also older and much more widely used. Once yq has written a file, the next change hardly touches other lines. So if everybody in a project

@@ -2,6 +2,7 @@
 
 use super::additions::can_be_gone;
 use super::again::Again;
+use super::comment_changes::ChangedComment;
 use super::generated::{is_generated, say_generated};
 use super::image_tag::NewTag;
 use super::json_changes::Report;
@@ -22,9 +23,9 @@ use crate::writing::{save, save_unseen};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::{from_other_tools, paths, slip, typing_mistake};
 use confq_core::{
-    Action, Address, Change, Changed, Editor, Kind, Language, NodeId, Note, OwnComment, Path, Problem, ReadAs,
-    SetOptions, Settings, Slot, SortOptions, Step, Style, Tree, delete_order, is_go_action, is_helm_action,
-    is_package_in_toml, is_text_with_lines, json, parse, shown_action, still_named,
+    Action, Address, Change, Changed, CommentChange, CommentPlace, Editor, Kind, Language, NodeId, Note, OwnComment,
+    Path, Problem, ReadAs, SetOptions, Settings, Slot, SortOptions, Step, Style, Tree, delete_order, is_go_action,
+    is_helm_action, is_package_in_toml, is_text_with_lines, json, parse, shown_action, still_named,
 };
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -100,6 +101,22 @@ pub(super) enum Work {
         wanted: Wanted,
         to: Address,
     },
+    Comment {
+        wanted: Wanted,
+        place: CommentPlace,
+        change: CommentChange,
+    },
+    /// Turns the entry into comment lines.
+    Off {
+        wanted: Wanted,
+    },
+    /// Turns the comment lines with an entry back into it.
+    On {
+        /// The map or the list around it, or the line of the comment.
+        wanted: Wanted,
+        /// Its key or its number, `None` for a line.
+        step: Option<Step>,
+    },
 }
 
 impl Work {
@@ -109,8 +126,20 @@ impl Work {
         | Work::Delete { wanted }
         | Work::Rename { wanted, .. }
         | Work::Sort { wanted, .. }
-        | Work::Move { wanted, .. }) = self;
+        | Work::Move { wanted, .. }
+        | Work::Comment { wanted, .. }
+        | Work::Off { wanted }
+        | Work::On { wanted, .. }) = self;
         wanted
+    }
+
+    /// What the summary counts.
+    pub(super) fn noun(&self) -> &'static str {
+        match self {
+            Work::Comment { .. } => "comment",
+            Work::Off { .. } | Work::On { .. } => "place",
+            _ => "value",
+        }
     }
 
     /// The other ones never add a value.
@@ -160,6 +189,8 @@ pub(super) struct Rules {
     /// Sort all maps in the ones that are named.
     pub(super) is_deep: bool,
     pub(super) slot: Option<WantedSlot>,
+    /// The new comment beside each value that is set.
+    pub(super) comment: Option<CommentChange>,
 }
 
 impl Rules {
@@ -223,7 +254,10 @@ impl Request {
             | Work::Delete { wanted }
             | Work::Rename { wanted, .. }
             | Work::Sort { wanted, .. }
-            | Work::Move { wanted, .. }) = work;
+            | Work::Move { wanted, .. }
+            | Work::Comment { wanted, .. }
+            | Work::Off { wanted }
+            | Work::On { wanted, .. }) = work;
             if wanted.address() == Some(path) {
                 *wanted = Wanted::Path {
                     typed: other.to_string(),
@@ -303,6 +337,7 @@ pub(super) struct ChangedValue {
     pub(super) name: Option<String>,
     /// The new path of a renamed or moved entry.
     pub(super) to: Option<Path>,
+    pub(super) comment: Option<ChangedComment>,
 }
 
 impl ChangedValue {
@@ -566,7 +601,7 @@ impl Changing<'_> {
         let in_file = |problem: Problem| Failure::from(problem).in_file(source.shown_name());
         let mut editor = Editor::new(tree).map_err(in_file)?;
         let mut deleted = Deleted::default();
-        let mut sorted = Vec::new();
+        let (mut sorted, mut off) = (Vec::new(), Vec::new());
         for (number, step) in request.steps.iter().enumerate() {
             match step {
                 Work::Set { wanted, value, .. } => {
@@ -587,13 +622,15 @@ impl Changing<'_> {
                     }
                     say_typed_break(source, now, &found, value, options);
                     if let Some(slot) = request.rules.slot.as_ref().filter(|_| added.is_empty()) {
-                        self.set_at((now, slot), step, found, value, options, &mut editor)?;
+                        let new = self.set_at((now, slot), step, found, value, options, &mut editor)?;
+                        self.comment_beside(&new, &mut editor)?;
                         continue;
                     }
-                    let found = self.set_over_merge_keys((now, step), found, value, options, &mut editor)?;
-                    let result = editor.set_in_documents(&found, value, options).map(drop);
-                    result.map_err(|place| self.cannot_set(now, step, &found, place))?;
+                    let others = self.set_over_merge_keys((now, step), found.clone(), value, options, &mut editor)?;
+                    let result = editor.set_in_documents(&others, value, options).map(drop);
+                    result.map_err(|place| self.cannot_set(now, step, &others, place))?;
                     self.check_items(step, &added, &editor)?;
+                    self.comment_beside(&found, &mut editor)?;
                 }
                 // a new tag goes through `prepare`
                 Work::Tag { .. } => {}
@@ -621,12 +658,25 @@ impl Changing<'_> {
                     let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
                     sorted.extend(self.with_deeper(found));
                 }
+                Work::Comment { wanted, place, change } => {
+                    let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
+                    self.comment(wanted, &found, (*place, change), &mut editor)?;
+                }
+                Work::Off { wanted } => {
+                    off.extend(request.choice.several(call, source, (tree, tree), wanted, false)?)
+                }
+                Work::On { wanted, step } => {
+                    let found = self.places_around(wanted, step.as_ref())?;
+                    self.switch_on(wanted, step.as_ref(), &found, &mut editor)?;
+                }
             }
         }
         self.sort(&sorted, &mut editor)?;
+        self.switch_off(&off, &mut editor)?;
         deleted.delete(&mut editor, tree, request.has_star()).map_err(in_file)?;
         editor.keep_aliases();
         let mut changed = editor.finish().map_err(in_file)?;
+        self.leave_out_notes(&mut changed.notes);
         let elsewhere = changed
             .changes
             .iter()
@@ -706,7 +756,7 @@ impl Changing<'_> {
     }
 
     /// Names the document if several of them would change.
-    fn explained(
+    pub(super) fn explained(
         &self,
         wanted: &Wanted,
         places: &[(usize, Path)],

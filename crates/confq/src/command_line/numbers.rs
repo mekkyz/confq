@@ -10,7 +10,7 @@ pub(super) fn protect(command: &str, arguments: &[String]) -> Vec<String> {
         .position(|argument| argument == "--")
         .unwrap_or(arguments.len());
     let mark = |(place, argument): (usize, &String)| {
-        let is_marked = is_line_of_input(argument) || command == "set" && is_value(argument);
+        let is_marked = is_line_of_input(argument) || matches!(command, "set" | "comment") && is_value(argument);
         if place < end && is_marked {
             marked(argument)
         } else {
