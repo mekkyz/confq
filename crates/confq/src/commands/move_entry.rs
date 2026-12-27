@@ -2,7 +2,7 @@
 
 use super::changes::{Request, Rules, Work, change};
 use super::json_changes::wants_json_of_changes;
-use super::{Entry, Group, check, dry_run, json_format, language, yaml_file};
+use super::{Entry, Group, check, dry_run, files_from, json_format, language, yaml_file};
 use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
@@ -56,7 +56,8 @@ fn define(command: Command) -> Command {
                 .help("The entry to move, and its new place"),
         )
         .arg(dry_run("Show the changed lines, write nothing"))
-        .arg(check());
+        .arg(check())
+        .arg(files_from());
     Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()))
 }
 

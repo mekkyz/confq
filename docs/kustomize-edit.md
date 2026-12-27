@@ -63,20 +63,23 @@ In a folder, confq looks at files that end with `.yml` or `.yaml`. If one of you
 
 ## The image is not in the list yet
 
-`kustomize edit` adds it then, and confq stops, because the name could also be a typo:
+`kustomize edit` adds it then. confq stops without `--create`, because the name could also be a typo:
 
 ```console
 $ confq set --text overlays/prod/kustomization.yaml 'images[name=ghcr.io/shop/log].newTag' 2.0 || echo "exit code $?"
 error: overlays/prod/kustomization.yaml: there is nothing at images[name=ghcr.io/shop/log]: the items have the name "ghcr.io/shop/web", "ghcr.io/shop/db" (line 6)
+
+  tip: confq set --text overlays/prod/kustomization.yaml 'images[name=ghcr.io/shop/log].newTag' 2.0 --create adds it
 exit code 2
-$ confq set overlays/prod/kustomization.yaml 'images[+]' '{name: ghcr.io/shop/log, newTag: "2.0"}'
-changed overlays/prod/kustomization.yaml (2 lines added, 10 stay exactly as they are)
+$ confq set --text overlays/prod/kustomization.yaml 'images[name=ghcr.io/shop/log].newTag' 2.0 --create
+note: overlays/prod/kustomization.yaml: images[2].newTag is a new key
+changed overlays/prod/kustomization.yaml (3 lines added, 10 stay exactly as they are)
 $ confq set overlays/dev/kustomization.yaml images '[{name: ghcr.io/shop/web, newTag: "1.11"}]'
 note: overlays/dev/kustomization.yaml: images is a new key
 changed overlays/dev/kustomization.yaml (1 line added, 2 stay exactly as they are)
 ```
 
-`[+]` is a new item at the end of the list. The last line is for a file without `images:`.
+The new item is the last one of the list. The last line does the same for a file without `images:`.
 
 ## Other changes
 
@@ -94,7 +97,7 @@ confq set FILE 'replicas[name=web].count' 3
 confq set FILE namespace shop
 ```
 
-A path with a name in brackets needs an item with this name. If it is missing, confq stops with exit code 2, and Kustomize adds it. When
+If no item has the name in the brackets, confq stops with exit code 2, and `--create` adds it, as Kustomize does. When
 you set a digest, Kustomize also removes the tag: `confq delete FILE 'images[name=web].newTag'`. With `:*`, as in the first one, it keeps
 the tag and removes a digest: `confq delete FILE 'images[name=web].digest'`.
 

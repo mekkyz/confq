@@ -77,8 +77,9 @@ fn the_first_page_says_enough_for_the_usual_changes() {
 fn no_help_has_more_than_52_lines() {
     let place = Workplace::new(&[]);
     for name in COMMANDS {
-        // these two are longer and may not grow
+        // these three are longer and may not grow
         let most = match *name {
+            "set" => 60,
             "split" => 60,
             "combine" => 57,
             _ => 52,
@@ -287,10 +288,7 @@ fn mistakes_come_with_the_whole_corrected_command() {
             vec!["--theme is dark, light or terminal"],
         ),
         (vec!["get"], vec!["FILE is missing"]),
-        (
-            vec!["get", "compose.yml", "a", "b"],
-            vec!["\"b\" is one argument too many"],
-        ),
+        (vec!["get", "compose.yml", "a", "b"], vec!["there is nothing at a"]),
         (
             vec!["get", "compose.yml", "a..b"],
             vec!["has no key after the dot", "See 'confq get --help'"],

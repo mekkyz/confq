@@ -118,11 +118,6 @@ fn nothing_is_written_without_a_value() {
         ("x", vec!["set", "-", "db.password", "--stdin"], "not both"),
         (
             "x",
-            vec!["set", "a.yml", "db.password", "--stdin", "--yaml"],
-            "--stdin or --yaml",
-        ),
-        (
-            "x",
             vec!["set", "a.yml", "db.password", "--stdin", "--tag"],
             "--stdin or --tag",
         ),

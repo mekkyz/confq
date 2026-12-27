@@ -36,10 +36,14 @@ call](#commands-that-only-read), are below.
 |---|---|
 | list every value with its path | `confq paths compose.yml`, and `--depth 2` for an outline |
 | read a value | `confq get compose.yml services.web.image`, and `--comments` for the comments there |
+| read several values, one on each line | `confq get compose.yml services.web.image services.web.tty --default false` |
+| read a value as JSON | `confq get compose.yml services.web --format data` |
 | change or add values, all of them or none | `confq set compose.yml services.web.image nginx:1.29 services.web.tty true` |
 | add a key and the map around it, which is missing too | `confq set compose.yml services.cache.image redis:7 --create` |
 | add an item at the end of a list | `confq set compose.yml 'services.web.ports[+]' 8443:443` |
-| put an item in front of another one | `echo '[{op: add, path: /services/web/ports/0, value: "81:81"}]' \| confq patch compose.yml -` |
+| add it only if it is not there yet | `confq set compose.yml 'services.web.ports[+]' 8443:443 --if-missing`, and `delete --if-exists` the other way round |
+| put an item in front of another one | `confq set compose.yml 'services.web.ports[+]' 81:81 --before 'services.web.ports[0]'` |
+| see in a pipeline if something would change | `confq set compose.yml services.web.tty true --check`, with exit code 1 if so |
 | write a script over several lines | `confq set ci.yml 'jobs.test.steps[0].run' --stdin < test.sh`, or the lines as VALUE with `--text` |
 | change an item such as `PORT=80` | `confq set compose.yml 'services.web.environment[PORT=]' PORT=8000` |
 | remove an entry with its comments | `confq delete compose.yml services.db`, a note says where its name still is, such as in `depends_on` |
@@ -64,6 +68,9 @@ several lines keeps all of them, but if one could be a map, such as `echo: x`, o
 | one object of a file | `confq set k8s/shop.yml spec.replicas 3 --document Deployment/web`, and `confq delete k8s/shop.yml --document Service/web --whole` removes one |
 | only what is still the old value | `confq set ci.yml '[**].uses' actions/checkout@v5 --where '[**].uses=actions/checkout@v4'` |
 | only where a key is missing | `confq set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create` |
+| only files with a certain change | `git diff --name-only -- '*.yml' \| confq set --files-from - version 2` |
+| where a number is too small | `confq set k8s spec.replicas 3 --where 'spec.replicas<3'` |
+| one of two kinds | `confq set k8s spec.replicas 3 --where kind=Deployment --or kind=StatefulSet` |
 | the tag of images | `confq set k8s '[**].image' 'ghcr.io/shop/*:2.0' --tag` |
 
 `[*]` is every entry, `[**]` any depth, and `containers[name=web]` the item with this name. You can copy each path that `paths` prints, in
@@ -99,7 +106,7 @@ $ confq set compose.yml services.db.image postgres:18
 changed compose.yml (1 line changed, 8 stay exactly as they are)
 ```
 
-The exit code is 0 if all is right, also if it was right before, 1 for a finding or a difference, and 2 for an error. After an error nothing
+The exit code is 0 if all is right, also if it was right before, 1 for a finding or a difference, also with `--check`, and 2 for an error. After an error nothing
 was written, also in a folder. `lint` gives 1 as long as it finds something, also after a repair.
 
 Values are on standard output, messages on standard error, and only `confq edit` asks something. `--format json` gives each change with its

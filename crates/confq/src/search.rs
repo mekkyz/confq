@@ -3,6 +3,7 @@
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Failure, Result};
 use crate::fence;
+use crate::file_list::{list_in, names};
 use crate::files::is_own;
 use crate::input::{ONLY_BY_PATTERN, explain, explain_folder};
 use crate::language::telling_name;
@@ -62,6 +63,13 @@ pub(crate) fn settings_for(word: &str) -> Option<Settings> {
 
 /// True if no message repeats a value of these files.
 pub(crate) fn hides_values(word: &str) -> bool {
+    if let Some(list) = list_in(word) {
+        return names(list).unwrap_or_default().iter().any(|name| hides_values(name));
+    }
+    let others = alternatives(word);
+    if others.len() > 1 && others.iter().any(|name| hides_values(name)) {
+        return true;
+    }
     settings_for(word).is_some_and(Settings::has_passwords)
 }
 
@@ -70,7 +78,51 @@ fn is_json_name(name: &str) -> bool {
 }
 
 pub(crate) fn is_pattern(text: &str) -> bool {
-    text.contains(['*', '?', '['])
+    text.contains(['*', '?', '[']) || alternatives(text).len() > 1
+}
+
+/// `a.yml` and `b.yml` for `{a,b}.yml`, as a shell writes them out. Only the text itself without such a part.
+fn alternatives(text: &str) -> Vec<String> {
+    const MOST: usize = 1000;
+    let mut done = Vec::new();
+    let mut open = vec![text.to_string()];
+    while let Some(text) = open.pop() {
+        let Some((start, parts, end)) = first_choice(&text) else {
+            done.push(text);
+            continue;
+        };
+        // the last one is taken first
+        open.extend(parts.iter().rev().map(|part| format!("{start}{part}{end}")));
+        if open.len() + done.len() > MOST {
+            return Vec::new();
+        }
+    }
+    done
+}
+
+/// The text in front of the first `{a,b}`, its parts, and the text behind it.
+fn first_choice(text: &str) -> Option<(&str, Vec<&str>, &str)> {
+    text.match_indices('{').find_map(|(start, _)| {
+        let inside = text.get(start + 1..)?;
+        let (mut depth, mut from, mut parts) = (0_usize, 0, Vec::new());
+        for (at, letter) in inside.char_indices() {
+            match letter {
+                '{' => depth += 1,
+                '}' if depth > 0 => depth -= 1,
+                ',' if depth == 0 => {
+                    parts.push(inside.get(from..at)?);
+                    from = at + 1;
+                }
+                '}' => {
+                    parts.push(inside.get(from..at)?);
+                    let is_choice = parts.len() > 1;
+                    return is_choice.then_some((text.get(..start)?, parts, inside.get(at + 1..)?));
+                }
+                _ => {}
+            }
+        }
+        None
+    })
 }
 
 /// Not for a file or a folder with such a name.
@@ -278,20 +330,63 @@ impl<'call> Search<'call> {
     }
 
     fn add_word(&mut self, word: &str) {
+        if let Some(list) = list_in(word) {
+            match names(list) {
+                Ok(names) => names.iter().for_each(|name| self.add_place(name, true)),
+                Err(failure) => self.failures.push(failure),
+            }
+            return;
+        }
         if !is_pattern(word) || fs::metadata(word).is_ok() {
             if !self.is_excluded(word) {
                 self.add_place(word, true);
             }
             return;
         }
+        let others = alternatives(word);
+        if others.len() > 1 && self.matches(word).is_empty() {
+            self.add_alternatives(word, &others);
+            return;
+        }
+        self.add_pattern(word);
+    }
+
+    /// As in a shell, a name without a star has to be there.
+    fn add_alternatives(&mut self, word: &str, others: &[String]) {
+        let (found, failures) = (self.found.len(), self.failures.len());
+        for other in others {
+            if !is_pattern(other) || fs::metadata(other).is_ok() {
+                if !self.is_excluded(other) {
+                    self.add_place(other, true);
+                }
+                continue;
+            }
+            let failures = self.failures.len();
+            self.add_pattern(other);
+            // another one can fit
+            self.failures.retain({
+                let mut number = 0;
+                move |failure| {
+                    number += 1;
+                    number <= failures || !is_without_match(failure)
+                }
+            });
+        }
+        if self.found.len() == found && self.failures.len() == failures && !self.has_excluded {
+            self.failures.push(no_match(word));
+        }
+        let mut known = HashSet::new();
+        self.found.retain(|file| known.insert(file.place.clone()));
+    }
+
+    fn add_pattern(&mut self, word: &str) {
         self.is_for_json = self.has_only_yaml && is_json_name(word);
         self.skips_installed = (self.is_for_json || self.has_markdown || is_toml_name(word))
             && !word.split(BETWEEN_FOLDERS).any(|part| part == INSTALLED);
         let failures = self.failures.len();
         let places = self.matches(word);
         if places.is_empty() && self.failures.len() == failures && !self.has_excluded {
-            let failure = Failure::new(format!("no file matches the pattern {}", on_one_line(word)));
-            self.failures.push(failure.tip(other_pattern(word)));
+            self.failures.push(no_match(word));
         }
         self.has_toml = is_toml_name(word);
         self.has_hcl = Hcl::of_name(word).is_some();
@@ -521,6 +616,19 @@ impl<'call> Search<'call> {
     }
 }
 
+const NO_MATCH: &str = "no file matches the pattern ";
+
+fn no_match(word: &str) -> Failure {
+    Failure::new(format!("{NO_MATCH}{}", on_one_line(word))).tip(other_pattern(word))
+}
+
+fn is_without_match(failure: &Failure) -> bool {
+    failure
+        .messages
+        .iter()
+        .all(|message| message.text.starts_with(NO_MATCH))
+}
+
 fn or_here(folder: &str) -> &str {
     if folder.is_empty() { "." } else { folder }
 }
@@ -646,7 +754,9 @@ pub(crate) fn stored_name(place: &str) -> String {
 /// The folder in front of the first `*`, `?` or `[`.
 pub(crate) fn fixed_folder(pattern: &str) -> String {
     let parts: Vec<&str> = pattern.split(BETWEEN_FOLDERS).collect();
-    let fixed: Vec<&str> = parts.iter().copied().take_while(|part| !is_pattern(part)).collect();
+    let has_choice = alternatives(pattern).len() > 1;
+    let is_fixed = |part: &&str| !is_pattern(part) && !(has_choice && part.contains('{'));
+    let fixed: Vec<&str> = parts.iter().copied().take_while(is_fixed).collect();
     let fixed = if fixed.len() == parts.len() {
         fixed.get(..fixed.len() - 1).unwrap_or_default()
     } else {
@@ -783,6 +893,23 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_is_written_out_as_in_a_shell() {
+        for (pattern, expected) in [
+            ("{a,b}.yml", "a.yml b.yml"),
+            ("k/{a,b}/{c,d}.yml", "k/a/c.yml k/a/d.yml k/b/c.yml k/b/d.yml"),
+            ("{a,b{c,d}}", "a bc bd"),
+            ("a{,b}", "a ab"),
+            ("{a}/{b,c", "{a}/{b,c"),
+            ("{{x}}/{a,b}", "{{x}}/a {{x}}/b"),
+            ("a", "a"),
+        ] {
+            assert_eq!(alternatives(pattern).join(" "), expected, "{pattern}");
+        }
+        assert!(alternatives(&"{a,b}".repeat(100)).is_empty(), "this ends quickly");
+        assert!(is_pattern("{a,b}.yml") && !is_pattern("{{ name }}.yml"));
+    }
+
+    #[test]
     fn stored_names_never_lead_out() {
         for (place, expected) in [
             ("a.yml", "a.yml"),
@@ -805,6 +932,9 @@ mod tests {
             ("/*.yml", "/"),
             ("a/b/c.yml", "a/b"),
             ("a/[b]/c.yml", "a"),
+            ("a/{b,c}/d.yml", "a"),
+            ("a/{b/c,d}/e.yml", "a"),
+            ("a/{b}/c.yml", "a/{b}"),
         ] {
             assert_eq!(fixed_folder(pattern), expected, "{pattern}");
         }

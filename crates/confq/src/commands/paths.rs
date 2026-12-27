@@ -3,7 +3,7 @@
 use super::json_values::{Entries, answer_as_json, without_pointer};
 use super::own_comments::Hidden;
 use super::questions::{Answered, Answers, Question};
-use super::{Entry, Group, json_format, language, option, path_word, switch, wants_json, yaml_files};
+use super::{Entry, Group, files_from, json_format, language, option, path_word, switch, wants_json, yaml_files};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::Source;
@@ -68,7 +68,12 @@ fn define(command: Command) -> Command {
         "Show the comments at a value as the last column,\nalso for a map or a list that has some",
     );
     let command = command.arg(yaml_files()).arg(path).arg(depth).arg(comments);
-    Choice::flags_for_questions(command.arg(json_format("How to show the values")).arg(language()))
+    Choice::flags_for_questions(
+        command
+            .arg(json_format("How to show the values"))
+            .arg(language())
+            .arg(files_from()),
+    )
 }
 
 fn run(call: &Call) -> Result<Answer> {

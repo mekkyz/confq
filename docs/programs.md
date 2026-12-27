@@ -8,17 +8,21 @@ for most changes are on [one page](scripts-and-agents.md), whole workflows in [G
 | Code | Meaning |
 |---|---|
 | 0 | fine. For `get`, `paths`, `delete`, `rename` and `sort` also if `[*]` or `[**]` finds nothing, as long as the keys in front of it are there |
-| 1 | a difference, a finding, a failed test of a patch, or a file from `confq merge` that somebody has to look at |
+| 1 | a difference, a finding, something that would change with `--check`, a failed test of a patch, or a file from `confq merge` that somebody has to look at |
 | 2 | wrong use or an error, nothing was written |
 
 So `confq delete . 'services[*].container_name'` can run twice, unless a key that is left looks like the deleted one, such as `https_proxy`
-for `http_proxy`, or comes from a merge key. Without a star, `delete` gives 2 the second time, and so does a patch with `remove` or `move`.
+for `http_proxy`, or comes from a merge key. Without a star, `delete` gives 2 the second time, and 0 only with `--if-exists`. A patch
+with `remove` or `move` gives 2 too.
 `rename` and `move` give 0 with a note if the entry has its new name or place already and the old one is gone.
 
 `set` ends with 2 if it finds nothing to change, but not if everything is right already. So a script can ask if the old value is still
 there, as in `confq set k8s spec.replicas 3 --where spec.replicas=1`. The second time this gives 2, and the error says that `spec.replicas`
 has the new value already. A key that is most likely a typo, such as `iamge`, gives 2. If only a letter at its end is missing or too many,
 `set` just has a note, and so does `delete` with a star. `get` and `paths` also give 0 if nothing fits `--where`.
+
+With `--check`, `set`, `delete`, `rename`, `move`, `sort` and `patch` write nothing and give 1 if something would change, and 0 if all is
+right already. An error is still 2. A list says where, but shows no values, because the log of a build server is often public.
 
 `confq merge` with three files always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
 wrote, and a line on standard error says which. Use the result only if the code is 0.
@@ -184,6 +188,8 @@ confq get k8s '[**].image' --format json | jq -r '.[] | "\(.file) \(.data)"'    
 | `{{ name }}` | the text | the text |
 | `var.name` in a `.tf` file | `"var.name"` | `"${var.name}"` |
 | `backend "s3" { }` in a `.tf` file | null | `[{}]`, a list also for a single block |
+
+`get --format data` prints only `data`, one line for each value. A script that needs no places can read it with `json.loads` line by line.
 
 For a version, take `value`, because many programs make 1.1 of the number 1.10. `confq why` shows what programs with YAML 1.1 read. If a
 map or a list has tags such as `!Ref` in it, `data` is without them, and a note says so.

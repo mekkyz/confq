@@ -56,4 +56,4 @@ For VS Code and PowerShell see [Edit one part in your editor](../changing-values
 
 `--document <NUMBER|NAME>`
 
-One of several documents: a number, or a name such as `Deployment/web`.
+One of several documents, 2 or `Deployment/web`.

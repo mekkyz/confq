@@ -2,7 +2,7 @@
 
 use super::changes::{Request, Rules, Work, change};
 use super::json_changes::wants_json_of_changes;
-use super::{Entry, Group, check, dry_run, json_format, language, switch, yaml_file};
+use super::{Entry, Group, check, dry_run, files_from, json_format, language, switch, yaml_file};
 use crate::command_line::{Call, completion};
 use crate::failure::{Answer, Failure, Result};
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
@@ -16,28 +16,27 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Sort the keys of a map or the items of a list",
     text: "
 Each entry moves with its lines and its comments, and not one character in them
-changes. Only the map or the list at PATH is sorted, not the ones inside of it.
-'' is the whole file, and 'services[*]' is every service. FILE can be a folder or
-a pattern in quotes, then all files change or none.
+changes. Only the map or the list at PATH is sorted, and with --deep all maps
+inside of it too. '' is the whole file, 'services[*]' is every service. FILE can
+be a folder or a pattern in quotes, then all files change or none.
 
 The order is the one of the characters, as in yamllint: capital letters come
 first, and web10 comes before web2. Numbers have the order of numbers.
 
-A list of maps needs --by, the key that decides, such as name. A list of single
-values is only sorted with --values, because its order can have a meaning, as in
-'command: [serve, --port, \"80\"]'. '[**].labels' leaves out lists without a flag.
+A list of maps needs --by, the key that decides. A list of single values needs
+--values, because its order can have a meaning, as in 'command: [serve, -v]'.
 
 Some lines stay where they are, and a note says so: a comment that stands alone,
 a comment above several entries, which is their heading, the comment at the top
 or at the end, and a merge key (<<). Nothing goes past them. An entry with an
 anchor stays above the ones that use it. In TOML, a blank line is a border too.
 
---where and --without choose documents. If they start with the same [*] as PATH,
-they choose entries. FILE:LINE is the map or the list that starts on this line.",
+--where and --without choose documents or entries. FILE:LINE is the map or the
+list that starts on this line.",
     usage: "FILE PATH... [OPTIONS]\nFILE:LINE [OPTIONS]",
     examples: "
   confq sort compose.yml services --dry-run
-  confq sort compose.yml ''   # the keys of the whole file
+  confq sort compose.yml '' --deep --check   # exit code 1 if a map is not sorted
   confq sort compose.yml 'services[*]'   # the keys of every service
   confq sort compose.yml services.web.ports --values
   confq sort k8s '[**].containers' --by name   # in all files of k8s
@@ -60,7 +59,7 @@ fn define(command: Command) -> Command {
             Arg::new("by")
                 .long("by")
                 .value_name("KEY")
-                .help("Sort a list of maps by this key, such as name\nor metadata.name"),
+                .help("Sort a list of maps by this key, such as name"),
         )
         .arg(
             Arg::new("values")
@@ -70,7 +69,8 @@ fn define(command: Command) -> Command {
         )
         .arg(switch("deep", "Also sort the maps inside, at any depth"))
         .arg(dry_run("Show the changed lines, write nothing"))
-        .arg(check());
+        .arg(check())
+        .arg(files_from());
     Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()))
 }
 

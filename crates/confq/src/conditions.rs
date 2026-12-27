@@ -161,12 +161,12 @@ impl Conditions {
             .arg(flag(
                 "where",
                 "PATH[=VALUE]",
-                "Only where this key or value is, such as\nkind=Deployment. Several must all be true",
+                "Only where this is, such as kind=Deployment",
             ))
             .arg(flag(
                 "or",
                 "PATH[=VALUE]",
-                "Or where this is, belongs to the --where before",
+                "Or where this is, for the --where before it",
             ))
             .arg(flag(
                 "without",

@@ -24,7 +24,8 @@ PATCH is a list of operations as JSON or YAML. Every line of FILE that no
 operation touches stays the same, comments too.
 
 A number at the end of an add, as in /services/web/ports/0, puts the new item in
-front of the one with this number, so also in the middle of a list.
+front of the one with this number, so also in the middle of a list. For a single
+item, 'confq set' can do it with --before.
 
 If a test in the patch fails, nothing is changed and the exit code is 1.",
     usage: "FILE PATCH [OPTIONS]",

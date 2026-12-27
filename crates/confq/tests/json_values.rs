@@ -157,7 +157,7 @@ fn a_file_that_json_cannot_hold_gives_an_error() {
             2,
             "",
             &[
-                "--format is text or json, not \"jsn\"",
+                "--format is text, json or data, not \"jsn\"",
                 "did you mean confq get compose.yml services --format json",
             ],
         );

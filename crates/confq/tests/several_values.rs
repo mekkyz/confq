@@ -666,9 +666,14 @@ fn a_pattern_without_quotes_is_explained() {
             place.run(&arguments).expect(2, "", &[&message, &tip(command)]);
         }
     }
-    place
-        .run(&["get", "compose.yml", "services", "web"])
-        .expect(2, "", &["error: \"web\" is one argument too many\n"]);
+    place.run(&["get", "compose.yml", "services", "web"]).expect(
+        2,
+        "",
+        &[
+            "there is nothing at web",
+            "did you mean confq get compose.yml services services.web",
+        ],
+    );
     // a path can look like the name of a file
     place.write("a.yml", "a: {yml: 1}\n");
     place.write("b.yml", "a: {yml: 1}\n");

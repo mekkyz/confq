@@ -8,15 +8,15 @@ confq delete FILE:LINE [OPTIONS]
 confq delete FILE --document NUMBER|NAME --whole [OPTIONS]
 ```
 
-All entries are removed or none. If nothing is left in a map or a list, it becomes `{}` or `[]`. A `.toml` file is read and written as TOML, `.env` and `.ini` work too.
+All entries are removed or none. An empty map or list becomes `{}` or `[]`.
 
 Comments above, beside and directly below an entry go with it, and a note names the ones below. If the next entry follows them without a blank line, the ones in its column belong to it and stay. Comments after a blank line stay, but a blank line at the end of a text behind `|+` or `>+` is a part of the text.
 
 A merge key (`<<`) can bring the same key from another map, then a note says so.
 
-All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two items, and `a[*]` is every item. `FILE` can be a folder or a pattern in quotes, then the entries are removed in all files that have them, or in none.
+All paths refer to the file as it is now, so `a[0]` `a[1]` are the first two items, `a[-1]` is the last one, and `a[*]` every item. `FILE` can be a folder or a pattern in quotes, then all files that have the entries change, or none.
 
-`--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].ports`, `--without` `services[*].restart` is about the services that have no restart.
+`--where` and `--without` choose documents, or entries if they start with the same `[*]` as `PATH`.
 
 `--whole` removes the document of `--document` with its comments. `FILE:LINE` is the value on this line, also one of two equal keys. `-` as `FILE` prints the text.
 
@@ -59,6 +59,18 @@ services:
   web:
     image: nginx:1.27   # the page
     ports: []
+```
+
+`--if-exists` is for a script that runs again and again:
+
+```console
+$ confq delete compose.yml services.web.environment --if-exists
+note: compose.yml: there is nothing at services.web.environment, so nothing to delete
+compose.yml stays as it is, nothing is different
+$ confq delete compose.yml services.web.imgae --if-exists
+error: compose.yml: there is nothing at services.web.imgae: the keys are image, ports (line 3)
+
+  tip: did you mean confq delete compose.yml services.web.image --if-exists
 ```
 
 With a folder, the entry is removed in all files that have it:
@@ -104,6 +116,10 @@ The guide shows this together with `set`: [Change a YAML value and keep comments
 
 ## Flags
 
+### `--if-exists`
+
+Exit code 0 for a path that is not there.
+
 ### `--whole`
 
 Remove the whole document of `--document`.
@@ -113,6 +129,16 @@ Remove the whole document of `--document`.
 `-n`, `--dry-run`
 
 Show the changed lines, write nothing.
+
+### `--check`
+
+Write nothing, exit code 1 for a change.
+
+### `--files-from`
+
+`--files-from <LIST>`
+
+Read the names of the files here, `-` is a pipe.
 
 ### `--format`
 
@@ -130,13 +156,19 @@ What standard input is, such as toml or env.
 
 `--document <NUMBER|NAME>`
 
-One of several documents: a number, or a name such as `Deployment/web`.
+One of several documents, 2 or `Deployment/web`.
 
 ### `--where`
 
 `--where <PATH[=VALUE]>`
 
-Only where this key or value is, such as `kind=Deployment`. Several must all be true.
+Only where this is, such as `kind=Deployment`.
+
+### `--or`
+
+`--or <PATH[=VALUE]>`
+
+Or where this is, for the `--where` before it.
 
 ### `--without`
 

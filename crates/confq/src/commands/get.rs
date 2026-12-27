@@ -4,7 +4,7 @@ use super::json_values::{Entries, answer_as_json};
 use super::many::is_several;
 use super::own_comments::Hidden;
 use super::questions::{Answered, Answers, Question};
-use super::{Entry, Group, language, option, path_word, switch, yaml_files};
+use super::{Entry, Group, files_from, language, option, path_word, switch, yaml_files};
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Cause, Failure, Message, Result};
 use crate::fence;
@@ -26,31 +26,30 @@ file, but with the values of its aliases. '' is the whole file without the
 comments around it. Merge keys (<<) are followed. TOML, .env and INI work too.
 
 Keys are separated by dots, and items of a list are counted from [0]: ports[0]
-or ports.0, or containers[name=web] for the item with this name. Keys with dots
-need double quotes. A path that starts with / is a JSON Pointer.
+or ports.0, [-1] is the last one, and containers[name=web] the one with this
+name. Keys with dots need double quotes. Several paths print one line each, all
+or none. A path that starts with / is a JSON Pointer.
 
 [*] is every entry of a map or a list, and [**] is any depth. Then, and for a
-folder or a pattern in quotes as FILE, each value is one line, from all
-documents. Maps and lists between them are left out, and a note says so. If a
-star finds nothing, a note says that, and the exit code is 0. It is 2 if the
-keys in front of it are missing or a key is most likely a typo. A text over
-several lines is an error there, 'confq paths' and '--format json' can show it.
+folder or a pattern in quotes as FILE, each value is one line. Maps and lists
+between them are left out with a note, only --format data prints them too, as
+JSON on one line. If a star finds nothing, the exit code is 0. It is 2 if the
+keys in front of it are missing or a key is most likely a typo.
 
---where and --without choose documents. If they start with the same [*] as PATH,
-they choose entries: with the path 'services[*].image', --without
-'services[*].restart' leaves the services that have no restart.
+--where and --without choose documents, with = != < > <= >=, or ~= for a text
+with a * in it. If they start with the same [*] as PATH, they choose entries.
 
 FILE:LINE is the value on this line, and --path prints the path that leads
 there. If several documents (---) have the path, --document chooses one. In a
 template with lines such as '{{- if }}', no value with an action is printed.",
-    usage: "FILE PATH [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
+    usage: "FILE PATH... [OPTIONS]\nFILE:LINE[:COLUMN] [OPTIONS]",
     examples: "
   confq get compose.yml services.web.image
+  confq get compose.yml services.web.tty --default false
   confq get --path compose.yml:7   # the path of the value on line 7
   confq get config.yml '\"database.yml\".port'
   confq get k8s '[**].image'   # all images in the folder k8s
   confq get compose.yml 'services[*].image' --format json   # for a script
-  confq get post.md title   # from the YAML at the top of a Markdown file
   kubectl get service web -o yaml | confq get - spec.clusterIP",
     define,
     run,
@@ -64,7 +63,8 @@ fn define(command: Command) -> Command {
         .arg(switch("path", "Print the path and not the value").id("path-only"))
         .arg(switch("comments", "Print the comments at a value too, in front of it"))
         .arg(option("format", "text|json|data", "How to show the values"))
-        .arg(language());
+        .arg(language())
+        .arg(files_from());
     Choice::flags_for_questions(command)
 }
 
