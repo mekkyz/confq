@@ -15,6 +15,21 @@ async function until(what, check) {
   throw new Error(`nothing after 30 seconds: ${what}`);
 }
 
+/** VS Code stops a question if something in its window changes at the same time, such as while it starts. Then it is asked again. */
+async function answer(what, ask) {
+  const found = await until(what, async () => {
+    try {
+      return { answer: await ask() };
+    } catch (error) {
+      if (error?.name === "Canceled") {
+        return undefined;
+      }
+      throw new Error(`${what}: ${error}`, { cause: error });
+    }
+  });
+  return found.answer;
+}
+
 exports.run = async () => {
   const folder = vscode.workspace.workspaceFolders[0].uri.fsPath;
   const document = await vscode.workspace.openTextDocument(join(folder, "compose.yml"));
@@ -26,7 +41,9 @@ exports.run = async () => {
   assert.deepEqual(rules(), ["boolean-word", "unknown-key"]);
 
   const at = findings().find(({ message }) => message.includes("prots")).range;
-  const offers = await vscode.commands.executeCommand("vscode.executeCodeActionProvider", document.uri, at);
+  const offers = await answer("the offers for prots", () =>
+    vscode.commands.executeCommand("vscode.executeCodeActionProvider", document.uri, at),
+  );
   const offer = offers.find(({ title }) => title.includes("ports"));
   assert.ok(offer, `there is no offer for prots, only ${offers.map(({ title }) => title)}`);
   await vscode.workspace.applyEdit(offer.edit);
