@@ -52,6 +52,15 @@ impl NewTag {
         &self.name
     }
 
+    pub(super) fn tag(&self) -> &str {
+        &self.tag
+    }
+
+    /// Without its `@`.
+    pub(super) fn digest(&self) -> Option<&str> {
+        self.digest.strip_prefix('@')
+    }
+
     pub(super) fn fit(&self, old: &str) -> Fit {
         let Image { name, tag, digest } = Image::read(old);
         if name.is_empty() || is_address(old) || without_variables(old).contains(char::is_whitespace) {

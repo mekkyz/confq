@@ -145,6 +145,24 @@ Only a text can be an image, so a number, `true` or `actions/checkout@v4` at the
 - **A digest** (`@sha256:…`): it goes with the old tag, because it belongs to the old image. If the image has the new tag already, the digest
   stays too. To pin the new image, write its digest behind the tag.
 
+An image can also be a map, with `repository` and `tag` as in the values of Helm, or with `name` and `newTag` as in the `images` of
+Kustomize. Then only the tag changes, and the digest beside it if the new one has a digest too:
+
+<!-- file: values.yaml -->
+```yaml
+image:
+  repository: ghcr.io/shop/web
+  tag: "2.0.0" # the release
+```
+
+```console
+$ confq set values.yaml image 'ghcr.io/shop/*:2.1.0' --tag
+values.yaml:3  image.tag  changed
+changed values.yaml (1 line changed, 2 stay exactly as they are)
+```
+
+In a `kustomization.yaml`, the path is `'images[*]'`. A note counts all other maps, because nothing in them changes.
+
 If no image has this name, the exit code is 2. `--tag` never adds a key, so a wrong path is an error too.
 
 ## Helm and Kustomize

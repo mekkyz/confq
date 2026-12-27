@@ -245,15 +245,15 @@ fn print_several(call: &Call, question: &Question) -> Result<Answer> {
 
 /// Maps and lists between single values.
 #[derive(Default)]
-struct LeftOut {
-    maps: usize,
-    lists: usize,
+pub(super) struct LeftOut {
+    pub(super) maps: usize,
+    pub(super) lists: usize,
     /// The error if there is nothing else.
     first: Option<Failure>,
 }
 
 impl LeftOut {
-    fn shown(&self, command: &str) -> String {
+    pub(super) fn shown(&self, command: &str) -> String {
         let parts = [(self.maps, "map"), (self.lists, "list")].into_iter();
         let parts: Vec<_> = parts
             .filter(|(count, _)| *count > 0)

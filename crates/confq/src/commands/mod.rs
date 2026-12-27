@@ -13,6 +13,7 @@ mod edit;
 mod findings;
 mod generated;
 mod get;
+mod image_map;
 mod image_tag;
 mod json_changes;
 mod json_values;

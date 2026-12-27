@@ -1159,6 +1159,7 @@ fn many_images_get_a_new_tag_and_keep_their_names() {
     let place = Workplace::new(&[("x/one.yml", IMAGES), ("x/two.yml", "image: io/shop/z\n")]);
     let set = ["set", "x/one.yml", "[*].image", "io/shop/*:2.0", "--tag"];
     let notes = [
+        "note: x/one.yml: 1 map is left out, confq paths x/one.yml '[*].image' lists what is in it\n",
         "note: x/one.yml: 1 image with the tag in a variable, left as it is\n",
         "note: x/one.yml: 1 digest (@sha256:…) removed, because the new tag has another one\n",
         "changed x/one.yml (2 lines changed, 5 stay exactly as they are)\n",
@@ -1192,6 +1193,77 @@ fn many_images_get_a_new_tag_and_keep_their_names() {
         place.run(&arguments).expect(2, "", &[message]);
     }
     assert_eq!(place.all(), before);
+}
+
+/// The values of Helm and the images of Kustomize.
+#[test]
+fn an_image_in_a_map_gets_a_new_tag_too() {
+    const VALUES: &str = "\
+web:
+  image:
+    registry: docker.io
+    repository: shop/web # ours
+    tag: \"1\" # now
+empty: {image: {repository: shop/a, tag: \"\"}}
+number: {image: {repository: shop/n, tag: 1.27}}
+other: {image: {repository: nginx, tag: \"1\"}}
+fixed: {image: {repository: shop/d, tag: \"1\", digest: \"sha256:aa\"}}
+open: {image: {repository: shop/v, tag: \"${T}\"}}
+plain: {image: shop/p:1}
+base: {image: &i {repository: shop/b, tag: \"1\"}}
+again: {image: *i}
+ruby: {image: {name: \"ruby:3\", entrypoint: [\"\"]}}
+";
+    let place = Workplace::new(&[("values.yml", VALUES)]);
+    let ran = place.run(&["set", "values.yml", "[*].image", "shop/*:2", "--tag"]);
+    ran.says(
+        0,
+        &[
+            "values.yml: 1 image with the tag in a variable, left as it is",
+            "values.yml: 1 image not changed, because the key digest beside the tag would keep the old one",
+            "values.yml: 1 map is left out, confq paths values.yml '[*].image' lists what is in it",
+            "changed values.yml (5 lines changed",
+        ],
+    );
+    let expected = VALUES
+        .replace("tag: \"1\" # now", "tag: \"2\" # now")
+        .replace("tag: \"\"", "tag: \"2\"")
+        .replace("tag: 1.27", "tag: \"2\"")
+        .replace("shop/p:1", "shop/p:2")
+        .replace("shop/b, tag: \"1\"", "shop/b, tag: \"2\"");
+    assert_eq!(place.read("values.yml"), expected);
+
+    place.write("values.yml", VALUES);
+    let digest = ["set", "values.yml", "[*].image", "shop/d:2@sha256:bb", "--tag"];
+    place.run(&digest).says(0, &[]);
+    let both = "{repository: shop/d, tag: \"2\", digest: \"sha256:bb\"}";
+    let old = "{repository: shop/d, tag: \"1\", digest: \"sha256:aa\"}";
+    assert_eq!(place.read("values.yml"), VALUES.replace(old, both));
+    let ran = place.run(&["set", "values.yml", "[*].image", "docker.io/*:2@sha256:bb", "--tag"]);
+    ran.says(0, &["there is no key digest for the one of the new tag"]);
+
+    let kustomization = "images:\n- name: web\n  newName: shop/web\n  newTag: \"1\"\n- name: db\n  digest: sha256:aa\n";
+    place.write("kustomization.yaml", kustomization);
+    for (name, tag) in [("web", "2"), ("shop/*", "3")] {
+        let value = format!("{name}:{tag}");
+        let ran = place.run(&["set", "kustomization.yaml", "images[*]", &value, "--tag"]);
+        ran.says(
+            0,
+            &["1 map is left out", "kustomization.yaml:4  images[0].newTag  changed"],
+        );
+        let expected = kustomization.replace("\"1\"", &format!("\"{tag}\""));
+        assert_eq!(place.read("kustomization.yaml"), expected);
+    }
+
+    // what is written at a place without this name stays, and the others change as before
+    let aliases = "x-image: &i {repository: shop/a, tag: \"1\"}\nweb: {image: *i}\ndb: {image: shop/db:1}\n";
+    place.write("aliases.yml", aliases);
+    let ran = place.run(&["set", "aliases.yml", "[*].image", "shop/*:2", "--tag"]);
+    ran.says(
+        0,
+        &["1 image not changed, because an alias brings the tag, change it at the anchor"],
+    );
+    assert_eq!(place.read("aliases.yml"), aliases.replace("db:1", "db:2"));
 }
 
 #[test]

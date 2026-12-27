@@ -4,6 +4,8 @@ use super::changes::{
     After, ChangedValue, Changing, Deleted, Form, Request, Work, already_there, check_value, close_key, leave_out,
     say_typed_break, there_is,
 };
+use super::get::LeftOut;
+use super::image_map::{ImageMap, MapFit};
 use super::image_tag::{self, NewTag};
 use super::json_values::without_pointer;
 use super::library::{as_written, written};
@@ -92,6 +94,14 @@ struct Images {
     lost_digests: usize,
     with_variables: usize,
     tags_beside: usize,
+    /// Images in a map with a digest that a new tag alone does not change.
+    kept_digests: usize,
+    /// Images in a map that an alias brings from a place that nobody asked for.
+    through_aliases: usize,
+    /// Images in a map without a place for the digest of the new tag.
+    without_digest: usize,
+    /// Values that are no image.
+    left_out: LeftOut,
 }
 
 const TAKE_AWAY: &str = "take this --without away if that is right";
@@ -209,6 +219,29 @@ impl Count {
             say_note(format!(
                 "{place}: {what} not changed, because {tag} is in the key beside it"
             ));
+        }
+        for (count, reason) in [
+            (
+                images.kept_digests,
+                "the key digest beside the tag would keep the old one",
+            ),
+            (
+                images.through_aliases,
+                "an alias brings the tag, change it at the anchor",
+            ),
+            (
+                images.without_digest,
+                "there is no key digest for the one of the new tag",
+            ),
+        ] {
+            if count > 0 {
+                let what = plural(count, "image");
+                say_note(format!("{place}: {what} not changed, because {reason}"));
+            }
+        }
+        let command = paths_command(call, &request.choice, wanted);
+        if let Some(command) = command.filter(|_| images.left_out.maps + images.left_out.lists > 0) {
+            say_note(format!("{place}: {}", images.left_out.shown(&command)));
         }
         let is_left_out = |seen: &Seen| !seen.has_target && seen.left_out > 0;
         if !images.has_fitting && !self.seen.iter().any(is_left_out) {
@@ -671,13 +704,30 @@ impl Changing<'_> {
         count: &mut Count,
     ) -> Result<Vec<ChangedValue>> {
         let (mut known, mut new) = (HashSet::new(), Vec::new());
+        let (mut others, mut aliased) = (Vec::new(), HashSet::new());
+        let paths: Vec<(usize, Path)> = places.clone();
         for (document, path) in places {
             let found = self.tree.find(document, &path);
             let found = found.map_err(|problem| self.nothing_there(work, (document, &path), problem))?;
             let Ok(value) = self.tree.resolve(found.value) else {
                 continue;
             };
-            if self.tree.node(value).kind != Kind::Scalar || self.tree.type_name(value) != "str" {
+            if self.tree.node(value).is_collection() {
+                match ImageMap::read(self.tree, document, &path) {
+                    Some(image) if work.has_star() && !image.is_written_here(self.tree, document) => {
+                        if !matches!(image.fit(tag), MapFit::Other(_)) {
+                            aliased.insert(image.node());
+                        }
+                    }
+                    Some(image) => {
+                        let is_first = known.insert(image.node());
+                        new.extend(new_parts(tag, &image, document, is_first, count));
+                    }
+                    None => others.push((document, path, value)),
+                }
+                continue;
+            }
+            if self.tree.type_name(value) != "str" {
                 continue;
             }
             let is_first = usize::from(known.insert(value));
@@ -703,6 +753,31 @@ impl Changing<'_> {
                 }
             }
             count.images.has_fitting = true;
+        }
+        count.images.through_aliases += aliased.difference(&known).count();
+        count.images.has_fitting |= !aliased.is_empty();
+        for (document, path, value) in others {
+            // a map around another image is none itself
+            let is_around = |(other, below): &(usize, Path)| {
+                *other == document
+                    && below.steps().len() > path.steps().len()
+                    && below.steps().starts_with(path.steps())
+            };
+            if paths.iter().any(is_around) || !known.insert(value) {
+                continue;
+            }
+            // a star brings all that is there
+            let path = work.wanted().address().map(ToString::to_string).unwrap_or_default();
+            let is_named = !path.ends_with("[*]") && !path.ends_with("[**]");
+            let has_name = || {
+                let mut keys = self.tree.entries(value).map(|(key, _)| self.tree.value(key));
+                keys.any(|key| matches!(&*key, "repository" | "name"))
+            };
+            match self.tree.node(value).kind {
+                Kind::Map if !is_named && !has_name() => {}
+                Kind::Map => count.images.left_out.maps += 1,
+                _ => count.images.left_out.lists += usize::from(is_named),
+            }
         }
         // an image is a text, also if it looks like a number
         let options = SetOptions {
@@ -947,6 +1022,37 @@ impl Changing<'_> {
     }
 }
 
+/// The new values in an image that is a map.
+fn new_parts(
+    tag: &NewTag,
+    image: &ImageMap,
+    document: usize,
+    is_first: bool,
+    count: &mut Count,
+) -> Vec<((usize, Path), String)> {
+    let images = &mut count.images;
+    let once = usize::from(is_first);
+    match image.fit(tag) {
+        MapFit::Other(image_tag::Fit::HasVariable { fits }) => {
+            images.with_variables += once;
+            images.has_fitting |= fits;
+            return Vec::new();
+        }
+        MapFit::Other(image_tag::Fit::Same) => count.same += 1,
+        MapFit::Other(_) => return Vec::new(),
+        MapFit::KeepsDigest => images.kept_digests += once,
+        MapFit::NoDigest => images.without_digest += once,
+        // an alias to the same map brings the new tag with it
+        MapFit::Yes(parts) => {
+            images.has_fitting = true;
+            let parts = parts.into_iter().filter(|_| is_first);
+            return parts.map(|(path, text)| ((document, path), text)).collect();
+        }
+    }
+    images.has_fitting = true;
+    Vec::new()
+}
+
 /// Lists what changed in these places, and counts the others.
 fn changed_values(now: &Tree, places: Vec<(usize, Path)>, editor: &Editor, count: &mut Count) -> Vec<ChangedValue> {
     let after = now.read_again(editor.text());
@@ -980,14 +1086,18 @@ fn changed_values(now: &Tree, places: Vec<(usize, Path)>, editor: &Editor, count
     values
 }
 
-/// The command that lists what is at this place.
+/// What the command for this place says.
 fn lists_values(call: &Call, choice: &Choice, wanted: &Wanted) -> Option<String> {
+    paths_command(call, choice, wanted).map(|command| format!("{command} lists what is there"))
+}
+
+fn paths_command(call: &Call, choice: &Choice, wanted: &Wanted) -> Option<String> {
     let file = call.file().filter(|file| Named::read(file).file != STANDARD_INPUT)?;
     let mut command = format!("{PROGRAM} paths {}", shell_word(&file));
     if let Wanted::Path { address, .. } = wanted {
         command = format!("{command} {}", choice.as_words(address));
     }
-    Some(format!("{command} lists what is there"))
+    Some(command)
 }
 
 /// The failure if a path with a star leads only to values that are not sorted.
