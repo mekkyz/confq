@@ -151,13 +151,19 @@ What standard input is, such as toml or env.
 
 `--document <NUMBER|NAME>`
 
-One of several documents: a number, or a name such as `Deployment/web`.
+One of several documents, 2 or `Deployment/web`.
 
 ### `--where`
 
 `--where <PATH[=VALUE]>`
 
-Only where this key or value is, such as `kind=Deployment`. Several must all be true.
+Only where this is, such as `kind=Deployment`.
+
+### `--or`
+
+`--or <PATH[=VALUE]>`
+
+Or where this is, for the `--where` before it.
 
 ### `--without`
 
