@@ -59,6 +59,15 @@ pub(crate) fn unmerged_versions(file: &str) -> Result<[Version; 3]> {
     Ok([version("1", "base")?, version("2", "ours")?, version("3", "theirs")?])
 }
 
+/// True if git has a conflict in each of these files.
+pub(crate) fn are_unmerged(files: &[String]) -> bool {
+    let is_unmerged = |git: &Git, file: &String| {
+        let found = git.ask_list(&["--literal-pathspecs", "ls-files", "--unmerged", "-z", "--", file]);
+        found.is_ok_and(|found| !found.is_empty())
+    };
+    Git::new().is_ok_and(|git| files.iter().all(|file| is_unmerged(&git, file)))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum State {
     AsGitLeftIt,

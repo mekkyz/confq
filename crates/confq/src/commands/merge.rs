@@ -6,23 +6,24 @@ use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
 use crate::input::{STANDARD_INPUT, check_input, explain, is_same_file, read, refuse_other_languages, shown_name};
+use crate::language::telling_name;
 use crate::merging::{
-    Choices, Merged, Outcome, Reading, Report, Scope, Solved, UNKNOWN, Version, file_with_lines, install, is_installed,
-    merge_with_choices, show_changes, uninstall,
+    Choices, Merged, Outcome, Reading, Report, Scope, Solved, Version, are_unmerged, file_with_lines, install,
+    is_installed, merge_with_choices, show_changes, uninstall,
 };
 use crate::output::{plural, print_bytes, print_text, say, say_note, say_tip};
 use crate::writing::{STOPPING, listen, past, private_mode, write_named};
 use clap::{Arg, ArgAction, Command, ValueHint};
-use confq_core::Json;
 use confq_core::program::PROGRAM;
 use confq_core::text::visible;
 use confq_core::three_way::Side;
+use confq_core::{Json, Language};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 /// There is no --force here.
-const NEW_FILE: &str = "-o takes the name of a new file, or the one of OURS";
+const NEW_FILE: &str = "-o takes the name of a new or an empty file, or the one of OURS";
 
 pub(super) const ENTRY: Entry = Entry {
     name: "merge",
@@ -73,7 +74,7 @@ fn define(command: Command) -> Command {
                 .short('o')
                 .value_name("FILE")
                 .value_hint(ValueHint::FilePath)
-                .help("Write the result into a new file, or into OURS"),
+                .help("Write the result into a new or an empty file,\nor into OURS"),
         )
         .arg(
             option("take-ours", "PATH", "Take ours where both sides changed PATH")
@@ -85,6 +86,11 @@ fn define(command: Command) -> Command {
                 .long("theirs")
                 .action(ArgAction::Append),
         )
+        .arg(option(
+            "marker-size",
+            "NUMBER",
+            "How long the marks of a conflict are, default: 7",
+        ))
         .arg(json_format("How to show the open places"))
         .arg(language())
         .arg(switch("install", "Let git merge YAML files with confq"))
@@ -116,6 +122,10 @@ fn run(call: &Call) -> Result<Answer> {
     if call.has("global") {
         return Err(Failure::wrong_use("--global needs --install or --uninstall"));
     }
+    let size = call.value("marker-size").map(|size| marker_size(&size)).transpose()?;
+    if size.is_some() && call.value("theirs").is_none() {
+        return Err(Failure::wrong_use("--marker-size needs BASE, OURS and THEIRS"));
+    }
     if let (Some(file), None) = (call.value("base"), call.value("ours")) {
         return run_unmerged(call, &file);
     }
@@ -128,9 +138,13 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let output = call.value("output").filter(|output| output != STANDARD_INPUT);
     let is_ours = |output: &String| is_same_file(output, &names[1]);
+    let is_input = |output: &String| names.iter().any(|name| is_same_file(output, name));
+    let is_empty_output = output
+        .as_ref()
+        .is_some_and(|output| !is_input(output) && is_empty_file(output));
     if let Some(output) = output
         .as_ref()
-        .filter(|output| !is_ours(output) && Path::new(output).exists())
+        .filter(|output| !is_ours(output) && !is_empty_output && Path::new(output).exists())
     {
         return Err(Failure::new(format!("{output} exists, so it stays as it is")).tip(NEW_FILE));
     }
@@ -142,18 +156,13 @@ fn run(call: &Call) -> Result<Answer> {
         return Err(Failure::new("standard input is empty, so nothing was merged")
             .tip("look at the command in front of the |, it could have failed"));
     }
-    let is_unknown = |(name, version): (&String, &Version)| {
-        std::str::from_utf8(&version.content).is_ok_and(|text| refuse_other_languages(name, text).is_err())
-    };
-    let reading = if names.iter().zip(&versions).any(is_unknown) {
-        Reading::NotAtAll(UNKNOWN)
-    } else {
-        reading_of(&names)
-    };
+    refuse_conflicts(&names, &versions)?;
+    let shown_names = names.each_ref().map(String::as_str);
+    let reading = other_reading(shown_names, &versions).unwrap_or_else(|| reading_of(&names));
     // a copy for git would stay if a signal ended the program
     let has_copies = versions.iter().any(|version| version.file.is_none());
     let stop = has_copies.then(|| listen(STOPPING));
-    let solved = merge_with_choices(&versions, None, reading, &choices)?;
+    let solved = merge_with_choices(&versions, size, reading, &choices)?;
     if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
         return Err(Failure::new("stopped"));
     }
@@ -166,17 +175,16 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let written = output.as_ref().filter(|_| !is_trial);
     if let Some(output) = written {
-        write(
-            output,
-            merged,
-            is_ours(output).then_some(versions[1].content.as_slice()),
-            &names,
-        )?;
+        let before = match is_empty_output {
+            true => Some(&[][..]),
+            false => is_ours(output).then_some(versions[1].content.as_slice()),
+        };
+        write(output, merged, before, &names)?;
     }
     if has_json {
         let json = match reading_of(&names) {
             Reading::As(json) => json,
-            Reading::NotAtAll(_) => Json::Never,
+            Reading::NotAtAll(_) | Reading::Other(_) => Json::Never,
         };
         let listing = Listing::new(name, &versions, json, &solved);
         print_text(&listing.as_json(written.is_some(), is_trial))?;
@@ -187,6 +195,53 @@ fn run(call: &Call) -> Result<Answer> {
         }
     }
     Ok(answer(merged))
+}
+
+/// Three files of a pattern such as `*.yml` are no three versions of one file, and one with marks of git is no side.
+fn refuse_conflicts(names: &[String; 3], versions: &[Version; 3]) -> Result<()> {
+    // git can write marks into a base that it has merged itself
+    let mut sides = names.iter().zip(versions).skip(1);
+    let marked = sides.find(|(_, version)| has_conflict(version));
+    let has_input = || names.iter().any(|name| name == STANDARD_INPUT);
+    let (name, message) = match marked {
+        Some((name, _)) => {
+            let shown = one_line(shown_name(name));
+            (
+                name,
+                format!("{shown} has the marks of a conflict in it (<<<<<<<), so nothing was merged"),
+            )
+        }
+        None if has_input() || !are_unmerged(names) => return Ok(()),
+        None => {
+            let message = "git has a conflict in each of these three files, so they are no three versions of one file";
+            let [name, ..] = names;
+            (name, message.into())
+        }
+    };
+    let failure = Failure::new(message);
+    if name == STANDARD_INPUT {
+        return Err(failure);
+    }
+    let command = format!("{PROGRAM} merge {}", shell_word(name));
+    Err(failure.tip(format!(
+        "in the middle of a merge, name one file in each call: {command}"
+    )))
+}
+
+/// The length of the marks, as a tool around confq gives it.
+fn marker_size(typed: &str) -> Result<usize> {
+    const LONGEST: usize = 1000;
+    let size = typed.parse().ok().filter(|size| (1..=LONGEST).contains(size));
+    size.ok_or_else(|| {
+        Failure::wrong_use(format!(
+            "--marker-size is a number from 1 to {LONGEST}, not \"{typed}\""
+        ))
+    })
+}
+
+/// Tools such as jj create the file for the result before they call confq.
+pub(super) fn is_empty_file(name: &str) -> bool {
+    std::fs::metadata(name).is_ok_and(|found| found.is_file() && found.len() == 0)
 }
 
 /// The first open place, with the flag for it.
@@ -201,6 +256,17 @@ fn choice_tip(call: &Call, solved: &Solved) -> Option<String> {
         ),
     };
     Some(format!("take ours there: {command}{more}"))
+}
+
+/// How a file is read that is neither YAML nor JSON.
+fn other_reading([base, ours, theirs]: [&str; 3], versions: &[Version; 3]) -> Option<Reading> {
+    let [base_version, ours_version, theirs_version] = versions;
+    let all = [(ours, ours_version), (theirs, theirs_version), (base, base_version)];
+    let is_other = |(name, version): &(&str, &Version)| {
+        std::str::from_utf8(&version.content).is_ok_and(|text| refuse_other_languages(name, text).is_err())
+    };
+    let (name, _) = all.into_iter().find(is_other)?;
+    Some(Reading::Other(Language::of_name(telling_name(name))))
 }
 
 /// The first name that says something, because the base can have any name.
@@ -338,7 +404,8 @@ fn run_for_git(call: &Call) -> Result<Answer> {
         version(ours, label(1, "ours"))?,
         version(theirs, label(2, "theirs"))?,
     ];
-    let solved = merge_with_choices(&versions, size.parse().ok(), Reading::of(name), &Choices::default())?;
+    let reading = other_reading([name; 3], &versions).unwrap_or_else(|| Reading::of(name));
+    let solved = merge_with_choices(&versions, size.parse().ok(), reading, &Choices::default())?;
     let merged = &solved.merged;
     write_whole(&output, &merged.content)
         .map_err(|error| Failure::new(format!("the result cannot be written: {error}")))?;
@@ -385,7 +452,8 @@ fn write_whole(file: &str, content: &[u8]) -> std::io::Result<()> {
 /// True if git has left the marks of a conflict in it.
 fn has_conflict(version: &Version) -> bool {
     let mut lines = version.content.split(|byte| *byte == b'\n');
-    lines.any(|line| line.starts_with(b"<<<<<<<")) && lines.any(|line| line.starts_with(b">>>>>>>"))
+    let marks: [&[u8]; 3] = [b"<<<<<<<", b"=======", b">>>>>>>"];
+    marks.into_iter().all(|mark| lines.any(|line| line.starts_with(mark)))
 }
 
 fn set_up(call: &Call) -> Result<Answer> {

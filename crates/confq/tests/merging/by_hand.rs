@@ -446,3 +446,179 @@ fn what_an_old_git_joins_without_a_comparison_is_a_conflict() {
     let told = "a git before 2.44 can be wrong here, and confq could not check it: the base is a template";
     ran.says(1, &[told]);
 }
+
+#[test]
+fn a_new_mistake_in_another_language_is_named() {
+    let place = Place::new(&[]);
+    let merge = |name: &str, base: &str, ours: &str, theirs: &str| {
+        let names = ["base", "ours", "theirs"].map(|side| format!("{side}{name}"));
+        for (name, text) in names.iter().zip([base, ours, theirs]) {
+            place.0.write(name, text);
+        }
+        let [base, ours, theirs] = names.each_ref().map(String::as_str);
+        place.0.run(&["merge", base, ours, theirs])
+    };
+    let toml = "[dependencies]\na = \"1\"\n";
+    let (ours, theirs) = (toml.replace("a =", "b = \"1\"\na ="), format!("{toml}b = \"2\"\n"));
+    let joined = format!("{ours}b = \"2\"\n");
+    merge(".toml", toml, &ours, &theirs).expect(
+        1,
+        &joined,
+        &["git joined the lines, but line 4 has a mistake that no version had: This is not valid TOML: \"b\" is already"],
+    );
+    let ran = place
+        .0
+        .run(&["merge", "base.toml", "ours.toml", "theirs.toml", "--format", "json"]);
+    assert_eq!(ran.code, 1);
+    assert!(
+        ran.output
+            .contains("\"reason\": \"line 4 has a mistake that no version had")
+    );
+    assert!(!ran.output.contains("\"unchecked\""));
+
+    let tf = "a = 1\nb = 1\nc = 1\n";
+    let told = "but line 5 has a mistake that no version had: This is not valid HCL";
+    merge(".tf", tf, &format!("n = 1\n{tf}"), &format!("{tf}n = 2\n")).says(1, &[told]);
+
+    // the names of .env are shown, and the values are not
+    let env = "A=1\nB=1\nC=1\n";
+    let ran = merge(".env", env, &format!("N=secret\n{env}"), &format!("{env}N=other\n"));
+    ran.says(
+        1,
+        &["but line 5 has a mistake that no version had: N is there already on line 1"],
+    );
+    assert!(!ran.messages.contains("secret") && !ran.messages.contains("other"));
+
+    // what a version had before is no new mistake, but the same key once more is one
+    let ini = "[s]\nk=1\nk=2\nz=1\ny=1\nx=1\n";
+    let other = ini.replace("x=1", "x=2");
+    let ran = merge(".ini", ini, &other, &ini.replace("[s]", "[s]\nq=1"));
+    ran.says(
+        0,
+        &["could not check all of them: outside of YAML and JSON, merge only looks"],
+    );
+    let ran = merge(".ini", ini, &format!("{ini}q=2\n"), &ini.replace("[s]", "[s]\nq=1"));
+    ran.says(
+        1,
+        &["but line 8 has a mistake that no version had: q is there already on line 2"],
+    );
+
+    // a mistake can hide others
+    let broken = "a = \nb = 1\nc = 1\nd = 1\n";
+    let (ours, theirs) = (broken.replace("b = 1", "b = 2"), broken.replace("d = 1", "d = 2"));
+    merge(".toml", broken, &ours, &theirs).says(0, &["could not check them: the base has a mistake in line 1"]);
+    let ran = place
+        .0
+        .run(&["merge", "base.toml", "ours.toml", "theirs.toml", "--format=json"]);
+    assert!(
+        ran.output
+            .contains("\"reason\": null,\n  \"unchecked\": \"the base has a mistake in line 1\"")
+    );
+}
+
+#[test]
+fn the_result_can_go_into_an_empty_file() {
+    let place = place();
+    place.0.write("out.yml", "");
+    let merge = ["merge", "base.yml", "ours.yml", "theirs.yml", "-o", "out.yml"];
+    place.0.run(&merge).expect(0, "", &[TOLD, "changed out.yml"]);
+    assert_eq!(place.0.read("out.yml"), MERGED);
+    place.0.run(&merge).expect(
+        2,
+        "",
+        &["out.yml exists, so it stays as it is", "a new or an empty file"],
+    );
+    // an empty version is no place for the result
+    place.0.write("base.yml", "");
+    let ran = place
+        .0
+        .run(&["merge", "base.yml", "ours.yml", "theirs.yml", "-o", "base.yml"]);
+    ran.expect(2, "", &["base.yml exists, so it stays as it is"]);
+    assert_eq!(place.0.read("base.yml"), "");
+}
+
+#[test]
+fn the_marks_can_be_longer() {
+    let place = place();
+    place.0.write("theirs.yml", "tag: 3\nreplicas: 1\nmemory: 128Mi\n");
+    let merge = ["merge", "base.yml", "ours.yml", "theirs.yml", "--marker-size"];
+    let ran = place.0.run(&[&merge[..], &["11"]].concat());
+    ran.says(1, &["a conflict is left"]);
+    assert!(
+        ran.output
+            .starts_with("<<<<<<<<<<< ours.yml\ntag: 2 # tested\n===========\ntag: 3\n>>>>>>>>>>> theirs")
+    );
+    for size in ["0", "-1", "x", "1000000"] {
+        let ran = place.0.run(&[&merge[..], &[size]].concat());
+        ran.expect(2, "", &["--marker-size is a number from 1 to 1000"]);
+    }
+    let ran = place.0.run(&["merge", "ours.yml", "--marker-size", "9"]);
+    ran.expect(2, "", &["--marker-size needs BASE, OURS and THEIRS"]);
+}
+
+/// `confq merge *.yml` in the middle of a conflict.
+#[test]
+fn three_files_with_a_conflict_are_no_versions() {
+    let place = Place::with_branches("a.yml", "x: 1\n", "x: 2\n", "x: 3\n");
+    place.0.run(&["merge", "--uninstall"]).says(0, &[]);
+    for name in ["b.yml", "c.yml"] {
+        place.git(&["checkout", "-q", "main"]).says(0, &[]);
+        place.0.write(name, "x: 2\n");
+        place.commit(name);
+        place.git(&["checkout", "-q", "other"]).says(0, &[]);
+        place.0.write(name, "x: 3\n");
+        place.commit(name);
+    }
+    place.git(&["checkout", "-q", "main"]).says(0, &[]);
+    place.git(&["merge", "-q", "other"]).says(1, &[]);
+    let merge = ["merge", "a.yml", "b.yml", "c.yml"];
+    let tip = "name one file in each call: confq merge b.yml";
+    place
+        .0
+        .run(&merge)
+        .expect(2, "", &["b.yml has the marks of a conflict in it", tip]);
+    let tip = "name one file in each call: confq merge a.yml";
+    // the marks are gone, but git still waits for all three
+    for name in ["a.yml", "b.yml", "c.yml"] {
+        place.0.write(name, &format!("x: {name}\n"));
+    }
+    let before = place.0.all();
+    place
+        .0
+        .run(&merge)
+        .expect(2, "", &["git has a conflict in each of these three files", tip]);
+    assert_eq!(place.0.all(), before);
+    place.git(&["add", "b.yml"]).says(0, &[]);
+    place.0.run(&merge).says(1, &["a conflict is left"]);
+}
+
+/// The settings are the ones of the page about merges.
+#[cfg(unix)]
+#[test]
+fn git_mergetool_and_other_tools_can_call_it() {
+    let (ours, theirs) = (
+        BASE.replace("replicas: 1", "replicas: 2"),
+        BASE.replace("tag: 1", "tag: 2"),
+    );
+    let place = Place::with_branches("a.yml", BASE, &ours, &theirs);
+    place.0.run(&["merge", "--uninstall"]).says(0, &[]);
+    place.git(&["merge", "-q", "other"]).says(1, &[]);
+    place.0.write("result.yml", "");
+    let ran = place.0.run(&["merge", "a.yml", "-o", "result.yml"]);
+    ran.expect(0, "", &["changed result.yml"]);
+    let merged = "tag: 2\nreplicas: 2\nmemory: 128Mi\n";
+    assert_eq!(place.0.read("result.yml"), merged);
+    for (name, value) in [
+        ("merge.tool", "confq"),
+        ("mergetool.confq.cmd", "confq merge \"$MERGED\""),
+        ("mergetool.confq.trustExitCode", "true"),
+        ("mergetool.keepBackup", "false"),
+    ] {
+        place.git(&["config", name, value]).says(0, &[]);
+    }
+    place.git(&["mergetool"]).says(0, &["solved a conflict of git"]);
+    assert_eq!(
+        (place.0.read("a.yml").as_str(), place.unmerged().as_str()),
+        (merged, "")
+    );
+}

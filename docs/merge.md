@@ -94,7 +94,10 @@ services:
 ```
 
 The merged file goes to standard output and the line about it to standard error. It says which change comes from where. `-o ours.yml`
-writes the result into your file.
+writes the result into your file, and `-o` also takes a new or an empty one.
+
+Give it three versions of one file. In the middle of a conflict, `confq merge *.yml` would be three different files, so confq stops with the
+exit code 2 if OURS or THEIRS has the marks of git in it, or if git has a conflict in all three.
 
 The base has to be the version before both changes, and not the newest one of a branch. With another file, a change can be lost, because
 confq takes it for one that somebody took back. For two branches, `git merge-base main cache` names the right commit.
@@ -167,6 +170,31 @@ If a conflict is left, the file has the usual marks. If you can solve it with a 
   does not tell confq about them. The settings `merge.conflictStyle` and `diff.algorithm` count. `git checkout --conflict=diff3` merges the
   file again, but without the lines of the base.
 - With a git before 2.44, the marks say `ours` and `theirs` and not the names of the branches, and they can stand at other lines.
+
+## Only when you ask for it, and in jj
+
+`git mergetool` can call confq for each file with a conflict:
+
+<!-- not run: changes the settings of git -->
+```sh
+git config --global merge.tool confq
+git config --global mergetool.confq.cmd 'confq merge "$MERGED"'
+git config --global mergetool.confq.trustExitCode true
+```
+
+What confq can solve is ready to commit then. For the others, it names the open places, and the marks stay in the file.
+
+For [Jujutsu](https://docs.jj-vcs.dev/latest/config/), these lines go into the file that
+`jj config edit --user` opens. Then `jj resolve --tool confq` solves what confq can solve, and leaves every other conflict as it is:
+
+```toml
+[merge-tools.confq]
+program = "confq"
+merge-args = ["merge", "$base", "$left", "$right", "-o", "$output"]
+```
+
+Any other tool that has the three versions as files can do the same. If it wants longer marks than the seven signs of git, `--marker-size 11`
+writes them.
 
 ## If one side sorted the keys
 
@@ -443,6 +471,8 @@ python3.12 comparison/merge.py
 - Templates, files over 5 MB, with more than 200,000 values or with two kinds of line ends, and files with a key that was there twice or
   with other mistakes. confq takes what git joined and says in one line that it did not check it. If only a key was there twice before, it
   leaves out the map with this key and checks the others. The same goes for a list with hundreds of items that both sides changed.
+- [TOML](toml.md), [Terraform](terraform.md), [`.env`](env.md) and [INI](ini.md) files. confq takes what git joined. It only stops, with the
+  exit code 1, if a key is there twice or the file cannot be read, and none of the three versions was like that.
 - Merges of more than two branches at once, and those with `git merge -s resolve`. git does not ask confq there. The same goes for patches
   that fit, as in `git am` and `git rebase --apply`.
 

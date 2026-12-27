@@ -155,7 +155,7 @@ fn three_toml_files_are_merged_by_their_lines_as_before() {
     let ran = place.run(&["merge", "base.toml", "ours.toml", "theirs.toml"]);
     ran.says(
         0,
-        &["git joined the lines, and confq could not check them: merge only knows YAML and JSON so far\n"],
+        &["git joined the lines, and confq could not check all of them: outside of YAML and JSON, merge only looks"],
     );
     assert_eq!(ran.output, "[a]\nx = 2\ny = 1\nz = 2\n");
     let ran = place.run(&["merge", "base.toml", "ours.toml", "other.toml"]);

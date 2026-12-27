@@ -22,7 +22,8 @@ The name of a file says what it is: `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndj
 
 A command that cannot work in a file says so and changes nothing. The exit code is 2 then.
 
-- `merge` with three files joins the lines of the other formats as git does, and does not look at their values.
+- `merge` with three files joins the lines of the other formats as git does. It does not look at their values, only for
+  [new mistakes](merge.md#what-confq-does-not-check).
 - `combine` always writes YAML. A file in another format becomes a text in it, with all its lines, also the ones with passwords.
 - In Terraform, other files use the name of a block or a variable. `rename` would not change it there, so it stops.
 - In a `.env` file, a line can use the ones above it, as in `URL=http://$HOST`. So `sort` stops.

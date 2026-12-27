@@ -431,7 +431,7 @@ Before a file is written, the new text is read twice, by confq and by
 
 - Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML, and `lsp` in part. All other commands, such as
   `split` and `edit`, and the interactive view say so and change nothing. But `combine` takes the whole file as a text, and `merge` with
-  three files joins its lines as git does, and says that it could not check them.
+  three files joins its lines as git does and only looks for [new mistakes](merge.md#what-confq-does-not-check).
 - Standard input (`-`) has no name, so say what it is with [`--language toml`](formats.md#standard-input). Without it, it is read as YAML,
   and only `diff` reads it like the other file.
 - `Cargo.lock`, `poetry.lock` and `uv.lock` are TOML too, but confq reads only a file that ends with `.toml` as TOML.

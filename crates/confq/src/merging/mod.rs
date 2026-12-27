@@ -3,12 +3,13 @@
 mod choices;
 mod git;
 mod old_git;
+mod others;
 mod setup;
 mod unmerged;
 
 pub(crate) use choices::{Choices, Solved, merge_with_choices, shown_place};
 pub(crate) use setup::{Report, Scope, file_with_lines, install, is_installed, uninstall};
-pub(crate) use unmerged::{State, state_of, unmerged_versions};
+pub(crate) use unmerged::{State, are_unmerged, state_of, unmerged_versions};
 
 use crate::editor::PrivateFile;
 use crate::input::language_of;
@@ -16,9 +17,10 @@ use crate::output::one_line;
 use confq_core::program::PROGRAM;
 use confq_core::text::decode;
 use confq_core::three_way::{Change, Finding, Side, judge_as, merge_as};
-use confq_core::{Json, Problem, Result};
+use confq_core::{Json, Language, Problem, Result};
 use git::Git;
 use old_git::{Joined, Marks};
+use others::Found;
 use std::path::PathBuf;
 
 /// One of the three versions.
@@ -73,6 +75,8 @@ pub(crate) enum Reading {
     As(Json),
     /// The lines of git are enough, for this reason.
     NotAtAll(&'static str),
+    /// The lines of git, but without new mistakes.
+    Other(Language),
 }
 
 /// True for the files in which npm and NuGet write down what they have installed.
@@ -127,6 +131,18 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>, readi
     };
     let json = match reading {
         Reading::As(json) => json,
+        Reading::Other(language) => {
+            let outcome = match others::look(versions, &joined.content, language) {
+                _ if joined.has_conflict => Outcome::Conflict(UNKNOWN.into()),
+                Found::Mistake(mistake) => Outcome::Mistake(mistake),
+                Found::Unclear(reason) => unchecked(Outcome::Unchecked, reason),
+                Found::Nothing => unchecked(Outcome::NotAll, ONLY_MISTAKES.into()),
+            };
+            return Ok(Merged {
+                content: joined.content,
+                outcome,
+            });
+        }
         Reading::NotAtAll(reason) => {
             let outcome = if joined.has_conflict {
                 Outcome::Conflict(reason.into())
@@ -168,7 +184,8 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>, readi
 
 const NOT_UTF8: &str = "it is not UTF-8 text";
 const WRITTEN: &str = "a program writes this file, so let it do that again";
-pub(crate) const UNKNOWN: &str = "merge only knows YAML and JSON so far";
+const UNKNOWN: &str = "merge only knows YAML and JSON so far";
+const ONLY_MISTAKES: &str = "outside of YAML and JSON, merge only looks for mistakes such as a key that is there twice";
 
 fn read_texts(contents: [&Vec<u8>; 4]) -> Result<[&str; 4]> {
     let [base, ours, theirs, joined] = contents;

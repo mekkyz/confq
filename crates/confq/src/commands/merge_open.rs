@@ -1,11 +1,11 @@
 //! `confq merge FILE`: a file in the middle of a conflict. It names the places that need a side.
 
-use super::merge::{answer, told};
+use super::merge::{answer, is_empty_file, told};
 use super::wants_json;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
-use crate::input::{STANDARD_INPUT, language_of, read, refuse_other_file};
+use crate::input::{STANDARD_INPUT, is_same_file, language_of, read, refuse_other_file};
 use crate::merging::{
     Choices, Outcome, Reading, Solved, State, Version, merge_with_choices, shown_place, state_of, unmerged_versions,
 };
@@ -50,10 +50,14 @@ pub(super) fn run_unmerged(call: &Call, file: &str) -> Result<Answer> {
     let solved = merge_with_choices(&versions, None, Reading::of(file), &choices)?;
     let output = call.value("output").filter(|output| output != STANDARD_INPUT);
     let is_done = solved.merged.outcome.is_fine();
-    if let Some(output) = output.as_ref().filter(|output| Path::new(output).exists()) {
-        return Err(
-            Failure::new(format!("{output} exists, so it stays as it is")).tip("-o takes the name of a new file")
-        );
+    let is_new_place = |output: &String| !is_same_file(output, file) && is_empty_file(output);
+    let is_empty_output = output.as_ref().is_some_and(is_new_place);
+    if let Some(output) = output
+        .as_ref()
+        .filter(|output| !is_empty_output && Path::new(output).exists())
+    {
+        let failure = Failure::new(format!("{output} exists, so it stays as it is"));
+        return Err(failure.tip("-o takes the name of a new or an empty file"));
     }
     if is_done && output.is_none() && !is_trial && state != State::AsGitLeftIt {
         let message = format!("{file} is not as git left it, so {PROGRAM} does not write over your changes");
@@ -71,7 +75,10 @@ pub(super) fn run_unmerged(call: &Call, file: &str) -> Result<Answer> {
     ));
     let is_written = is_done && !is_trial;
     if is_written {
-        let before = output.is_none().then_some(now.as_slice());
+        let before = match output {
+            None => Some(now.as_slice()),
+            Some(_) => is_empty_output.then_some(&[][..]),
+        };
         let options = Options {
             force: before.is_some(),
             ..Options::default()
@@ -201,6 +208,12 @@ impl<'a> Listing<'a> {
             Outcome::Conflict(reason) | Outcome::Mistake(reason) => Some(reason),
             _ => None,
         };
+        let unchecked = match &self.solved.merged.outcome {
+            Outcome::Unchecked(reason) | Outcome::NotAll(reason) => {
+                format!("  \"unchecked\": {},\n", json::string(reason))
+            }
+            _ => String::new(),
+        };
         let changes: Vec<&Change> = match &self.solved.merged.outcome {
             Outcome::Entries(changes) => changes.iter().collect(),
             Outcome::Chosen { chosen, others } => chosen.iter().chain(others).collect(),
@@ -215,7 +228,7 @@ impl<'a> Listing<'a> {
             format!("{{\"place\": {}, \"by\": \"{by}\"}}", json::string(&change.place))
         });
         format!(
-            "{{\n  \"written\": {is_written},\n  \"open\": {},\n  \"reason\": {},\n  \"changes\": {}\n}}\n",
+            "{{\n  \"written\": {is_written},\n  \"open\": {},\n  \"reason\": {},\n{unchecked}  \"changes\": {}\n}}\n",
             list(&open.collect::<Vec<_>>()),
             reason.map_or_else(|| "null".into(), |reason| json::string(reason)),
             list(&changes.collect::<Vec<_>>())

@@ -461,6 +461,7 @@ $ confq merge web.yml --theirs image --ours replicas --format json 2> /dev/null
 | `text` | the lines of the entry with the comment above it, only with `--dry-run` |
 | `reason` | null, or why a side for each place is not enough. Then somebody has to repair the marks in the file |
 | `changes` | after the merge, what comes from where: `by` is `ours`, `theirs` or `both` |
+| `unchecked` | only there if git joined the lines and confq could not check them, or not all of them: why |
 
 ## JSON Patch
 

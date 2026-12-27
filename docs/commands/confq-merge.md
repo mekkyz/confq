@@ -75,7 +75,7 @@ An example with its output, and when confq stops, is in [Solve a git conflict in
 
 `-o`, `--output <FILE>`
 
-Write the result into a new file, or into `OURS`.
+Write the result into a new or an empty file, or into `OURS`.
 
 ### `--ours`
 
@@ -88,6 +88,12 @@ Take ours where both sides changed `PATH`.
 `--theirs <PATH>`
 
 Take theirs there.
+
+### `--marker-size`
+
+`--marker-size <NUMBER>`
+
+How long the marks of a conflict are, default: 7.
 
 ### `--format`
 
