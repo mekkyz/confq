@@ -188,7 +188,7 @@ A comment can have a password in it, for example an old value that somebody swit
 - a comment that could be a line of a file, such as `# image: web`, `# PORT=80` or `# - web`, and the lines that belong to it
 - a single word or number behind a value, and what follows `was` or `old`
 - a comment about a password, or at a value with a name such as `password`, `apiKey` or `DB_TOKEN`
-- in `.env` and INI files, all comments, as long as nobody asks with `--comments`
+- in `.env`, INI and `.properties` files, all comments, as long as nobody asks with `--comments`
 
 In all others, `...` stands for each word that could be a password, such as `hunter2`. A note names the lines of the comments that are not
 shown. This is a good guess and no promise: a password that looks like an everyday word in the middle of a sentence is shown.

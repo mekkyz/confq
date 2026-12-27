@@ -1,7 +1,7 @@
 ---
 name: confq
 license: MIT
-description: Reads and changes values in YAML, JSON, TOML, HCL, .env and INI files with the command line program confq, so that comments and all other lines stay as they are. Use it to look up, set, add, delete or rename values in compose.yml, Kubernetes files, Helm values, workflows, package.json, Cargo.toml, pyproject.toml, main.tf, .env, setup.cfg or the YAML at the top of Markdown files, in one file or a whole folder, to find out who changed a value, and to repair a file that does not load. Not for new files or the text of comments.
+description: Reads and changes values in YAML, JSON, TOML, HCL, .env, INI and .properties files with the command line program confq, so that comments and all other lines stay as they are. Use it to look up, set, add, delete or rename values in compose.yml, Kubernetes files, Helm values, workflows, package.json, Cargo.toml, pyproject.toml, main.tf, .env, setup.cfg or the YAML at the top of Markdown files, in one file or a whole folder, to find out who changed a value, and to repair a file that does not load. Not for new files or the text of comments.
 ---
 
 # confq

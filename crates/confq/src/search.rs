@@ -57,6 +57,10 @@ pub(crate) fn settings_for(word: &str) -> Option<Settings> {
     if is_pattern(last) && last.to_ascii_lowercase().contains(".env") {
         return Settings::of_name(".env");
     }
+    if is_pattern(last) && last.to_ascii_lowercase().ends_with(".properties") {
+        // one of the files can have passwords in it
+        return Settings::of_name("application.properties");
+    }
     Settings::of_name(name)
 }
 
@@ -351,7 +355,9 @@ impl<'call> Search<'call> {
 
     fn is_like_asked(&self, name: &str) -> bool {
         let settings = self.settings.zip(Settings::of_name(name));
-        settings.is_some_and(|(asked, found)| asked.is_env() == found.is_env())
+        settings.is_some_and(|(asked, found)| {
+            (asked.is_env(), asked.is_properties()) == (found.is_env(), found.is_properties())
+        })
     }
 
     /// Adds everything below a folder in the order of the names, but nothing below a link.
@@ -572,7 +578,11 @@ fn is_rubbish(name: &str) -> bool {
 /// The failure for a folder without YAML. It names the JSON and the TOML in it.
 pub(crate) fn no_yaml_in(call: &Call, word: &str) -> Failure {
     if let Some(settings) = settings_for(word) {
-        let kind = if settings.is_env() { ".env" } else { "INI" };
+        let kind = match settings {
+            _ if settings.is_env() => ".env",
+            _ if settings.is_properties() => ".properties",
+            _ => "INI",
+        };
         return Failure::new(format!("there are no {kind} files for {}", on_one_line(word)));
     }
     let json = json_left_out(call, word, &[]).unwrap_or_else(|| ONLY_BY_PATTERN.into());

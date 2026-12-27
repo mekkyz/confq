@@ -10,16 +10,18 @@ const JSON: &str = "{\n  \"name\": \"shop\",\n  \"server\": {\n    \"port\": 80\
 const TOML: &str = "name = \"shop\"\n\n[server]\nport = 80 # main\n";
 const HCL: &str = "name = \"shop\"\n\nserver {\n  port = 80 # main\n}\n";
 const ENV: &str = "# main\nPORT=80\nPASSWORD=geheim1\n";
+const PROPERTIES: &str = "# main\nport=80\nname=shop\n";
 const INI: &str = "name = shop\n\n[server]\nport = 80\n";
 
 /// The column of the page, a file and the path of its port.
-const FORMATS: [(&str, &str, &str, &str); 6] = [
+const FORMATS: [(&str, &str, &str, &str); 7] = [
     ("YAML", "a.yml", YAML, "server.port"),
     ("JSON", "a.json", JSON, "server.port"),
     ("TOML", "a.toml", TOML, "server.port"),
     ("HCL", "a.tf", HCL, "server.port"),
     ("`.env`", ".env", ENV, "PORT"),
     ("INI", "a.ini", INI, "server.port"),
+    ("`.properties`", "a.properties", PROPERTIES, "port"),
 ];
 
 /// The rows about more than the exit code.
@@ -349,7 +351,7 @@ fn a_tip_repeats_the_language() {
 fn a_language_that_says_nothing_is_wrong_use() {
     let place = Workplace::new(&[("a.toml", TOML), ("patch.json", PATCH)]);
     let only = "--language is only for standard input, the name of a file says what it is";
-    let known = "--language is one of yaml, json, jsonc, json5, jsonl, toml, hcl, tf, tfvars, env, ini, gitconfig, markdown, not ";
+    let known = "--language is one of yaml, json, jsonc, json5, jsonl, toml, hcl, tf, tfvars, env, ini, gitconfig, properties, markdown, not ";
     for (words, message) in [
         (vec!["get", "a.toml", "name", "--language", "toml"], only),
         (vec!["a.toml", "--language", "toml"], only),

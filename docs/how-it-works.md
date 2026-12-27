@@ -41,7 +41,7 @@ file, it is [toml_parser](https://crates.io/crates/toml_parser), and for Terrafo
 something else has changed, or if the two parsers do not agree, you get an error and nothing is written.
 
 In a Helm or Jinja template only one parser checks, because the second one does not know the actions in it. The same goes for a few texts
-that it cannot read. A note says so each time. For `.env` and INI files, there is no second parser, so only confq reads the new text again.
+that it cannot read. A note says so each time. For `.env`, INI and `.properties` files, there is no second parser, so only confq reads the new text again.
 
 If a command changes many files, it changes all of them or none. If it is killed in the middle, the next command
 [puts everything back](files.md#if-a-run-is-stopped). A changed file [keeps its owner and its permissions](files.md#permissions-and-links).

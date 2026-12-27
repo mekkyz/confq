@@ -16,8 +16,9 @@ confq changes a value in one file or in a whole folder, and your comments, blank
 change, it writes nothing. It is made for people, scripts and AI agents.
 
 - **Change values** in YAML, [JSON with comments](https://confq.dev/docs/json/), [TOML](https://confq.dev/docs/toml/),
-  [Terraform](https://confq.dev/docs/terraform/), [`.env`](https://confq.dev/docs/env/) and [INI](https://confq.dev/docs/ini/) files and in
-  [the top of a Markdown file](https://confq.dev/docs/markdown/), all with paths such as `services.web.image`.
+  [Terraform](https://confq.dev/docs/terraform/), [`.env`](https://confq.dev/docs/env/), [INI](https://confq.dev/docs/ini/) and
+  [`.properties`](https://confq.dev/docs/properties/) files and in [the top of a Markdown file](https://confq.dev/docs/markdown/), all with
+  paths such as `services.web.image`.
 - **Find mistakes**: a broken file with [a possible repair](https://confq.dev/docs/problems/),
   [values that programs read differently](https://confq.dev/docs/surprising-values/), and
   [keys that Kubernetes, Compose or GitHub do not know](https://confq.dev/docs/commands/validate/).

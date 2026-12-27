@@ -158,7 +158,7 @@ dasel -i json --root '$this["include"][0] = "index.d.ts-new"' < tsconfig.json > 
 
 ## Where the other tools are better
 
-confq knows YAML, JSON, TOML, HCL, `.env` and INI, and no XML or CSV. It converts nothing, except that `get --format json` prints a value of
+confq knows YAML, JSON, TOML, HCL, `.env`, INI and `.properties`, and no XML or CSV. It converts nothing, except that `get --format json` prints a value of
 a file as JSON. It has no language for expressions: `--where` can ask if a value is there or if it is a certain one, but confq cannot
 calculate, compare numbers or put maps together. It has no command for comments either, so you change them in an editor. For all of that,
 take one of these:

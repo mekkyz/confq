@@ -8,10 +8,11 @@ use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::language::is_toml_name;
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
+use crate::search::settings_for;
 use clap::{Arg, Command};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::from_other_tools;
-use confq_core::{Address, SetOptions};
+use confq_core::{Address, SetOptions, Settings};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "rename",
@@ -78,7 +79,10 @@ fn run(call: &Call) -> Result<Answer> {
     let (wanted, name) = match (line, words.as_slice()) {
         (Some(line), [name]) => (line, name),
         (None, [path, name]) => {
-            refuse_whole_path(call, path, name)?;
+            // a key such as server.port is one name there
+            if !settings_for(&named.file).is_some_and(Settings::is_properties) {
+                refuse_whole_path(call, path, name)?;
+            }
             (Wanted::path(call, path)?, name)
         }
         (None, []) => return Err(Failure::wrong_use("PATH is missing")),

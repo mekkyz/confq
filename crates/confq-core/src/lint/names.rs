@@ -26,6 +26,16 @@ pub(super) fn check(tree: &Tree) -> Vec<Finding> {
         let (message, fix) = if tree.settings().is_some_and(Settings::is_env) {
             let message = format!("{}, so no program reads what is meant", problem.message);
             (sentence(&message), "Add the missing quote.")
+        } else if tree.settings().is_some_and(Settings::is_properties) {
+            (
+                format!(
+                    "Java cannot read the file: {}.",
+                    problem
+                        .message
+                        .trim_start_matches("Java cannot read this line, because ")
+                ),
+                "Write four digits behind the \\u, or \\\\ for a \\.",
+            )
         } else {
             (
                 format!("The file cannot be read as INI: {}.", problem.message),

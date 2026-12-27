@@ -2,7 +2,7 @@
 
 use super::{Form, Settings};
 use crate::program::PROGRAM;
-use crate::tree::{Kind, Style};
+use crate::tree::{Kind, NodeId, Style, Tree};
 
 /// The files of Python tools, which are read with `configparser`.
 const PYTHON: [&str; 8] = [
@@ -18,6 +18,29 @@ const PYTHON: [&str; 8] = [
 
 /// Files with a name of INI and with rules of their own.
 const OTHERS: [&str; 3] = ["php.ini", "desktop.ini", "browscap.ini"];
+
+/// Words in the name of a `.properties` file that often has passwords in it, such as `db.properties`.
+const SECRETS: [&str; 18] = [
+    // Spring and Gradle
+    "application",
+    "bootstrap",
+    "gradle",
+    "local",
+    "secret",
+    "secrets",
+    "credential",
+    "credentials",
+    "password",
+    "passwords",
+    "keystore",
+    "key",
+    "signing",
+    "database",
+    "datasource",
+    "db",
+    "jdbc",
+    "private",
+];
 
 /// The last part of a path, in small letters.
 fn file_of(name: &str) -> String {
@@ -37,6 +60,12 @@ pub fn is_env_example(name: &str) -> bool {
     is_env_name(name) && file_of(name).split('.').any(|part| ENDS.contains(&part))
 }
 
+/// True for `application-prod.properties`, but not for `gradle-wrapper.properties`, which has no password in it.
+fn is_secret_name(file: &str) -> bool {
+    let mut words = file.split(|letter: char| !letter.is_alphanumeric());
+    file != "gradle-wrapper.properties" && words.any(|word| SECRETS.contains(&word))
+}
+
 /// Names such as `app.conf`, which only some INI files have.
 fn needs_proof(name: &str) -> bool {
     [".conf", ".cfg", ".cnf"].iter().any(|end| file_of(name).ends_with(end)) && file_of(name) != "setup.cfg"
@@ -52,6 +81,7 @@ impl Settings {
         let is_git = file == "config" && place.contains(".git/") || place.ends_with("git/config");
         let (form, has_passwords) = match file.as_str() {
             _ if is_env_name(name) => (Form::Env, true),
+            file if file.ends_with(".properties") => (Form::Properties, is_secret_name(file)),
             ".npmrc" => (Form::Npm, true),
             // a url can have a token in it
             ".gitconfig" | "gitconfig" => (Form::Git, true),
@@ -82,6 +112,9 @@ impl Settings {
     /// False for a text that is a map or a list in YAML, and for one that is no INI.
     pub fn can_read(self, text: &str) -> bool {
         let tree = crate::parse(text);
+        if self.is_properties() {
+            return !is_nested(&tree);
+        }
         // MESSAGE=hello: world is no map, and [server] alone is no list
         let is_line = |(key, _)| tree.value(key).contains('=');
         let is_yaml = tree.problems().is_empty()
@@ -127,6 +160,22 @@ impl Settings {
             Some(span) => Some(format!("line {} is no key = value", reading.place(span).line)),
             None => None,
         }
+    }
+}
+
+/// True for YAML with a map or a list below a key, or with a list. `a: 1` alone is a line that Java reads too.
+fn is_nested(tree: &Tree) -> bool {
+    let is_block = |id: NodeId| {
+        let node = tree.node(id);
+        node.is_collection() && node.style == Style::Block
+    };
+    let Some(root) = tree.first_root().filter(|_| tree.problems().is_empty()) else {
+        return false;
+    };
+    let node = tree.node(root);
+    match node.kind {
+        Kind::Map if node.style == Style::Block => tree.entries(root).any(|(_, value)| is_block(value)),
+        kind => matches!(kind, Kind::Map | Kind::List),
     }
 }
 
@@ -213,6 +262,26 @@ mod tests {
             (".config/git/config", ini, Some((Form::Git, true))),
             (".gitmodules", ini, Some((Form::Git, false))),
             ("config", ini, None),
+            ("messages.properties", "a=1\n", Some((Form::Properties, false))),
+            (
+                "a/application-prod.properties",
+                "a: 1\n",
+                Some((Form::Properties, true)),
+            ),
+            ("gradle.properties", "a=1\n", Some((Form::Properties, true))),
+            (
+                "gradle/wrapper/gradle-wrapper.properties",
+                "a=1\n",
+                Some((Form::Properties, false)),
+            ),
+            ("monkey.properties", "a=1\n", Some((Form::Properties, false))),
+            (
+                "a.properties",
+                "a: [1, 2]\nb: {c: 1}\n",
+                Some((Form::Properties, false)),
+            ),
+            ("a.properties", "a:\n  b: 1\n", None),
+            ("a.properties", "- a\n", None),
         ] {
             assert_eq!(of(name, text), expected, "{name} {text:?}");
         }

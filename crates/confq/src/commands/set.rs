@@ -21,7 +21,7 @@ pub(super) const ENTRY: Entry = Entry {
     line: "change or add values",
     summary: "Change or add values, every other line stays the same",
     text: "
-All changes are made or none. TOML and HCL work too. In .env and INI, all is text.
+All are made or none. TOML, HCL work too. In .env, INI, .properties all is text.
 
 A text stays a text and keeps its quotes: \"3.9\" becomes \"3.10\" and not the
 number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:

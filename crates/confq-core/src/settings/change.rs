@@ -2,12 +2,14 @@
 
 use super::bash::note_open_quote;
 use super::tree::{is_at, parse_settings, parts_of};
-use super::{BY_HAND, COMMENT, Entry, Form, Reading, Section, Settings, around_key, edit, git, has_comment, slice_of};
+use super::{
+    BY_HAND, COMMENT, Entry, Form, Reading, Section, Settings, around_key, edit, git, has_comment, properties, slice_of,
+};
 use crate::change::{Action, Change, Edit, apply};
 use crate::editor::Done;
 use crate::expected::Checked;
 use crate::find::Found;
-use crate::lines::{first_break, line_start_of_text, next_line, slice, text_start};
+use crate::lines::{first_break, is_blank_line, line_start_of_text, next_line, slice, text_start};
 use crate::path::{Path, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::proof::mistake;
@@ -148,7 +150,7 @@ impl<'text> Open<'text> {
         let is_key = |step: &&Step| step.as_key().is_some();
         let keys = path.steps().iter().take_while(is_key).count();
         let most = match self.settings.form {
-            Form::Env => 1,
+            Form::Env | Form::Properties => 1,
             Form::Git => 3,
             _ => 2,
         };
@@ -160,6 +162,10 @@ impl<'text> Open<'text> {
             Form::Env => (
                 "a .env file has only names, and nothing is below a name",
                 "write one name such as PORT",
+            ),
+            Form::Properties => (
+                "a .properties file has only names, and nothing is below a name",
+                "write one name such as server.port",
             ),
             Form::Git => (
                 "a config file of git has only sections with keys in them",
@@ -180,15 +186,31 @@ impl<'text> Open<'text> {
             Kind::List => self.tree.children(found.value).collect(),
             _ => vec![found.value],
         };
-        Ok(Target::Entries(
-            entries.into_iter().filter_map(|value| self.entry_of(value)).collect(),
-        ))
+        let mut entries: Vec<usize> = entries.into_iter().filter_map(|value| self.entry_of(value)).collect();
+        if self.settings.is_properties()
+            && let Some(last) = entries.pop()
+        {
+            // without the last one, Java would take the one above it
+            entries = (0..last)
+                .filter(|at| self.is_same_key(*at, last))
+                .chain([last])
+                .collect();
+        }
+        Ok(Target::Entries(entries))
+    }
+
+    fn is_same_key(&self, one: usize, two: usize) -> bool {
+        let id = |at: usize| {
+            let entry = self.reading.entries.get(at)?;
+            Some(self.settings.id_of_key(entry.key))
+        };
+        id(one) == id(two)
     }
 
     /// The number of the entry with this value.
     fn entry_of(&self, value: NodeId) -> Option<usize> {
         let start = self.tree.node(value).span.start;
-        self.reading.entries.iter().position(|entry| is_at(entry, start))
+        self.reading.entries.iter().rposition(|entry| is_at(entry, start))
     }
 
     fn entry_on_line(&self, line: usize) -> Result<usize> {
@@ -326,6 +348,9 @@ impl<'text> Open<'text> {
         if let Some(doubt) = entry.doubt {
             return Err(self.open_quote(entry, name).unwrap_or_else(|| stop(doubt)));
         }
+        if self.settings.is_properties() {
+            return Ok(self.replace_in_properties(entry, value));
+        }
         let is_git = self.settings.form == Form::Git;
         if let Some(span) = entry.value.filter(|span| span.is_empty() && value.is_empty()) {
             return Ok((edit(span, String::new()), Vec::new()));
@@ -397,6 +422,41 @@ impl<'text> Open<'text> {
         Ok((edit(whole, format!("{start}{written}{gap}")), notes))
     }
 
+    fn replace_in_properties(&self, entry: &Entry, value: &str) -> (Edit, Vec<Note>) {
+        let written = properties::written(value);
+        let key_end = entry.key_span.end as usize;
+        let own = self.settings.id_of_key(entry.key);
+        let twin = self
+            .reading
+            .entries
+            .iter()
+            .find(|other| other.key_span != entry.key_span && self.settings.id_of_key(other.key) == own);
+        let note = twin.map(|twin| {
+            let line = self.reading.place(twin.span).line;
+            Note::new(format!(
+                "{own} is on line {line} too, and Java takes the last one, which has the new value"
+            ))
+        });
+        let notes = note.into_iter().collect();
+        let Some(span) = entry.value else {
+            let text = match slice_of(self.text, entry.span).trim_end_matches(['\n', '\r']) {
+                _ if value.is_empty() => return (edit(Span::new(key_end, key_end), String::new()), Vec::new()),
+                line => line,
+            };
+            let end = (entry.span.start as usize + text.len()).max(key_end);
+            return (edit(Span::new(key_end, end), format!("={written}")), notes);
+        };
+        let old = slice_of(self.text, span);
+        if self.settings.plain(old) == value {
+            return (edit(span, old.to_string()), Vec::new());
+        }
+        let before = slice(self.text, key_end, span.start as usize);
+        // name =
+        let is_wide = old.is_empty() && before.starts_with(' ') && before.ends_with(['=', ':']);
+        let gap = if is_wide { " " } else { "" };
+        (edit(span, format!("{gap}{written}")), notes)
+    }
+
     /// The problem with a value in quotes that programs do not agree on, if it goes over several lines.
     fn open_quote(&self, entry: &Entry, name: &str) -> Option<Problem> {
         let value = entry
@@ -425,7 +485,7 @@ impl<'text> Open<'text> {
         let signs: &[char] = match self.settings.form {
             Form::Env => &['#'],
             Form::Ini | Form::Npm => &['#', ';'],
-            Form::Python | Form::Git => return None,
+            Form::Python | Form::Git | Form::Properties => return None,
         };
         let sign = old
             .chars()
@@ -450,6 +510,7 @@ impl<'text> Open<'text> {
         let is_open = match self.settings.form {
             Form::Env | Form::Ini => ends_open,
             Form::Python | Form::Npm => false,
+            Form::Properties => properties::is_open(slice_of(self.text, last.span)),
             Form::Git => last.doubt.is_some(),
         };
         if is_open {
@@ -490,10 +551,15 @@ impl<'text> Open<'text> {
                 _ => ("every program", "_"),
             };
             let message = format!("{name} is no name that {reader} can read");
-            let hint = format!("a name has letters, digits and {sign}");
+            let hint = match settings.form {
+                Form::Properties => "write a name such as server.port".to_string(),
+                _ => format!("a name has letters, digits and {sign}"),
+            };
             return Err(Problem::new("wrong-key", message, hint));
         }
         let section = section.as_deref();
+        let own_key = settings.written_key(key);
+        let key = own_key.as_str();
         let is_beside = |entry: &&Entry| self.is_same_section(entry.section, section);
         let beside: Vec<&Entry> = reading.entries.iter().filter(is_beside).collect();
         if let Some(last) = beside.last() {
@@ -534,9 +600,13 @@ impl<'text> Open<'text> {
             Some(like) => {
                 let [before, _] = around_key(text, beside.last().unwrap_or(like));
                 let [_, between] = around_key(text, like);
+                // for Java, both can go on in the next line
+                let is_long = |part: &str| part.contains(['\n', '\r']);
+                let before = if is_long(before) { "" } else { before };
+                let between = if is_long(between) { "=" } else { between };
                 format!("{before}{key}{between}")
             }
-            None if matches!(settings.form, Form::Env | Form::Npm) => format!("{key}="),
+            None if matches!(settings.form, Form::Env | Form::Npm | Form::Properties) => format!("{key}="),
             None if settings.form == Form::Git => {
                 let like = reading.entries.iter().find(|entry| entry.value.is_some());
                 like.map_or_else(|| format!("\t{key} = "), |like| self.beginning_like(like, key))
@@ -606,13 +676,20 @@ impl<'text> Open<'text> {
         let keys: Vec<&str> = path.steps().iter().filter_map(Step::as_key).collect();
         let settings = self.settings;
         let (key, around) = keys.split_last().ok_or_else(other_data)?;
-        let (key, section) = (settings.id_of_key(key), settings.id_of(around.iter().copied()));
+        let key = match settings.form {
+            // a path has no escapes
+            Form::Properties => (*key).to_string(),
+            _ => settings.id_of_key(key),
+        };
+        let section = settings.id_of(around.iter().copied());
         let is_new = |entry: &Entry| {
             settings.id_of_key(entry.key) == key
                 && settings.id_of_section(entry.section) == section
                 && entry
                     .value
-                    .is_some_and(|span| settings.plain(slice_of(text, span)) == value)
+                    .map_or(settings.is_properties() && value.is_empty(), |span| {
+                        settings.plain(slice_of(text, span)) == value
+                    })
         };
         let expected = all_lines(settings, &self.reading, |number, _| Some(number) != changed);
         let is_right = |(place, entry): (usize, &Entry)| {
@@ -665,14 +742,18 @@ impl<'text> Open<'text> {
         if self.settings.form == Form::Git {
             return Vec::new();
         }
-        let name = owner.key;
+        let name = self.settings.id_of_key(owner.key);
+        let name = name.as_str();
+        let is_java = self.settings.is_properties();
         let for_python = format!("%({name})s");
         let is_used = |value: &str| {
             !self.settings.is_env() && value.contains(&for_python)
                 || value.match_indices(name).any(|(at, _)| {
                     let is_start = slice(value, 0, at).ends_with(['$', '{']) && slice(value, 0, at).contains('$');
                     let next = slice(value, at + name.len(), value.len()).chars().next();
-                    is_start && !next.is_some_and(|next| next.is_alphanumeric() || next == '_')
+                    let is_longer =
+                        |next: char| next.is_alphanumeric() || next == '_' || is_java && "-.[".contains(next);
+                    is_start && !next.is_some_and(is_longer)
                 })
         };
         let entries = self.reading.entries.iter().enumerate();
@@ -734,11 +815,17 @@ fn delete_entry(open: &Open, at: usize) -> Result<(String, Vec<Note>)> {
     };
     let span = without_double_gap(text, Span::new(start, entry.span.end as usize));
     let after = apply(text, &[edit(span, String::new())])?;
-    check_rest(
-        settings,
-        &after,
-        &all_lines(settings, reading, |number, _| number != at),
-    )?;
+    let expected = all_lines(settings, reading, |number, _| number != at);
+    check_rest(settings, &after, &expected).map_err(|problem| {
+        if !settings.is_properties() {
+            return problem;
+        }
+        let message = format!(
+            "{} cannot be deleted safely, because of a \\ on a line of its own near it",
+            entry.key
+        );
+        Problem::new("unsure-value", message, BY_HAND).at(reading.place(entry.span))
+    })?;
     if entry.has_other_name(text) {
         let old = entry.value.map_or("", |value| slice_of(text, value));
         notes.extend(
@@ -793,7 +880,12 @@ fn all_lines(settings: Settings, reading: &Reading, is_wanted: impl Fn(usize, &E
     let entries = reading.entries.iter().enumerate();
     let entries = entries.filter(|(number, entry)| is_wanted(*number, entry));
     let line = |(_, entry): (usize, &Entry)| {
-        let line = slice_of(reading.text, entry.span).trim_end().to_string();
+        let line = slice_of(reading.text, entry.span);
+        let line = match settings.form {
+            Form::Properties => line.trim_end_matches(['\n', '\r']),
+            _ => line.trim_end(),
+        };
+        let line = line.to_string();
         (settings.id_of_section(entry.section), line)
     };
     let includes = reading.includes.iter();
@@ -825,18 +917,25 @@ fn without_double_gap(text: &str, span: Span) -> Span {
     let above = slice(text, 0, start);
     let has_gap_above = start == text_start(text) || above.ends_with("\n\n") || above.ends_with("\r\n\r\n");
     let below = next_line(text, end);
-    if has_gap_above && below > end && slice(text, end, below).trim().is_empty() {
+    // no trim(), because other blanks are a name for Java
+    if has_gap_above && below > end && is_blank_line(text, end) {
         return Span::new(start, below);
     }
-    if has_gap_above && end == text.len() && start > text_start(text) {
-        let kept = above.trim_end_matches(['\n', '\r']).len();
+    let kept = above.trim_end_matches(['\n', '\r']).len();
+    // the empty line ends what goes on behind a \
+    let is_needed = slice(text, 0, kept).ends_with('\\');
+    if has_gap_above && end == text.len() && start > text_start(text) && !is_needed {
         return Span::new(next_line(text, kept), end);
     }
     span
 }
 
 fn is_comment(settings: Settings, line: &str) -> bool {
-    line.starts_with('#') || line.starts_with(';') && !settings.is_env()
+    match settings.form {
+        Form::Env => line.starts_with('#'),
+        Form::Properties => line.starts_with(['#', '!']),
+        _ => line.starts_with(['#', ';']),
+    }
 }
 
 /// Takes the comments directly below a section, but not the ones of the next header.
@@ -968,7 +1067,8 @@ fn rename_entries(open: &Open, path: &Path, entries: &[usize], name: &str) -> Re
     let mut others = reading.entries.iter().enumerate();
     let is_there = |(number, other): &(usize, &Entry)| {
         let is_near = || open.is_same_section(other.section, first.section);
-        !entries.contains(number) && settings.is_same_name(other.key, name) && is_near()
+        let is_same = settings.is_properties() && settings.id_of_key(other.key) == name;
+        !entries.contains(number) && (is_same || settings.is_same_name(other.key, name)) && is_near()
     };
     if let Some((_, other)) = others.find(is_there) {
         let line = reading.place(other.span).line;
@@ -977,7 +1077,9 @@ fn rename_entries(open: &Open, path: &Path, entries: &[usize], name: &str) -> Re
     let checked = reading.check_new_name(name);
     checked.map_err(|problem| problem.during(format!("{old} cannot be renamed")))?;
     let renamed = entries.iter().filter_map(|at| reading.entries.get(*at));
-    let edits: Vec<Edit> = renamed.map(|entry| edit(entry.key_span, name.to_string())).collect();
+    let edits: Vec<Edit> = renamed
+        .map(|entry| edit(entry.key_span, settings.written_key(name)))
+        .collect();
     let after = apply(open.text, &edits)?;
     let of = |reading: &Reading| -> Vec<(Option<String>, String, Option<String>)> {
         let value = |entry: &Entry| entry.value.map(|value| slice_of(reading.text, value).to_string());
@@ -988,7 +1090,7 @@ fn rename_entries(open: &Open, path: &Path, entries: &[usize], name: &str) -> Re
     let mut expected = of(reading);
     for (number, (_, key, _)) in expected.iter_mut().enumerate() {
         if entries.contains(&number) {
-            *key = name.to_string();
+            *key = settings.written_key(name);
         }
     }
     if of(&settings.read(&after)?) != expected {
@@ -1017,7 +1119,7 @@ impl Settings {
                 (Form::Env, Some('\'')) => !value.contains(['\'', '\\']),
                 (Form::Env, Some('"')) => !value.contains(['"', '\\', '$', '`']),
                 (Form::Env, Some(_)) => false,
-                (Form::Git, _) => false,
+                (Form::Git | Form::Properties, _) => false,
                 (Form::Python, _) => {
                     // ` #` is a comment for tox and pytest, and a part of the value for all others
                     let has_blank = |at: usize| self.has_passwords || slice(value, 0, at).ends_with([' ', '\t']);
@@ -1038,6 +1140,9 @@ impl Settings {
         if self.form == Form::Git {
             let written = git::written(value, false).ok_or_else(|| no_form(name))?;
             return Ok((written, Vec::new()));
+        }
+        if self.is_properties() {
+            return Ok((properties::written(value), Vec::new()));
         }
         if self.fits(value, None) {
             return Ok((value.to_string(), Vec::new()));

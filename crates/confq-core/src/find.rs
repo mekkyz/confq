@@ -4,6 +4,7 @@ use crate::entries::Places;
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::Meaning;
+use crate::settings::Settings;
 use crate::template::{check_collection, unreadable_definition};
 use crate::text::{MOST_SHOWN, listed, shown_alias};
 use crate::tree::{Kind, NodeId, Style, Tree};
@@ -329,10 +330,14 @@ impl Tree<'_> {
             .iter()
             .find(|key| key.strip_prefix(wanted).is_some_and(|rest| rest.starts_with('.')))
         {
-            let message = format!(
-                "there is a key {}, write it in double quotes because of the dot",
-                show(key)
-            );
+            let message = if self.settings().is_some_and(Settings::is_properties) {
+                format!("there is a key {key}, and it is one name with all of its dots")
+            } else {
+                format!(
+                    "there is a key {}, write it in double quotes because of the dot",
+                    show(key)
+                )
+            };
             return Problem::new("no-such-key", message, "").at(place);
         }
         let shown: Vec<_> = keys.iter().map(|key| show(key)).collect();

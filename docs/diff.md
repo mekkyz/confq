@@ -53,7 +53,8 @@ $ confq diff old.yml new.yml
 
 If something differs, the exit code is 1, as with `diff`. Both names have to be files, not folders.
 
-[TOML files](toml.md#compare-two-versions) such as `Cargo.toml` work too, and so do [INI files](ini.md), and [`.env` files](env.md) without their values.
+[TOML files](toml.md#compare-two-versions) such as `Cargo.toml` work too, and so do [INI](ini.md) and [`.properties`](properties.md) files, and
+[`.env` files](env.md) without their values.
 
 ## Two versions of a chart
 

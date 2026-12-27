@@ -20,7 +20,7 @@ pub(super) const ENTRY: Entry = Entry {
     text: "
 A single value is printed without its quotes, a map or a list as it is in the
 file, but with the values of its aliases. '' is the whole file without the
-comments around it. Merge keys (<<) are followed. TOML, .env and INI work too.
+comments around it. << is followed. TOML, .env, INI and .properties work too.
 
 Keys are separated by dots, and items of a list are counted from [0]: ports[0]
 or ports.0, or containers[name=web] for the item with this name. Keys with dots

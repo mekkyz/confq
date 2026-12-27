@@ -214,8 +214,8 @@ error: nginx.conf: this is neither YAML nor INI, because it has no line such as 
 In `my.cnf`, lines with `!include` and `!includedir` stay where they are. confq does not look into the files that they name, and a value
 there can win over the one that you set.
 
-`php.ini`, `.editorconfig`, `.properties` and the files of systemd such as `shop.service` have rules of their own, and confq does not know
-them.
+`php.ini`, `.editorconfig` and the files of systemd such as `shop.service` have rules of their own, and confq does not know them. The
+`.properties` files of Java have [a page of their own](properties.md).
 
 ## Programs do not agree
 

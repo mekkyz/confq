@@ -487,6 +487,7 @@ impl Changing<'_> {
                 // a new tag goes through `prepare`
                 Work::Tag { .. } => {}
                 // paths to delete belong to the old text
+                Work::Delete { wanted } if deleted.take_replaced(tree, wanted).is_some() => {}
                 Work::Delete { wanted } => {
                     let found = request.choice.several(call, source, (tree, tree), wanted, false)?;
                     for (document, path) in found {
@@ -755,6 +756,16 @@ pub(super) struct Deleted {
 }
 
 impl Deleted {
+    /// The key on a line of `.properties` that has another line below it, which counts for Java.
+    pub(super) fn take_replaced(&mut self, tree: &Tree, wanted: &Wanted) -> Option<Path> {
+        let Wanted::Line { line, column, .. } = wanted else {
+            return None;
+        };
+        let (name, _) = tree.replaced_on_line(*line)?;
+        self.double = Some((*line, *column));
+        Some(Path::from_iter([Step::Key(name)]))
+    }
+
     /// False if the place is there already.
     pub(super) fn add(
         &mut self,

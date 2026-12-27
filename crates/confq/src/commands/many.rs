@@ -248,10 +248,14 @@ fn prepare(call: &Call, file: &FoundFile, request: &Request, count: &mut Count) 
 fn example_condition(word: &str) -> impl Fn(&Work) -> Option<String> {
     let settings = settings_for(word);
     let is_env = settings.is_some_and(Settings::is_env);
+    let is_properties = settings.is_some_and(Settings::is_properties);
     let has_tables = is_toml_name(word) || settings.is_some();
     move |work| {
         if is_env {
             return Some("HOST".into());
+        }
+        if is_properties {
+            return Some("server.port".into());
         }
         let Work::Set { wanted, .. } = work else { return None };
         let path: Path = wanted.address().filter(|_| has_tables)?.to_string().parse().ok()?;

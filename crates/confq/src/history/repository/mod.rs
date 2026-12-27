@@ -144,6 +144,7 @@ pub(super) fn language_of(name: &str) -> &'static str {
         Language::Toml => "TOML",
         Language::Hcl(_) => "HCL",
         Language::Settings(settings) if settings.is_env() => ".env",
+        Language::Settings(settings) if settings.is_properties() => ".properties",
         Language::Settings(_) => "INI",
         Language::Yaml(_) => "YAML",
     }

@@ -9,7 +9,7 @@ use confq_core::suggest::closest;
 use std::sync::OnceLock;
 
 /// The words for each language, the one for messages first, and a name that stands for it.
-const LANGUAGES: [(&[&str], &str); 13] = [
+const LANGUAGES: [(&[&str], &str); 14] = [
     (&["yaml", "yml"], "input.yml"),
     (&["json"], "input.json"),
     (&["jsonc"], "input.jsonc"),
@@ -22,6 +22,8 @@ const LANGUAGES: [(&[&str], &str); 13] = [
     (&["env", "dotenv"], ".env"),
     (&["ini"], "input.ini"),
     (&["gitconfig", "gitmodules"], ".gitconfig"),
+    // it could have a password in it
+    (&["properties"], "application.properties"),
     (&["markdown", "md"], "input.md"),
 ];
 
@@ -126,7 +128,17 @@ mod tests {
 
     #[test]
     fn each_word_has_a_language() {
-        for word in ["yaml", "YML", ".json", "terraform", "dotenv", ".env", "npmrc", "md"] {
+        for word in [
+            "yaml",
+            "YML",
+            ".json",
+            "terraform",
+            "dotenv",
+            ".env",
+            "npmrc",
+            "md",
+            "properties",
+        ] {
             assert!(name_for(word).is_some(), "{word}");
         }
         for word in ["", "docker", "-"] {

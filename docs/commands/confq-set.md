@@ -7,7 +7,7 @@ confq set FILE PATH VALUE [PATH VALUE]... [OPTIONS]
 confq set FILE:LINE VALUE [OPTIONS]
 ```
 
-All changes are made or none. TOML and HCL work too. In `.env` and INI, all is text.
+All are made or none. TOML, HCL work too. In `.env`, INI, `.properties` all is text.
 
 A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the number `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. `--text` and `--yaml` choose for all values.
 

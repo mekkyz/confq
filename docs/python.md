@@ -354,7 +354,7 @@ stays a date.
 - A JSON file stays JSON, also with comments such as in a `tsconfig.json`. A comment goes only with an entry that is deleted or replaced.
 - To delete several items of a list, go backwards, because the items behind a deleted one move up:
   `for entry in reversed(doc.paths("env")): ... doc.delete(entry.path)`.
-- [`.env` files](env.md) and [INI files](ini.md) work too. `doc.get` gives every value as a `str`, and in `doc.paths()` the values of `.env`
+- [`.env`](env.md), [INI](ini.md) and [`.properties`](properties.md) files work too. `doc.get` gives every value as a `str`, and in `doc.paths()` the values of `.env`
   files, and of others that often hold passwords, such as `.npmrc`, are `None`.
 - [Terraform files](terraform.md) work too. `doc.get` gives an expression such as `var.size` as the `str` `"${var.size}"`, and a block always
   in a list, as in the JSON of Terraform. `doc.set` takes the same, and `parse=True` reads a `str` as HCL.

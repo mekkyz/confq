@@ -398,6 +398,10 @@ impl Tree<'_> {
             }
         };
         let Some(entry) = entry else {
+            if let Some((name, last)) = self.replaced_on_line(line) {
+                let message = format!("Java does not read {name} on line {line}, because it is on line {last} too");
+                return Err(Problem::new("no-value", message, format!("name line {last}")));
+            }
             let message = format!("there is no value on line {line}");
             return Err(Problem::new("no-value", message, "name a line with a key or a value"));
         };

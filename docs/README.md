@@ -21,6 +21,7 @@ New here? Start with the [first steps](first-steps.md), or try it in the [playgr
 - [Change values in TOML](toml.md): the same for `Cargo.toml` or `pyproject.toml`
 - [Change a value in .env and show no password](env.md): `sed` breaks on a `/`, and the output of a command ends in a log
 - [Change a value in an INI file](ini.md): the same for `app.ini`, `setup.cfg`, `.npmrc` and `.gitmodules`
+- [Change a value in a .properties file](properties.md): the same for Java, Spring and Gradle, by the rules of Java
 - [Change Terraform files](terraform.md): raise a version, or change one block among several equal ones
 - [Keep blank lines with yq](yq-blank-lines.md): yq changes more lines than you want
 - [Update an image tag from a script](image-versions.md): your build made a new image, and the manifests need its tag

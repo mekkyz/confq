@@ -379,6 +379,13 @@ impl Changing<'_> {
         let mut sorted = Vec::new();
         for (number, work) in self.request.steps.iter().enumerate() {
             let is_set = work.is_set();
+            if let Work::Delete { wanted } = work
+                && let Some(path) = deleted.take_replaced(self.tree, wanted)
+            {
+                is_meant = true;
+                values.push(removed(0, typed_line(wanted), path, None));
+                continue;
+            }
             // an earlier step may have added the place of this one, but paths to delete belong to the old text
             let text = editor.text().to_string();
             let again = (number > 0 && is_set).then(|| self.tree.read_again(&text));
@@ -420,18 +427,8 @@ impl Changing<'_> {
                     .add(self.tree, document, path.clone(), work.wanted())
                     .map_err(explain)?
                 {
-                    values.push(ChangedValue {
-                        document,
-                        line: line.unwrap_or_else(|| typed_line(work.wanted())),
-                        line_after: None,
-                        place: path.clone(),
-                        path,
-                        // one of two equal keys has no path
-                        old: Some(old.unwrap_or_default()),
-                        new: None,
-                        name: None,
-                        to: None,
-                    });
+                    let line = line.unwrap_or_else(|| typed_line(work.wanted()));
+                    values.push(removed(document, line, path, old));
                 }
             }
         }
@@ -1008,6 +1005,21 @@ fn typed_line(wanted: &Wanted) -> String {
     match wanted {
         Wanted::Line { line, .. } => line.to_string(),
         Wanted::Path { .. } => String::new(),
+    }
+}
+
+fn removed(document: usize, line: String, path: Path, old: Option<String>) -> ChangedValue {
+    ChangedValue {
+        document,
+        line,
+        line_after: None,
+        place: path.clone(),
+        path,
+        // one of two equal keys has no path
+        old: Some(old.unwrap_or_default()),
+        new: None,
+        name: None,
+        to: None,
     }
 }
 

@@ -503,6 +503,7 @@ fn skipped_language(walk: &Walk) -> &'static str {
         (Some(language), 1) => language,
         (None, _) => "YAML",
         _ if languages.contains(".env") => "YAML or .env",
+        _ if languages.contains(".properties") => "YAML or .properties",
         _ if languages.contains("INI") => "YAML or INI",
         _ => "YAML or TOML",
     }

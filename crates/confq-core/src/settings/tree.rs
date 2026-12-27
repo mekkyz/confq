@@ -1,6 +1,6 @@
 //! `.env` and INI in the same tree as YAML, so paths, conditions and answers are the same.
 
-use super::{Entry, Form, Reading, Section, Settings, git, slice_of};
+use super::{Entry, Form, Reading, Section, Settings, git, properties, slice_of};
 use crate::cut::Shown;
 use crate::find::Found;
 use crate::lines::slice;
@@ -65,6 +65,7 @@ fn add_nodes(nodes: &mut Nodes, root: NodeId, settings: Settings, reading: &Read
         *counts.entry(name_of(entry)).or_default() += 1;
     }
     let mut sections = reading.sections.iter().peekable();
+    let mut seen: HashMap<String, usize> = HashMap::new();
     let mut map = root;
     for entry in reading.entries.iter().map(Some).chain([None]) {
         let start = entry.map_or(u32::MAX, |entry| entry.span.start) as usize;
@@ -98,6 +99,15 @@ fn add_nodes(nodes: &mut Nodes, root: NodeId, settings: Settings, reading: &Read
         };
         parts.push((TokenKind::Plain, entry.key_span));
         let name = name_of(entry);
+        if settings.is_properties() {
+            let count = seen.entry(name.1.clone()).or_default();
+            *count += 1;
+            // Java takes the last one
+            if *count < counts.get(&name).copied().unwrap_or(1) {
+                parts.push((TokenKind::Plain, value));
+                continue;
+            }
+        }
         let list = lists.get(&name).copied();
         let owner = list.unwrap_or_else(|| {
             let key = nodes.add(node(Kind::Scalar, Style::Plain, entry.key_span));
@@ -131,6 +141,10 @@ fn value_of(settings: Settings, text: &str, entry: &Entry) -> Option<(Span, Styl
             Some((value, if is_plain { Style::Plain } else { Style::Double }))
         }
         (Some(value), None) => Some((value, Style::Plain)),
+        (None, _) if settings.is_properties() => {
+            let end = entry.key_span.end as usize;
+            Some((Span::new(end, end), Style::Plain))
+        }
         // such as skip-networking in my.cnf
         (None, _) if !settings.is_env() => {
             let end = entry.key_span.end as usize;
@@ -177,7 +191,7 @@ impl Tree<'_> {
         }
         let (reading, settings) = (self.reading_of_settings()?, self.settings()?);
         let start = self.node(id).span.start;
-        let entry = reading.entries.iter().find(|entry| is_at(entry, start))?;
+        let entry = reading.entries.iter().rfind(|entry| is_at(entry, start))?;
         let value = entry.value.map_or("", |value| slice_of(self.text, value));
         let doubt = entry.doubt.or_else(|| settings.doubt_of(self.text, entry, value))?;
         Some(Note::new(doubt).at(reading.place(entry.span)))
@@ -277,6 +291,21 @@ impl Tree<'_> {
         found.collect()
     }
 
+    /// The key on a line of a `.properties` file and the last line with this key, if it is another one.
+    pub fn replaced_on_line(&self, line: usize) -> Option<(String, usize)> {
+        let settings = self.settings().filter(|settings| settings.is_properties())?;
+        let reading = self.reading_of_settings()?;
+        let lines = Lines::new(self.text);
+        let line_of = |entry: &Entry| lines.line(entry.key_span.start as usize);
+        let here = reading.entries.iter().find(|entry| line_of(entry) == line)?;
+        let name = settings.id_of_key(here.key);
+        let last = reading
+            .entries
+            .iter()
+            .rfind(|entry| settings.id_of_key(entry.key) == name)?;
+        (last.key_span != here.key_span).then(|| (name, line_of(last)))
+    }
+
     /// Names that are there twice, each with its line and what programs do then.
     pub(crate) fn repeated_names(&self) -> Vec<(Span, String)> {
         let Some((reading, settings)) = self.reading_of_settings().zip(self.settings()) else {
@@ -289,7 +318,9 @@ impl Tree<'_> {
         let entries: Vec<&Entry> = reading.entries.iter().filter(is_set).collect();
         for (number, entry) in entries.iter().enumerate() {
             let is_first = |other: &&&Entry| {
-                let is_same = entry.key == other.key
+                let is_same = settings.id_of_key(entry.key) == settings.id_of_key(other.key)
+                    && settings.form != Form::Git
+                    || entry.key == other.key
                     || settings.form == Form::Python && settings.is_same_name(entry.key, other.key);
                 settings.id_of_section(other.section) == settings.id_of_section(entry.section)
                     && is_same
@@ -300,6 +331,7 @@ impl Tree<'_> {
             };
             let what = match settings.form {
                 Form::Env | Form::Npm | Form::Git => "programs take the last one",
+                Form::Properties => "Java takes the last one",
                 Form::Ini => "some programs take the last one, and others refuse the file",
                 Form::Python => "the tools of Python refuse the file",
             };
@@ -350,6 +382,9 @@ impl Tree<'_> {
                 return Some(list.join(Step::Index(number)));
             }
         }
+        if self.settings()?.is_properties() {
+            return self.path_of_names(steps);
+        }
         let count = steps.iter().take_while(|step| step.as_key().is_some()).count();
         let (keys, rest) = steps.split_at_checked(count)?;
         let path = self.path_of_names(keys)?;
@@ -359,6 +394,9 @@ impl Tree<'_> {
 
     fn path_of_names(&self, steps: &[&Step]) -> Option<Path> {
         let (settings, reading) = (self.settings()?, self.reading_of_settings()?);
+        if settings.is_properties() {
+            return self.path_in_properties(steps);
+        }
         let keys: Vec<&str> = steps.iter().filter_map(|step| step.as_key()).collect();
         if settings.form == Form::Git {
             return self.path_in_git(&keys);
@@ -399,6 +437,30 @@ impl Tree<'_> {
             }
             _ => None,
         }
+    }
+
+    /// One name with all dots and brackets in it, as in `servers[0].host`.
+    fn path_in_properties(&self, steps: &[&Step]) -> Option<Path> {
+        let is_pointer = steps.iter().any(|step| matches!(step, Step::Pointer(_)));
+        let mut name = String::new();
+        for step in steps {
+            match step {
+                Step::NewItem => return None,
+                Step::Index(number) => name.extend(["[", &number.to_string(), "]"]),
+                Step::Key(key) | Step::Pointer(key) => {
+                    name.push_str(if name.is_empty() { "" } else { "." });
+                    name.push_str(key);
+                }
+            }
+        }
+        if is_pointer {
+            // a key that starts with a / looks like a JSON Pointer
+            let keys = steps.iter().filter_map(|step| step.as_key());
+            let pointed = keys.fold(String::new(), |name, key| name + "/" + key);
+            let path = Path::from_iter([Step::Key(pointed)]);
+            return self.find(0, &path).is_ok().then_some(path);
+        }
+        Some(Path::from_iter([Step::Key(name)]))
     }
 
     /// The first name is the section and the last one the key. What is between them is one name, also with dots in it.
@@ -497,7 +559,8 @@ fn tokens(text: &str, settings: Settings, parts: &[(TokenKind, Span)]) -> Vec<To
             let word = rest.find([' ', '\t', '\n', '\r', '=']).unwrap_or(rest.len());
             here = match rest.chars().next() {
                 Some('#') => add(TokenKind::Comment, here + line),
-                Some(';') if !settings.is_env() => add(TokenKind::Comment, here + line),
+                Some('!') if settings.is_properties() => add(TokenKind::Comment, here + line),
+                Some(';') if !settings.is_env() && !settings.is_properties() => add(TokenKind::Comment, here + line),
                 Some('=') => add(TokenKind::Equals, here + 1),
                 _ if blanks > 0 => add(TokenKind::Space, here + blanks),
                 _ if line == 0 => add(TokenKind::Break, here + break_length(text.as_bytes(), here).max(1)),
@@ -517,6 +580,9 @@ fn with_quotes(entry: &Entry, value: Span) -> Span {
 /// The text between the quotes, or all lines of a value for Python. Escapes stay, because programs read them in different
 /// ways.
 pub(crate) fn value(settings: Option<Settings>, style: Style, raw: &str) -> Cow<'_, str> {
+    if settings.is_some_and(Settings::is_properties) {
+        return properties::value(raw);
+    }
     if settings.is_some_and(|settings| settings.form == Form::Git) {
         return match style {
             Style::Double => git::value(raw).into(),
@@ -540,9 +606,10 @@ pub(crate) fn value(settings: Option<Settings>, style: Style, raw: &str) -> Cow<
 pub(crate) fn meaning(tree: &Tree, id: NodeId) -> String {
     let node = tree.node(id);
     let text = tree.value(id);
-    let is_git = tree.settings().is_some_and(|settings| settings.form == Form::Git);
+    let is_exact = |settings: Settings| matches!(settings.form, Form::Git | Form::Properties);
+    let is_exact = tree.settings().is_some_and(is_exact);
     let mark = match node.style {
-        Style::Double | Style::Plain if is_git => "",
+        Style::Double | Style::Plain if is_exact => "",
         Style::Double if text.contains(['\\', '$']) => "\"",
         Style::Plain if text.contains(['\\', '$', '#', '`']) => " ",
         Style::Empty => "\0",

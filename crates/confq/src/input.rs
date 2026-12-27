@@ -492,7 +492,11 @@ fn valid_hcl<'text>(name: &str, tree: Tree<'text>) -> Result<Tree<'text>> {
 /// The tree of a `.env` or INI file, or the explanation of its mistake. The message never shows a line of it.
 fn valid_settings<'text>(name: &str, tree: Tree<'text>, settings: Settings) -> Result<Tree<'text>> {
     tree.valid().map_err(|problem| {
-        let code = if settings.is_env() { "broken-env" } else { "broken-ini" };
+        let code = match settings {
+            _ if settings.is_env() => "broken-env",
+            _ if settings.is_properties() => "broken-properties",
+            _ => "broken-ini",
+        };
         let message = problem.to_string();
         broken_file(name, problem, code, message)
     })

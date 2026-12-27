@@ -6,6 +6,7 @@ mod bash;
 mod change;
 mod git;
 mod names;
+mod properties;
 mod quotes;
 mod tree;
 
@@ -46,6 +47,8 @@ enum Form {
     Npm,
     /// `.gitconfig`, where `[remote "origin"]` is a section in a section.
     Git,
+    /// `application.properties` of Java, where each key is one name, also with dots in it.
+    Properties,
 }
 
 const PASSWORDS: &str = "the message does not show the line, because it could be a password";
@@ -93,6 +96,11 @@ impl Settings {
         self.form == Form::Env
     }
 
+    /// True for the `.properties` files of Java, which have only names and no sections.
+    pub fn is_properties(self) -> bool {
+        self.form == Form::Properties
+    }
+
     /// True if no value is shown, unless somebody asks for it.
     pub fn has_passwords(self) -> bool {
         self.has_passwords
@@ -103,6 +111,7 @@ impl Settings {
         match self.form {
             Form::Env => "a .env file",
             Form::Git => "a config file of git",
+            Form::Properties => "a .properties file",
             _ => "an INI file",
         }
     }
@@ -118,7 +127,7 @@ impl Settings {
     /// `extension[]` is a list for PHP and npm.
     fn makes_list(self, key: &str, count: usize) -> bool {
         matches!(self.form, Form::Ini | Form::Npm) && key.ends_with("[]")
-            || (self.has_all_lists || self.form == Form::Git) && count > 1
+            || (self.has_all_lists && !self.is_properties() || self.form == Form::Git) && count > 1
     }
 
     /// The names of a section in a path, each with its place in the header. Only git has two.
@@ -147,6 +156,7 @@ impl Settings {
     fn id_of_key(self, key: &str) -> String {
         match self.form {
             Form::Git => key.to_ascii_lowercase(),
+            Form::Properties => properties::value(key).into_owned(),
             _ => key.to_string(),
         }
     }
@@ -155,6 +165,7 @@ impl Settings {
     fn plain(self, written: &str) -> String {
         match self.form {
             Form::Git => git::value(written),
+            Form::Properties => properties::value(written).into_owned(),
             _ => written.to_string(),
         }
     }
@@ -167,12 +178,21 @@ impl Settings {
             Form::Ini | Form::Python => b"-.",
             Form::Npm => b"-.:/@[]",
             Form::Git => return git::is_key(name),
+            Form::Properties => return !name.is_empty(),
         };
         let name = match self.form {
             Form::Ini => name.strip_suffix("[]").unwrap_or(name),
             _ => name,
         };
         !name.is_empty() && name.bytes().all(|byte| is_letter(byte) || other.contains(&byte)) && !name.starts_with('[')
+    }
+
+    /// A key as it stands in the file.
+    fn written_key(self, key: &str) -> String {
+        match self.form {
+            Form::Properties => properties::written_key(key),
+            _ => key.to_string(),
+        }
     }
 
     /// `Port` and `port` are the same key for Python and git.
@@ -191,6 +211,7 @@ impl Settings {
                 Some("some programs start a comment at this ; or #")
             }
             (Form::Ini, _) if has_comment(text, entry) => Some(COMMENT),
+            (Form::Properties, _) => properties::doubt_of(text, entry.key_span, value),
             (Form::Git, _) if entry.value.is_none() => Some("git reads a name without = as true"),
             _ => None,
         }
@@ -205,6 +226,7 @@ impl Settings {
                     .env_line(at)
                     .map_err(|problem| reading.with_open_quote_above(problem))?,
                 Form::Git => reading.git_line(at)?,
+                Form::Properties => reading.properties_line(at)?,
                 form => reading.ini_line(at, form)?,
             };
         }

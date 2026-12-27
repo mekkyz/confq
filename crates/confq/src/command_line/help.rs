@@ -65,7 +65,8 @@ pub(crate) fn front_page(ink: Ink) -> String {
     page.push_str(&format!(
         "\n{}\n  A path such as services.web.ports[0] leads to a value, and so does a line: compose.yml:14\n  \
          [*] is every entry and [**] any depth, in a file or a folder.\n  \
-         Only get, paths, set, delete, lint, diff and log know TOML, HCL, .env and INI too.\n  \
+         Only get, paths, set, delete, lint, diff and log know TOML, HCL, .env, INI and\n  \
+         .properties too.\n  \
          rename knows all of them but HCL, and sort and lsp know TOML.\n  \
          The file name - is standard input, and --language toml says what comes in.\n  \
          JSON files such as package.json and tsconfig.json work too, and keep their comments.\n  \

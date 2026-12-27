@@ -14,7 +14,7 @@ Comments, quotes, the order of keys and other layout do not count.
 
 With `--no-values`, only the paths are shown, as for the public log of a build server. The exit code is 1 if there is a difference.
 
-TOML, `.env` and INI work too, and a pipe is read like the other file. For `.env` files, only the names are shown, because the values are often passwords.
+TOML, `.env`, INI and `.properties` work too, and a pipe is read like the other file. For `.env` files, only the names are shown, because the values are often passwords.
 
 `git diff` can use it too. Put a line such as `*.yml diff=confq` or `*.json diff=confq` into the file `.gitattributes` and run this once:
 
