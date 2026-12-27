@@ -896,7 +896,7 @@ fn has_own_lines(tree: &Tree, entry: Span) -> bool {
 }
 
 /// Takes the comments directly below a table, but not the ones of the next header.
-fn end_with_comments(tree: &Tree, line_end: usize) -> usize {
+pub(super) fn end_with_comments(tree: &Tree, line_end: usize) -> usize {
     let text = tree.text();
     let mut end = next_line(text, line_end);
     let comments = tree.all_comments();

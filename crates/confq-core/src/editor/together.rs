@@ -268,6 +268,16 @@ impl Editor<'_> {
 
     /// Like [`Editor::move_entry`] for several entries, all of them or none. Each one has its document, its path and the new path.
     pub fn move_in_documents(&mut self, moves: &[(usize, Path, Path)]) -> Result<&mut Self> {
+        if self.is_toml() {
+            let places: Vec<_> = moves
+                .iter()
+                .map(|(document, path, _)| (*document, path.clone()))
+                .collect();
+            return self.step_in_lines(&places, |text, number, path| {
+                let to = moves.get(number).map(|(_, _, to)| to).ok_or_else(no_way)?;
+                toml::move_entry(text, path, to)
+            });
+        }
         self.move_with(moves, FEW)
     }
 

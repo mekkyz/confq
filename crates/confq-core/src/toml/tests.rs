@@ -1680,20 +1680,12 @@ fn the_same_data_in_yaml_and_toml_is_no_difference() {
 fn no_change_for_yaml_gets_a_toml_text() {
     let tree = parse_toml(CARGO);
     let path = |path: &str| path.parse::<Path>().unwrap();
-    let (name, new) = (path("package.name"), path("dependencies.name"));
+    let name = path("package.name");
     let refused = |problem: Option<Problem>| assert_eq!(problem.map(|problem| problem.code), Some("only-yaml"));
     let editor = || Editor::new(&tree).unwrap();
-    let in_document = |(_, problem): (usize, Problem)| problem;
-    refused(editor().move_entry(0, &name, &new).err());
-    let moves = [
-        (0, name.clone(), new.clone()),
-        (0, path("package.version"), path("dependencies.version")),
-    ];
-    refused(editor().move_in_documents(&moves).err().map(in_document));
     refused(editor().delete_document(0).err());
     refused(editor().delete_on_line(3, None).err());
     refused(editor().replace(0, &name, "x").err());
-    refused(editor().patch(0, "[{op: remove, path: /package}]").err());
 }
 
 /// The new text and the notes, or the message.

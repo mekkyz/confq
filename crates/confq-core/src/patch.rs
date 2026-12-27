@@ -54,6 +54,9 @@ impl Editor<'_> {
             }
             let result = read_operation(&tree, operation);
             let result = result.and_then(|operation| {
+                if self.is_toml() {
+                    return self.operate_in_toml(document, &operation, most);
+                }
                 let change = |places: &Places| {
                     let mut done = operation.apply(places, document, most)?;
                     let new = operation.value.filter(|_| operation.name != "test");
@@ -90,6 +93,30 @@ impl Editor<'_> {
     }
 }
 
+impl Editor<'_> {
+    fn operate_in_toml(&mut self, document: usize, operation: &Operation, most: usize) -> Result<()> {
+        let tree = operation.tree;
+        let toml = match (operation.name.as_str(), &operation.from, operation.value) {
+            ("test", _, Some(value)) => toml::Operation::Test(tree, value),
+            ("remove", ..) => toml::Operation::Remove,
+            ("replace", _, Some(value)) => toml::Operation::Replace(tree, value),
+            ("add", _, Some(value)) => toml::Operation::Add(tree, value),
+            ("copy", Some(from), _) => toml::Operation::Copy(from),
+            ("move", Some(from), _) => toml::Operation::Move(from),
+            _ => return Err(Problem::new("wrong-patch", "this operation is not complete", "")),
+        };
+        let places = [(document, operation.path.clone())];
+        let step = self.step_in_lines(&places, |text, _, path| {
+            let done = toml::operate(text, path, &toml)?;
+            if done.text.len() > most {
+                return Err(too_large(most));
+            }
+            Ok(done)
+        });
+        step.map(drop).map_err(|(_, problem)| problem)
+    }
+}
+
 impl Tree<'_> {
     /// Writes a JSON value as [`Editor::patch`] writes it into this text, or as TOML or HCL for such a text.
     pub fn write_json(&self, json: &Tree) -> Result<String> {
@@ -117,6 +144,14 @@ struct Operation<'p> {
     path: Path,
     from: Option<Path>,
     value: Option<NodeId>,
+}
+
+fn too_large(most: usize) -> Problem {
+    let message = format!(
+        "the text would become larger than {} MiB, so nothing is written",
+        most >> 20
+    );
+    Problem::new("too-large", message, "apply the patch in several steps")
 }
 
 const OPERATIONS: &str = "the names are add, remove, replace, move, copy and test";
@@ -184,11 +219,7 @@ impl Operation<'_> {
             if places.text.len() + value.len() <= most {
                 return Ok(value);
             }
-            let message = format!(
-                "the text would become larger than {} MiB, so nothing is written",
-                most >> 20
-            );
-            Err(Problem::new("too-large", message, "apply the patch in several steps"))
+            Err(too_large(most))
         };
         match (self.name.as_str(), &self.from, self.value) {
             ("test", _, Some(value)) => self.test(places, document, value),

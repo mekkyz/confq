@@ -187,7 +187,7 @@ no difference.
 - `git diff` [with confq](commands/confq-diff.md) shows the lines of a page, so you see a change in the text too.
 - confq cannot tell that standard input is Markdown, so [`--language markdown`](formats.md#standard-input) says it. `diff` takes the kind
   from the other file: `git show main:content/first.md | confq diff - content/first.md`.
-- The [interactive view](view.md) only knows YAML at the top, and `move`, `patch`, `edit` and `why` do not know TOML.
+- The [interactive view](view.md) only knows YAML at the top, and `edit` and `why` do not know TOML.
 
 ---
 

@@ -140,6 +140,65 @@ impl Data {
         }
     }
 
+    /// Takes a value out.
+    pub(super) fn take(&mut self, path: &Path) -> Option<Data> {
+        let value = self.inside(path)?.clone();
+        self.delete(path).then_some(value)
+    }
+
+    /// The path without steps of a JSON Pointer, where `0` can be a key or a number.
+    pub(super) fn exact(&self, path: &Path) -> Path {
+        let mut here = Some(self);
+        let step = |step: &Step| {
+            let (exact, next) = match here {
+                Some(Data::List(items)) => match step.as_position() {
+                    Some(Position::At(index)) => (Step::Index(index), items.get(index)),
+                    Some(Position::End) => (Step::NewItem, None),
+                    None => (step.clone(), None),
+                },
+                Some(Data::Map(entries)) => match step.as_key() {
+                    Some(key) => (Step::Key(key.to_string()), entries.get(key)),
+                    None => (step.clone(), None),
+                },
+                _ => (step.clone(), None),
+            };
+            here = next;
+            exact
+        };
+        path.steps().iter().map(step).collect()
+    }
+
+    /// True for a map or a list with nothing in it.
+    pub(super) fn is_empty_at(&mut self, path: &Path) -> bool {
+        match self.inside(path) {
+            Some(Data::Map(entries)) => entries.is_empty(),
+            Some(Data::List(items)) => items.is_empty(),
+            _ => false,
+        }
+    }
+
+    /// Puts a value to a key that is not there, or in front of an item of a list.
+    pub(super) fn put(&mut self, path: &Path, value: Data) -> bool {
+        let Some((around, last)) = path.split_last() else {
+            return false;
+        };
+        match (self.inside(&around), last.as_position(), last.as_key()) {
+            (Some(Data::Map(entries)), _, Some(key)) => entries.insert(key.to_string(), value).is_none(),
+            (Some(Data::List(items)), Some(position), _) => {
+                let index = match position {
+                    Position::At(index) => index,
+                    Position::End => items.len(),
+                };
+                let is_right = index <= items.len();
+                if is_right {
+                    items.insert(index, value);
+                }
+                is_right
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn delete(&mut self, path: &Path) -> bool {
         let Some((around, last)) = path.split_last() else {
             return false;

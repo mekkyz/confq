@@ -67,7 +67,7 @@ pub(crate) fn front_page(ink: Ink) -> String {
          [*] is every entry and [**] any depth, in a file or a folder.\n  \
          Only get, paths, set, delete, lint, diff and log know TOML, HCL, .env, INI and\n  \
          .properties too.\n  \
-         rename knows all of them but HCL, and sort and lsp know TOML.\n  \
+         rename knows all of them but HCL, and move, sort, patch and lsp know TOML.\n  \
          The file name - is standard input, and --language toml says what comes in.\n  \
          JSON files such as package.json and tsconfig.json work too, and keep their comments.\n  \
          {PROGRAM} FILE takes --theme dark|light|terminal and --no-mouse too.\n  \

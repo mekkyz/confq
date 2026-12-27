@@ -267,11 +267,11 @@ fn every_command_that_reads_a_pipe_takes_the_language() {
     toml(&["delete", "-", "server"]).expect(0, "name = \"shop\"\n", &[]);
     toml(&["rename", "-", "server", "web"]).expect(0, &TOML.replace("server", "web"), &[]);
     toml(&["sort", "-", ""]).expect(0, TOML, &[]);
+    toml(&["move", "-", "server.port", "port"]).says(0, &[]);
+    toml(&["patch", "-", "patch.json"]).expect(0, TOML, &[]);
     toml(&["diff", "-", "a.toml"]).says(0, &["no difference"]);
     toml(&["diff", "b.toml", "-"]).expect(1, "~ server.port: 81 -> 80\n", &[]);
     for words in [
-        vec!["move", "-", "server.port", "port"],
-        vec!["patch", "-", "patch.json"],
         vec!["why", "-", "name"],
         vec!["split", "-", "--stdout"],
         vec!["check", "-"],

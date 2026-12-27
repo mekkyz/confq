@@ -21,7 +21,7 @@ another name.
 
 PATH and NEW-PATH are both complete. The map around NEW-PATH has to be there, and
 nothing may be at NEW-PATH yet. If both paths have the same map around them, only
-the key changes, as with rename. Items of a list cannot be moved.
+the key changes, as with rename. Items of a list cannot be moved. TOML works too.
 
 'services[*].old' is the entry old in every service, and a [*] in NEW-PATH is the
 same service: 'services[*].deploy.old'. FILE can be a folder or a pattern in

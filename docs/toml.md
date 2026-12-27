@@ -316,6 +316,53 @@ dry run, nothing was written (2 lines changed, 3 stay exactly as they are)
 confq never goes online, so it does not know the newest version or the features of a package, and it does not change `Cargo.lock` or
 `uv.lock`. `cargo add`, `uv add` and `poetry add` do that.
 
+## Move an entry, and apply a JSON Patch
+
+`move` takes an entry to another table with its comments. For a whole table, only the names in its headers change:
+
+<!-- file: tools/pyproject.toml -->
+```toml
+[project]
+name = "shop"
+# the oldest one that works
+python = ">=3.12"   # as in the image
+
+[tool.lint]
+# wide screens
+width = 120
+
+[tool.lint.extra]
+strict = true
+
+[build]
+```
+
+```console
+$ confq move tools/pyproject.toml project.python build.python
+changed tools/pyproject.toml (2 lines added, 2 removed, 11 stay exactly as they are)
+$ confq move tools/pyproject.toml tool.lint tool.ruff
+changed tools/pyproject.toml (2 lines changed, 11 stay exactly as they are)
+$ echo '[{op: add, path: /build/args, value: [fast]}, {op: remove, path: /tool/ruff/extra}]' | confq patch tools/pyproject.toml -
+changed tools/pyproject.toml (1 line added, 3 removed, 10 stay exactly as they are)
+$ cat tools/pyproject.toml
+[project]
+name = "shop"
+
+[tool.ruff]
+# wide screens
+width = 120
+
+[build]
+# the oldest one that works
+python = ">=3.12"   # as in the image
+args = ["fast"]
+```
+
+- `move` stops if a comment has no place at the new one, for example in `{ }`. `patch` moves the value then, and a note counts the comments
+  that did not go with it.
+- `patch` follows [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902). TOML has no null, so an operation with one stops. A date is a text
+  for `test`, and a table without a line of its own is gone with its last entry, as with `delete`.
+
 ## Many files at once
 
 A pattern in quotes changes many files, all of them or none:
@@ -429,7 +476,7 @@ Before a file is written, the new text is read twice, by confq and by
 
 ## What does not work yet
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML, and `lsp` in part. All other commands, such as
+- Only `get`, `paths`, `set`, `delete`, `rename`, `move`, `sort`, `patch`, `lint`, `diff` and `log` know TOML, and `lsp` in part. All other commands, such as
   `split` and `edit`, and the interactive view say so and change nothing. But `combine` takes the whole file as a text, and `merge` with
   three files joins its lines as git does, and says that it could not check them.
 - Standard input (`-`) has no name, so say what it is with [`--language toml`](formats.md#standard-input). Without it, it is read as YAML,

@@ -6,7 +6,7 @@ Apply a JSON Patch (RFC 6902), all of it or nothing.
 confq patch FILE PATCH [OPTIONS]
 ```
 
-`PATCH` is a list of operations as JSON or YAML. Every line of `FILE` that no operation touches stays the same, comments too.
+`PATCH` is a list of operations as JSON or YAML. Every line of `FILE` that no operation touches stays the same, comments too. `FILE` can be TOML as well.
 
 A number at the end of an add, as in `/services/web/ports/0`, puts the new item in front of the one with this number, so also in the middle of a list.
 

@@ -183,13 +183,12 @@ impl Request {
         }
     }
 
-    /// Stops at TOML if a step only knows YAML and JSON.
+    /// Stops at a language that one of the steps does not know.
     pub(super) fn check_language(&self, source: &Source) -> Result<()> {
         let settings = Settings::of(telling_name(&source.name), &source.text);
         let is_hcl = matches!(Language::of_name(telling_name(&source.name)), Language::Hcl(_));
         let is_for_yaml = |work: &Work| match work {
-            Work::Move { .. } => true,
-            Work::Sort { .. } => is_hcl || settings.is_some(),
+            Work::Move { .. } | Work::Sort { .. } => is_hcl || settings.is_some(),
             Work::Rename { .. } => is_hcl,
             _ => false,
         };

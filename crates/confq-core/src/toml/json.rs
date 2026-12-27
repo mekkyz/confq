@@ -83,7 +83,8 @@ fn in_brackets(json: &Tree, id: NodeId, depth: u32) -> Result<String> {
             let items: Vec<String> = json.children(id).map(inside).collect::<Result<_>>()?;
             Ok(format!("[{}]", items.join(", ")))
         }
-        _ if node.style != Style::Plain => Ok(written(&json.value(id), NORMAL, "\n")),
+        // a JSON Patch can be YAML, where a word needs no quotes
+        _ if node.style != Style::Plain || json.is_tagged(id, "str") => Ok(written(&json.value(id), NORMAL, "\n")),
         _ if json.is_tagged(id, "null") => Err(Problem::new("no-null", "TOML has no null, so leave it out", "")),
         _ => Ok(json.raw(node.span).to_string()),
     }

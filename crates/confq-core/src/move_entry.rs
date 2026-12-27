@@ -36,6 +36,10 @@ impl Editor<'_> {
     /// Moves an entry to another path of the same document, as the last one of the map there. If its map stays the same,
     /// only its key changes.
     pub fn move_entry(&mut self, document: usize, path: &Path, to: &Path) -> Result<&mut Self> {
+        if self.is_toml() {
+            let moves = [(document, path.clone(), to.clone())];
+            return self.move_in_documents(&moves).map_err(|(_, problem)| problem);
+        }
         self.step(|places| move_entry(places, document, path, to))
     }
 }

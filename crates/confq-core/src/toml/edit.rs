@@ -1011,7 +1011,7 @@ impl<'tree, 'text> Table<'tree, 'text> {
     }
 
     /// The end of the last line that is not empty.
-    fn end_without_blanks(&self) -> usize {
+    pub(super) fn end_without_blanks(&self) -> usize {
         let text = slice(self.tree.text(), 0, self.end);
         let end = text.trim_end_matches([' ', '\t', '\r', '\n']).len();
         // blanks at the end of a line belong to it, above all in a comment

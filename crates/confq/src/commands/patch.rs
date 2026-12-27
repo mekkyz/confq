@@ -11,7 +11,7 @@ use crate::places::{Choice, Wanted, in_document};
 use crate::spelling::print_command;
 use clap::Command;
 use confq_core::program::PROGRAM;
-use confq_core::{Action, Change, Changed, Editor, Kind, Note, Path, Problem, Tree};
+use confq_core::{Action, Change, Changed, Editor, Kind, Language, Note, Path, Problem, Tree};
 use std::collections::HashSet;
 
 pub(super) const ENTRY: Entry = Entry {
@@ -21,7 +21,7 @@ pub(super) const ENTRY: Entry = Entry {
     summary: "Apply a JSON Patch (RFC 6902), all of it or nothing",
     text: "
 PATCH is a list of operations as JSON or YAML. Every line of FILE that no
-operation touches stays the same, comments too.
+operation touches stays the same, comments too. FILE can be TOML as well.
 
 A number at the end of an add, as in /services/web/ports/0, puts the new item in
 front of the one with this number, so also in the middle of a list.
@@ -65,7 +65,10 @@ fn run(call: &Call) -> Result<Answer> {
 }
 
 fn patched(call: &Call, source: &Source, patch: &Source, choice: &Choice, has_json: bool) -> Result<After> {
-    let tree = source.tree()?;
+    let tree = match source.language() {
+        Language::Toml => source.any_tree()?,
+        _ => source.tree()?,
+    };
     let (document, _) = choice.one(call, source, &tree, &Wanted::path(call, "")?)?;
     let mut editor = Editor::new(&tree).map_err(|problem| Failure::from(problem).in_file(source.shown_name()))?;
     let changed = editor

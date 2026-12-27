@@ -13,7 +13,8 @@ The name of a file says what it is: `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndj
 | `diff`, `log`, `lint` | yes | yes | yes | yes | yes | yes | yes |
 | `rename` | yes | yes | yes | no | yes | yes | yes |
 | `sort` | yes | yes | yes | no | no | no | no |
-| `move`, `patch`, `edit`, `why` | yes | yes | no | no | no | no | no |
+| `move`, `patch` | yes | yes | yes | no | no | no | no |
+| `edit`, `why` | yes | yes | no | no | no | no | no |
 | `validate`, `split`, `check` | yes | yes | no | no | no | no | no |
 | `merge` with a conflict in one file | yes | yes | no | no | no | no | no |
 | `merge` with three files | yes | yes | only lines | only lines | only lines | only lines | only lines |

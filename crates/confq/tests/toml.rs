@@ -122,22 +122,47 @@ fn other_commands_do_not_touch_toml() {
         vec!["split", "one/Cargo.toml"],
         vec!["check", "one/Cargo.toml", "one"],
         vec!["edit", "one/Cargo.toml", "package"],
-        vec!["patch", "one/Cargo.toml", "two/a.yml"],
         vec!["why", "one/Cargo.toml", "package.name"],
         vec!["merge", "one/Cargo.toml"],
-        vec!["move", "one/Cargo.toml", "package.name", "dependencies.name"],
-        vec!["move", "*/Cargo.toml", "package.name", "dependencies.name"],
         vec!["split", "one/Cargo.toml", "--json"],
         vec!["validate", "one/Cargo.toml"],
         vec!["validate", "later/Cargo.toml"],
         vec!["validate", "--schema", "one/Cargo.toml", "two/a.yml"],
         vec!["combine", "--into", "one/Cargo.toml", "one"],
     ] {
-        let message =
-            "Cargo.toml: this is TOML, and only get, paths, set, delete, rename, sort, lint, diff and log can read it";
+        let message = "Cargo.toml: this is TOML, and only get, paths, set, delete, rename, move, sort, patch, lint, diff \
+             and log can read it";
         place.run(&command).says(2, &[message]);
     }
     assert_eq!(place.read("one/Cargo.toml"), ONE);
+}
+
+#[test]
+fn move_and_patch_know_toml() {
+    const TEXT: &str = "a = 1 # one\n\n[t]\nx = 1\n\n[s.u]\ny = 2\n";
+    let place = Workplace::new(&[
+        ("a.toml", TEXT),
+        ("b.toml", TEXT),
+        ("post.md", "+++\na = 1\n\n[t]\n+++\n# Hi\n"),
+    ]);
+    place.run(&["move", "*.toml", "a", "t.a"]).says(0, &[]);
+    assert_eq!(place.read("a.toml"), "[t]\nx = 1\na = 1 # one\n\n[s.u]\ny = 2\n");
+    assert_eq!(place.read("b.toml"), place.read("a.toml"));
+    place.run(&["move", "post.md", "a", "t.a"]).says(0, &[]);
+    assert_eq!(place.read("post.md"), "+++\n[t]\na = 1\n+++\n# Hi\n");
+    let patch = "[{\"op\": \"test\", \"path\": \"/t/x\", \"value\": 1}, {\"op\": \"remove\", \"path\": \"/s/u\"}]";
+    let run = place.run_with(patch, &["patch", "a.toml", "-", "--format", "json"]);
+    run.says(0, &[]);
+    assert!(run.output.contains("\"change\": \"removed\""), "{}", run.output);
+    assert_eq!(place.read("a.toml"), "[t]\nx = 1\na = 1 # one\n");
+    let failed = place.run_with("[{op: test, path: /t/x, value: 2}]", &["patch", "a.toml", "-"]);
+    failed.says(
+        1,
+        &[
+            "/t/x has another value than the test wants",
+            "confq get a.toml /t/x shows the value",
+        ],
+    );
 }
 
 #[test]
