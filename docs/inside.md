@@ -50,6 +50,7 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
 | JSON with comments: they become blanks for both parsers, and which files are JSON | `parser/json.rs` |
 | Templates of Helm and Jinja | `template.rs`, `parser/template.rs`, `parser/ways.rs`, and `likely.rs` and `values.rs` in `lint` |
 | Where the YAML at the top of a Markdown file ends | `markdown.rs`. `read_one` and `read_one_of_many` in `confq/src/input.rs` take only this part |
+| TOML and JSON at the top of a Markdown file, and the block of a Python file | `block.rs`, which hands out the block with the lines of the file and puts it back |
 | The interactive view | `confq/src/view` |
 | The server for editors | `confq/src/server` |
 | The history of a value | `confq/src/history` |

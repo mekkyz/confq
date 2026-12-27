@@ -4,8 +4,7 @@ use crate::command_line::{Call, example, shell_word};
 use crate::conditions::{AtEntries, Condition, Conditions, Fit, OtherValue};
 use crate::failure::{Cause, Failure, Result};
 use crate::files::read_content;
-use crate::input::{STANDARD_INPUT, yaml_of};
-use crate::language::parse_named;
+use crate::input::{STANDARD_INPUT, with_tree};
 use crate::places::{Named, document_names, lists_them, takes_one_value};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::{
@@ -146,10 +145,16 @@ fn document_flag(call: &Call, file: &str) -> Option<String> {
         return Some(String::new());
     }
     let content = read_content(std::path::Path::new(file)).ok()?;
-    let tree = parse_named(file, yaml_of(file, std::str::from_utf8(&content).ok()?));
-    let fitting = conditions.documents(&tree, &Address::default(), Fit::Yes).ok()?;
+    with_tree(file, std::str::from_utf8(&content).ok()?, |tree| {
+        flag_in(tree, &conditions)
+    })?
+}
+
+fn flag_in(tree: &Tree, conditions: &Conditions) -> Option<String> {
+    let flag = |name: &str| format!(" --document {}", shell_word(name));
+    let fitting = conditions.documents(tree, &Address::default(), Fit::Yes).ok()?;
     let [number] = fitting.as_slice() else { return None };
-    let names = document_names(&tree);
+    let names = document_names(tree);
     Some(if names.len() > 1 {
         flag(names.get(*number)?)
     } else {
@@ -255,8 +260,9 @@ fn with_quoted_dot(typed: &str) -> Option<Address> {
 fn is_in_named_file(call: &Call, address: &Address) -> Option<bool> {
     let name = Named::read(&call.file()?).file;
     let content = read_content(std::path::Path::new(&name)).ok()?;
-    let tree = parse_named(&name, yaml_of(&name, std::str::from_utf8(&content).ok()?));
-    Some((0..tree.documents().len()).any(|number| has_entries(&tree, number, address)))
+    with_tree(&name, std::str::from_utf8(&content).ok()?, |tree| {
+        (0..tree.documents().len()).any(|number| has_entries(tree, number, address))
+    })
 }
 
 /// True if there is a value, or an entry that could have it.

@@ -48,6 +48,11 @@ pub fn is_markdown_name(name: &str) -> bool {
     matches!(ending(name).to_lowercase().as_str(), ".md" | ".markdown" | ".mdx")
 }
 
+/// True for names ending in `.py`, which can have a block with TOML in it.
+pub fn is_python_name(name: &str) -> bool {
+    ending(name).eq_ignore_ascii_case(".py")
+}
+
 /// The file name for a key: `.yml` is added unless the key has that ending, holds text or starts with `./`.
 pub fn file_name(key: &str, is_text: bool) -> String {
     let name = clean(key);

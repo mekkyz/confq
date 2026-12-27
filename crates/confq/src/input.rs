@@ -5,16 +5,18 @@ use crate::command_line::{Call, shell_word};
 use crate::failure::{Cause, Failure, Result};
 use crate::fence;
 use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
-use crate::language::{is_given_for, is_markdown_name, parse_named, telling_name};
+use crate::language::{is_given_for, is_markdown_name, is_page_name, parse_named, telling_name};
 use crate::output::{say_messages, say_note};
 use crate::search::hides_values;
+use confq_core::block::{Block, Found as Inside, find_block};
 use confq_core::lint::lint_in;
 use confq_core::markdown::{Top, top};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::closest;
 use confq_core::text::on_one_line;
 use confq_core::{
-    Json, Language, PartFormat, Problem, Settings, Tree, is_yaml_name, other_languages, parse_only_json, text,
+    Json, Language, PartFormat, Problem, Settings, Tree, is_python_name, is_yaml_name, other_languages,
+    parse_only_json, text,
 };
 use std::fs;
 use std::io::{Error, ErrorKind, IsTerminal, Read};
@@ -171,11 +173,21 @@ pub(crate) struct Source {
     pub(crate) text: String,
     /// Where the YAML at the top of a Markdown file ends. `None` if all of the text is read.
     pub(crate) yaml_end: Option<usize>,
+    /// TOML or JSON at the top of a Markdown file, or the block of a Python file. Then only this is read.
+    pub(crate) block: Option<Block>,
+    /// The first line of a Markdown file without anything at the top, which gets it with this change.
+    pub(crate) new_top: Option<String>,
 }
 
-/// The YAML at the top of a Markdown file, or all of the text.
-pub(crate) fn yaml_of<'text>(name: &str, text: &'text str) -> &'text str {
-    parts_of(name, text).0
+/// What a command reads of a file, for a message about it. `None` if the file has nothing to read.
+pub(crate) fn with_tree<Answer>(name: &str, text: &str, work: impl FnOnce(&Tree) -> Answer) -> Option<Answer> {
+    match find_block(telling_name(name), text) {
+        Inside::Block(block) => Some(work(&block.language.parse(&block.text))),
+        Inside::Nothing if is_python_name(telling_name(name)) => None,
+        Inside::Nothing if is_markdown_name(name) && !matches!(top(text), Top::Yaml(_)) => None,
+        Inside::NoEnd(_) | Inside::Several => None,
+        Inside::Nothing => Some(work(&parse_named(name, parts_of(name, text).0))),
+    }
 }
 
 /// The YAML at the top of a Markdown file and the page below it, or all of the text and nothing.
@@ -189,9 +201,19 @@ pub(crate) fn parts_of<'text>(name: &str, text: &'text str) -> (&'text str, &'te
 
 /// Says nothing about the page of a Markdown file, because it is no broken YAML.
 pub(crate) fn needs_whole(what: &str, word: &str) -> Failure {
-    let message = format!("{what} cannot read only the YAML at the top of a Markdown file");
+    let part = if is_python_name(telling_name(word)) {
+        "the block # /// script of a Python file"
+    } else {
+        "the YAML at the top of a Markdown file"
+    };
+    let message = format!("{what} cannot read only {part}");
     let tip = format!("{PROGRAM} paths {} lists it, and set changes it", shell_word(word));
     Failure::new(message).tip(tip)
+}
+
+/// True if a page has something at the top, or a Python file a block, also if it has a mistake.
+pub(crate) fn has_part(name: &str, text: &str) -> bool {
+    find_block(telling_name(name), text) != Inside::Nothing || is_markdown_name(name) && top(text) != Top::Nothing
 }
 
 impl Source {
@@ -210,58 +232,110 @@ impl Source {
         name: &str,
         work: impl Fn(&Source) -> Result<Done>,
     ) -> Result<(Source, Done)> {
-        let source = Source::read_one(call, name)?;
+        Source::work_on_read(Source::read_one(call, name)?, work)
+    }
+
+    pub(crate) fn work_on_read<Done>(source: Source, work: impl Fn(&Source) -> Result<Done>) -> Result<(Source, Done)> {
         let done = work(&source)?;
         Ok((source, done))
     }
 
     /// One file that was named. An error for a Markdown file without YAML at the top.
     pub(crate) fn read_one(call: &Call, name: &str) -> Result<Source> {
-        let source = Source::read(call, name)?;
-        if is_markdown_name(name) {
-            source.only_top()
+        Source::read(call, name)?.into_page()
+    }
+
+    /// The same for a change that can add YAML at the top of a Markdown file that has nothing there.
+    pub(crate) fn read_one_or_new(call: &Call, name: &str) -> Result<Source> {
+        let mut source = Source::read(call, name)?;
+        let is_empty =
+            || top(&source.text) == Top::Nothing && find_block(telling_name(name), &source.text) == Inside::Nothing;
+        if !is_markdown_name(name) || !is_empty() || source.text.starts_with('\u{feff}') {
+            return source.into_page();
+        }
+        let newline = if source.text.contains("\r\n") { "\r\n" } else { "\n" };
+        source.new_top = Some(format!("---{newline}"));
+        Ok(source)
+    }
+
+    fn into_page(self) -> Result<Source> {
+        if is_page_name(&self.name) {
+            self.only_top()
         } else {
-            Ok(source)
+            Ok(self)
         }
     }
 
     /// One of many files. `None` for a Markdown file without YAML at the top.
     pub(crate) fn read_one_of_many(call: &Call, name: &str) -> Result<Option<Source>> {
         let source = Source::read(call, name)?;
-        if !is_markdown_name(name) {
+        if !is_page_name(name) {
             return Ok(Some(source));
         }
-        if top(&source.text) == Top::Nothing {
+        if !has_part(name, &source.text) {
             return Ok(None);
         }
         source.only_top().map(Some)
     }
 
-    /// An error if a Markdown file has no YAML at the top.
+    /// An error if a Markdown file has nothing at the top, or a Python file no block.
     pub(crate) fn only_top(mut self) -> Result<Source> {
+        let is_python = is_python_name(telling_name(&self.name));
+        match find_block(telling_name(&self.name), &self.text) {
+            Inside::Block(block) => {
+                self.block = Some(block);
+                return Ok(self);
+            }
+            Inside::NoEnd(message) => return Err(Failure::new(message).in_file(self.shown_name())),
+            Inside::Several => {
+                let message = "there are two blocks # /// script, and only one is allowed";
+                return Err(Failure::new(message).in_file(self.shown_name()));
+            }
+            Inside::Nothing if is_python => {
+                let failure = Failure::new("this Python file has no block # /// script").in_file(self.shown_name());
+                return Err(failure.tip("only the TOML in such a block is read, as PEP 723 describes it"));
+            }
+            Inside::Nothing => {}
+        }
         let failure = match top(&self.text) {
             Top::Yaml(end) => {
                 self.yaml_end = Some(end);
                 return Ok(self);
             }
             Top::NoEnd => Failure::new(NO_END),
-            Top::Nothing if self.has_toml_at_top() => Failure::new(format!(
-                "this page has TOML at the top, between two lines of +++, and {PROGRAM} only reads YAML there"
-            )),
             Top::Nothing => Failure::new("this Markdown file has no YAML at the top")
                 .tip("it has to start with a line ---, and a second one ends the YAML"),
         };
         Err(failure.in_file(self.shown_name()))
     }
 
-    /// As Hugo reads it.
-    fn has_toml_at_top(&self) -> bool {
-        let first = self.text.trim_start_matches('\u{feff}').lines().next();
-        first.is_some_and(|line| line.trim_end() == "+++")
-    }
-
     /// The whole file with this YAML. An error if the YAML would end at another line then.
     pub(crate) fn with_yaml(&self, yaml: &str) -> Result<String> {
+        if let Some(block) = &self.block {
+            return block.put_back(&self.text, yaml).ok_or_else(|| {
+                let message = format!(
+                    "after this change, {} would start or end at another line",
+                    block.words()
+                );
+                Failure::new(message).in_file(self.shown_name())
+            });
+        }
+        if let Some(first) = &self.new_top {
+            if yaml == first {
+                return Ok(self.text.clone());
+            }
+            let newline = first.trim_start_matches('-');
+            let gap = if self.text.is_empty() || self.text.starts_with(['\n', '\r']) {
+                ""
+            } else {
+                newline
+            };
+            let end = if yaml.ends_with('\n') { "" } else { newline };
+            let whole = format!("{yaml}{end}{first}{gap}{}", self.text);
+            if top(&whole) == Top::Yaml(yaml.len() + end.len()) {
+                return Ok(whole);
+            }
+        }
         let whole = format!("{yaml}{}", self.below());
         if self.yaml_end.is_none() || top(&whole) == Top::Yaml(yaml.len()) {
             return Ok(whole);
@@ -272,11 +346,17 @@ impl Source {
 
     /// What is not read. Empty if all of the text is.
     pub(crate) fn below(&self) -> &str {
+        if let Some(block) = &self.block {
+            return block.around(&self.text).1;
+        }
         self.text.get(self.yaml().len()..).unwrap_or_default()
     }
 
     /// What is read, for a Markdown file without the page below.
     pub(crate) fn yaml(&self) -> &str {
+        if let Some(read) = self.block.as_ref().map(|block| &block.text).or(self.new_top.as_ref()) {
+            return read;
+        }
         self.yaml_end.and_then(|end| self.text.get(..end)).unwrap_or(&self.text)
     }
 
@@ -284,7 +364,33 @@ impl Source {
         shown_name(&self.name)
     }
 
+    /// The language of what is read.
+    pub(crate) fn language(&self) -> Language {
+        let by_name = || language_of(&self.name);
+        self.block.as_ref().map_or_else(by_name, |block| block.language)
+    }
+
+    /// How many letters stand in front of what is read, on each line.
+    pub(crate) fn margin(&self) -> usize {
+        self.block.as_ref().map_or(0, Block::margin)
+    }
+
+    /// Where the part ends that is read, with its last line, for a line behind it.
+    pub(crate) fn end_of_part(&self) -> Option<(&'static str, usize)> {
+        let count = |text: &str| text.lines().count();
+        match &self.block {
+            Some(block) => Some((block.words(), count(&block.text))),
+            None => self.yaml_end.map(|_| ("the YAML at the top", count(self.yaml()))),
+        }
+    }
+
     pub(crate) fn tree(&self) -> Result<Tree<'_>> {
+        if let Some(block) = &self.block {
+            if !block.language.is_yaml() {
+                return Err(refusal(&self.name, block.language));
+            }
+            return explained(self.shown_name(), block.language.parse(&block.text));
+        }
         note_language(&self.name, &self.text);
         refuse_other_languages(&self.name, &self.text)?;
         valid(self.shown_name(), self.yaml())
@@ -312,6 +418,7 @@ impl Source {
     fn tree_named(&self, name: &str) -> Result<Tree<'_>> {
         let shown = self.shown_name();
         let language = match Language::of_name(telling_name(name)) {
+            _ if let Some(block) = &self.block => block.language,
             Language::Yaml(_) => Language::of_name(telling_name(shown)),
             other => other,
         };
@@ -323,10 +430,13 @@ impl Source {
         if fence::is_closed() && hides_values(shown) {
             tree = tree.quiet();
         }
+        let margin = self.margin();
+        let tree = if margin > 0 { tree.moved_right(margin) } else { tree };
         match tree.settings() {
             Some(settings) => valid_settings(shown, tree, settings),
             None if tree.is_toml() => valid_toml(shown, tree),
             None if tree.is_hcl() => valid_hcl(shown, tree),
+            None if self.block.is_some() => explained(shown, tree),
             None => valid_yaml(shown, tree, text),
         }
     }
@@ -367,7 +477,7 @@ impl Source {
 
     /// True for a template that can only be read after it has run.
     pub(crate) fn is_for_later(&self) -> bool {
-        lint_in(self.yaml().as_bytes(), language_of(&self.name), &[]).is_ok_and(|report| report.template.is_some())
+        lint_in(self.yaml().as_bytes(), self.language(), &[]).is_ok_and(|report| report.template.is_some())
     }
 
     /// For one of many files. `None` for a template, also if it can only be read after it has run.

@@ -30,7 +30,8 @@ A command that cannot work in a file says so and changes nothing. The exit code 
 - In TOML and Terraform, what stays the same in a map [keeps its lines and comments](toml.md#give-a-table-new-contents).
 - A folder as `FILE` means its YAML files. The others are found with a pattern in quotes, such as `'**/*.toml'`.
 
-In [Markdown files](markdown.md), the YAML at the top is read. The modules for [Python](python.md) and [JavaScript](javascript.md) read and
+In [Markdown files](markdown.md), the YAML, TOML or JSON at the top is read, and in Python files
+[the block `# /// script`](markdown.md#the-block-of-a-python-file). The modules for [Python](python.md) and [JavaScript](javascript.md) read and
 change all of these formats.
 
 ## Standard input

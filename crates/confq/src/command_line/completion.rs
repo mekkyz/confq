@@ -3,17 +3,15 @@
 use super::{Call, command, shells};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::read_content;
-use crate::input::{decode, is_known_name, yaml_of};
-use crate::language::is_markdown_name;
+use crate::input::{decode, is_known_name, with_tree};
 use crate::output::{one_line, plural, print_bytes};
 use crate::places::{Named, document_name};
 use clap::{Arg, ArgAction};
 use clap_complete::CompleteEnv;
 use clap_complete::engine::{ArgValueCompleter, CompletionCandidate, PathCompleter};
-use confq_core::markdown::{Top, top};
 use confq_core::program::PROGRAM;
 use confq_core::text::visible;
-use confq_core::{Address, Kind, NodeId, Path, Step, Tree, parse_named};
+use confq_core::{Address, Kind, NodeId, Path, Step, Tree};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::sync::OnceLock;
@@ -140,11 +138,7 @@ fn on_named_file<Found>(with_file: impl FnOnce(&Tree) -> Found) -> Option<Found>
     let content = read_content(std::path::Path::new(&file)).ok()?;
     let text = decode(name, &content).ok()?;
     // every command refuses such a page
-    if is_markdown_name(&file) && !matches!(top(text), Top::Yaml(_)) {
-        return None;
-    }
-    let tree = parse_named(&file, yaml_of(&file, text));
-    Some(with_file(&tree))
+    with_tree(&file, text, with_file)
 }
 
 fn candidate(value: String, help: &str) -> CompletionCandidate {

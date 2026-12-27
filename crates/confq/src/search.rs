@@ -8,7 +8,7 @@ use crate::input::{ONLY_BY_PATTERN, explain, explain_folder};
 use crate::language::telling_name;
 use crate::output::{say_note, some_of};
 use confq_core::text::on_one_line;
-use confq_core::{Hcl, Json, Settings, is_env_example, is_markdown_name, is_toml_name, is_yaml_name};
+use confq_core::{Hcl, Json, Settings, is_env_example, is_markdown_name, is_python_name, is_toml_name, is_yaml_name};
 use std::collections::HashSet;
 use std::fs::{self, DirEntry, FileType};
 use std::io::{Error, ErrorKind};
@@ -79,7 +79,7 @@ pub(crate) fn is_pattern(text: &str) -> bool {
 
 /// Not for a file or a folder with such a name.
 pub(crate) fn is_markdown_pattern(word: &str) -> bool {
-    is_pattern(word) && is_markdown_name(word) && fs::metadata(word).is_err()
+    is_pattern(word) && (is_markdown_name(word) || is_python_name(word)) && fs::metadata(word).is_err()
 }
 
 /// The files of all words in their order. Those of a folder or a pattern are sorted by name.
@@ -184,6 +184,8 @@ struct Search<'call> {
     has_hcl: bool,
     /// The word ends with `.md` or a similar name.
     has_markdown: bool,
+    /// The same for `*.py`.
+    has_python: bool,
     /// A pattern such as `**/.env*` or `*.ini` asks for these files too.
     settings: Option<Settings>,
     /// Files such as `.env.example`, which are only found if the pattern names them.
@@ -213,6 +215,7 @@ impl<'call> Search<'call> {
             has_toml: false,
             has_hcl: false,
             has_markdown: false,
+            has_python: false,
             settings: None,
             examples: Vec::new(),
             foreign: Vec::new(),
@@ -298,6 +301,7 @@ impl<'call> Search<'call> {
             self.failures.push(failure.tip(other_pattern(word)));
         }
         self.has_toml = is_toml_name(word);
+        self.has_python = is_python_name(word);
         self.has_hcl = Hcl::of_name(word).is_some();
         self.settings = settings_for(word);
         let has_examples = is_env_example(&word.replace('*', ""));
@@ -350,6 +354,7 @@ impl<'call> Search<'call> {
             || self.has_toml && is_toml_name(name)
             || self.has_hcl && Hcl::of_name(name).is_some()
             || self.has_markdown && is_markdown_name(name)
+            || self.has_python && is_python_name(name)
             || self.is_like_asked(name)
     }
 

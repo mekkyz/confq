@@ -20,6 +20,7 @@
 
 mod address;
 mod anchors;
+pub mod block;
 mod change;
 mod combine;
 mod comment_words;
@@ -95,7 +96,7 @@ pub use editor::{Editor, ReadAs, SetOptions, is_text_with_lines};
 pub use find::Found;
 pub use language::{Language, other_languages};
 pub use layout::shown_comment;
-pub use names::{PartFormat, file_name, is_markdown_name, is_yaml_name, short_key};
+pub use names::{PartFormat, file_name, is_markdown_name, is_python_name, is_yaml_name, short_key};
 pub use own_comments::OwnComment;
 pub use parser::{Json, Options, Templates, parse, parse_as, parse_named, parse_only_json, parse_with};
 pub use path::{Path, Position, Step};

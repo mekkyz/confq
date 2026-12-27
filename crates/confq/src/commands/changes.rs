@@ -11,8 +11,8 @@ use super::own_comments::{say_warnings, warnings_of};
 use super::schema_files::from_disk;
 use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Cause, Failure, Result};
-use crate::input::{STANDARD_INPUT, Source, language_of, refuse_other_languages, settle};
-use crate::language::telling_name;
+use crate::input::{STANDARD_INPUT, Source, has_part, refuse_other_languages, settle};
+use crate::language::{is_markdown_name, telling_name};
 use crate::output::{one_line, plural, print_bytes, print_text, say, say_note, say_notes, some_of};
 use crate::places::{Choice, Wanted, adds_keys, in_document, misses_star};
 use crate::preview::Changes;
@@ -263,7 +263,23 @@ fn change_file(call: &Call, name: &str, request: &Request) -> Result<Answer> {
     if !request.is_trial {
         settle(name)?;
     }
-    let (source, after) = Source::work_on(call, name, |source| {
+    let adds_top = request.options.creates_path && request.steps.iter().all(Work::is_set);
+    let read = if adds_top {
+        Source::read_one_or_new
+    } else {
+        Source::read_one
+    };
+    let is_page = is_markdown_name(name) && request.steps.iter().all(Work::is_set);
+    let source = read(call, name).map_err(|failure| {
+        // a pipe is read only once
+        let lacks_top = || Source::read(call, name).is_ok_and(|source| !has_part(name, &source.text));
+        if is_page && name != STANDARD_INPUT && lacks_top() {
+            failure.tip(call.create_adds_it())
+        } else {
+            failure
+        }
+    })?;
+    let (source, after) = Source::work_on_read(source, |source| {
         request.check_language(source)?;
         let tree = source.any_tree()?;
         let changing = Changing {
@@ -298,6 +314,8 @@ pub(super) fn change_text(call: &Call, source: &Source, tree: &Tree, request: &R
 /// The whole new text of a file, before it is saved.
 pub(super) struct After {
     pub(super) text: String,
+    /// The part that is read, the whole text for most files.
+    pub(super) read: String,
     pub(super) changes: Vec<Change>,
     pub(super) notes: Vec<Note>,
     /// For `--format json`.
@@ -315,6 +333,7 @@ impl After {
         Ok(After {
             warnings: warnings_of(tree, &changed),
             text: source.with_yaml(&changed.text)?,
+            read: changed.text,
             changes: changed.changes,
             notes: plain_notes(tree, changed.notes),
             report: None,
@@ -907,7 +926,7 @@ pub(super) fn broken_value(
     if !problem.message.ends_with(first.message.as_str()) {
         return None;
     }
-    let is_json = language_of(&source.name).json() == confq_core::Json::Expected;
+    let is_json = source.language().json() == confq_core::Json::Expected;
     let reason = if is_json { "" } else { "this is not valid YAML: " };
     let message = format!("the new value: {reason}{first}");
     let cause = Cause::of("broken-value");

@@ -79,7 +79,12 @@ pub(crate) fn file(arguments: Vec<String>) -> Result<Answer> {
             return Err(explain(&call, &named.file, &error));
         }
         if is_markdown_name(&named.file) {
-            Source::read_one(&call, &named.file)?;
+            let source = Source::read_one(&call, &named.file)?;
+            if source.block.is_some() {
+                let message = "the view only knows YAML at the top of a Markdown file";
+                let tip = format!("{PROGRAM} paths {} lists the values", shell_word(&named.file));
+                return Err(Failure::new(message).in_file(&named.file).tip(tip));
+            }
         }
         (options.line, options.column) = named.line.map_or((None, None), |(line, column)| (Some(line), column));
         open(Path::new(&named.file), &options)?;

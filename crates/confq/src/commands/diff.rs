@@ -4,7 +4,7 @@ use super::{Entry, Group, NO_VALUES, file_word, json_format, language, no_values
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, decode, read};
-use crate::language::{is_given_for, is_markdown_name};
+use crate::language::{is_given_for, is_page_name};
 use crate::output::{Colour, Ink, print_bytes, say, say_note};
 use crate::preview::Changes;
 use clap::{Arg, Command};
@@ -128,7 +128,7 @@ fn run_for_git(call: &Call, (name, old): (&str, &str), (new_name, new): (&str, &
         false => print_bytes(b"  the text is different\n"),
     };
     // a change in the text of a page counts too
-    if is_markdown_name(name) || is_markdown_name(new_name) {
+    if is_page_name(name) || is_page_name(new_name) {
         print_text()?;
         return Ok(Answer::Fine);
     }
@@ -148,14 +148,15 @@ fn compare_any(old: Source, new: Source) -> Result<Report> {
     // standard input is the same kind of file as the other one
     let is_markdown = |name: &str, other: &str| {
         let is_unknown = name == STANDARD_INPUT && !is_given_for(name);
-        is_markdown_name(if is_unknown { other } else { name })
+        is_page_name(if is_unknown { other } else { name })
     };
     let (old_is, new_is) = (is_markdown(&old.name, &new.name), is_markdown(&new.name, &old.name));
     let old = if old_is { old.only_top()? } else { old };
     let new = if new_is { new.only_top()? } else { new };
     let report = compare_files(&old, &new)?;
     if old.below() != new.below() {
-        say_note("only the YAML at the top is compared, the text below it is different too");
+        let part = new.end_of_part().map_or("the YAML at the top", |(part, _)| part);
+        say_note(format!("only {part} is compared, the text below it is different too"));
     }
     Ok(report)
 }

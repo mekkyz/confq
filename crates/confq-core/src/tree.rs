@@ -345,6 +345,14 @@ impl<'text> Tree<'text> {
         self.syntax == Syntax::JsonLines
     }
 
+    /// The same with other columns in its problems, for a text that has something in front of each line in its file.
+    pub fn moved_right(mut self, columns: usize) -> Self {
+        for place in self.problems.iter_mut().filter_map(|problem| problem.place.as_mut()) {
+            place.column += columns;
+        }
+        self
+    }
+
     /// Reads another version of the same file.
     pub fn read_again<'other>(&self, text: &'other str) -> Tree<'other> {
         let tree = match self.syntax {

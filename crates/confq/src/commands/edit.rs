@@ -7,7 +7,7 @@ use crate::command_line::{Call, shell_word};
 use crate::editor::{self, Edited, PrivateFile};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{self, Options};
-use crate::input::{STANDARD_INPUT, Source, explain, settle, shown_name, yaml_of};
+use crate::input::{STANDARD_INPUT, Source, explain, settle, shown_name};
 use crate::output::{Ink, say, say_line, say_notes};
 use crate::places::{Choice, Named, Wanted};
 use crate::view::again::place_in_new;
@@ -243,13 +243,14 @@ fn command_now(part: &Part, now: &str) -> Option<String> {
     if now == part.source.text {
         return Some(part.call.corrected("", ""));
     }
-    let has_only_top = part.source.yaml_end.is_some();
-    let now = if has_only_top {
-        yaml_of(&part.source.name, now)
-    } else {
-        now
+    let source = Source {
+        name: part.source.name.clone(),
+        text: now.to_string(),
+        ..Source::default()
     };
-    let tree = part.tree.read_again(now);
+    let has_part = part.source.end_of_part().is_some();
+    let source = if has_part { source.only_top().ok()? } else { source };
+    let tree = part.tree.read_again(source.yaml());
     let (document, path) = place_in_new(part.tree, &tree, part.document, &part.path)?;
     if tree.edit_text(document, &path).ok()? != part.text {
         return None;

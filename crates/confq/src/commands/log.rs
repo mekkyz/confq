@@ -5,7 +5,7 @@ use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::history::{Layout, Report, Request, has_key_number, history, to_json, to_text};
 use crate::input::{STANDARD_INPUT, Source, explain};
-use crate::language::is_markdown_name;
+use crate::language::is_page_name;
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_note, some_of};
 use crate::places::{Choice, Named, Wanted, document_names, has_value, with_quotes_for};
 use clap::Command;
@@ -69,7 +69,7 @@ fn run(call: &Call) -> Result<Answer> {
     if named.file == STANDARD_INPUT {
         return Err(Failure::wrong_use("standard input has no history, name a file"));
     }
-    if is_markdown_name(&named.file) {
+    if is_page_name(&named.file) {
         return Err(Source::read(call, &named.file)?.needs_whole(&call.command()));
     }
     let (has_json, hides_values) = (wants_json(call)?, call.has(NO_VALUES));

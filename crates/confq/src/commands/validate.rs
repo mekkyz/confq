@@ -9,7 +9,7 @@ use super::{Entry, Group, option, repairs};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, needs_whole, shown_name};
-use crate::language::is_markdown_name;
+use crate::language::is_page_name;
 use crate::output::{is_person_reading, plural, print_bytes, say, say_note, say_notes, some_of};
 use crate::search::is_markdown_pattern;
 use clap::{Command, ValueHint};
@@ -135,7 +135,7 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
-        if is_markdown_name(name) {
+        if is_page_name(name) {
             failures.push(source.needs_whole(&call.command()));
             continue;
         }

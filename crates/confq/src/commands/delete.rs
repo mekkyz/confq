@@ -159,7 +159,8 @@ fn without_document(call: &Call, source: &Source, is_trial: bool, has_json: bool
     let mut change = FileChange {
         place: source.shown_name().to_string(),
         before: source.text.clone(),
-        yaml_end: source.yaml_end,
+        read: source.yaml().to_string(),
+        language: source.language(),
         after,
         hides_values: false,
         values: vec![ChangedValue {

@@ -199,12 +199,8 @@ impl Wanted {
 }
 
 /// For a line in the text of a Markdown file.
-fn below_yaml(name: &str, tree: &Tree, line: usize, end: usize) -> Failure {
-    let end = tree.place(u32::try_from(end).unwrap_or(u32::MAX)).line;
-    let message = format!(
-        "line {line} is below the YAML at the top, which ends on line {}",
-        end - 1
-    );
+fn below_part(name: &str, line: usize, (part, end): (&str, usize)) -> Failure {
+    let message = format!("line {line} is below {part}, which ends on line {end}");
     Failure::new(message).in_file(name)
 }
 
@@ -539,6 +535,7 @@ impl Choice {
     pub(crate) fn one(&self, call: &Call, source: &Source, tree: &Tree, wanted: &Wanted) -> Result<(usize, Path)> {
         let wrong = |problem| self.explain(call, source, tree, wanted, problem);
         let document = self.document.as_deref();
+        let inside = |column: &Option<usize>| column.map(|column| column.saturating_sub(source.margin()).max(1));
         let (typed, found) = match wanted {
             Wanted::Path { address, .. } => return tree.choose(address, document).map_err(wrong),
             Wanted::Line {
@@ -546,14 +543,14 @@ impl Choice {
                 line,
                 column,
                 is_key: true,
-            } => (typed, tree.locate_key(*line, *column)),
+            } => (typed, tree.locate_key(*line, inside(column))),
             Wanted::Line {
                 typed, line, column, ..
-            } => (typed, tree.locate_line(*line, *column)),
+            } => (typed, tree.locate_line(*line, inside(column))),
         };
-        let found = found.map_err(|problem| match (wanted, source.yaml_end) {
+        let found = found.map_err(|problem| match (wanted, source.end_of_part()) {
             (Wanted::Line { line, .. }, Some(end)) if problem.code == "no-such-line" => {
-                below_yaml(source.shown_name(), tree, *line, end)
+                below_part(source.shown_name(), *line, end)
             }
             _ => wrong(problem),
         })?;

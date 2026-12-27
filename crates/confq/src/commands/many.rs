@@ -13,8 +13,8 @@ use super::targets::needs_create;
 use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::files::{Options, Planned};
-use crate::input::{STANDARD_INPUT, Source, settle, settle_folder, shown_name, yaml_of};
-use crate::language::{is_toml_name, parse_named};
+use crate::input::{STANDARD_INPUT, Source, settle, settle_folder, shown_name, with_tree};
+use crate::language::is_toml_name;
 use crate::output::{one_line, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::places::{Wanted, misses_star};
 use crate::search::{FoundFile, find_yaml, fixed_folder, is_pattern, no_yaml_in, settings_for, stored_name};
@@ -23,7 +23,7 @@ use crate::writing::write_all;
 use confq_core::program::PROGRAM;
 use confq_core::suggest::{from_other_tools, needs_language};
 use confq_core::text::{on_one_line, visible};
-use confq_core::{Advice, Note, Path, Settings, Step, Tree, json};
+use confq_core::{Advice, Note, Path, Settings, Step, Tree, is_python_name, json};
 use std::path::Path as Folder;
 
 /// How many notes of the same kind there are at most.
@@ -193,11 +193,24 @@ pub(super) fn say_templates(templates: &[String]) {
 pub(super) fn say_without_yaml(files: &[String]) {
     match files {
         [] => {}
-        [file] => say_note(format!("{} has no YAML at the top and is left out", on_one_line(file))),
-        _ => say_note(format!(
-            "{} have no YAML at the top and are left out",
-            on_one_line(&some_of(files, 3))
+        [file] => say_note(format!(
+            "{} has no {} and is left out",
+            on_one_line(file),
+            part_of(file)
         )),
+        [file, ..] => say_note(format!(
+            "{} have no {} and are left out",
+            on_one_line(&some_of(files, 3)),
+            part_of(file)
+        )),
+    }
+}
+
+fn part_of(file: &str) -> &'static str {
+    if is_python_name(file) {
+        "block # /// script"
+    } else {
+        "YAML at the top"
     }
 }
 
@@ -314,16 +327,17 @@ fn not_found(call: &Call, request: &Request, count: &Count, (word, files): (&str
     let failure = Failure::new(conditions.no_document_has(&wanted));
     let adds = request.steps.iter().any(Work::is_set);
     let text = std::fs::read_to_string(&lacking.file).unwrap_or_default();
-    let tree = parse_named(&lacking.file, yaml_of(&lacking.file, &text));
-    let is_star = || {
-        first
-            .parse()
-            .is_ok_and(|address| misses_star(&tree, lacking.document, &address))
-    };
-    Some(match similar_path(&tree, lacking.document, first) {
-        Some(similar) => failure.tip(call.did_you_mean(first, &similar)),
-        None if adds && !is_star() => failure.tip(call.create_adds_it()),
-        None => failure,
+    with_tree(&lacking.file, &text, |tree| {
+        let is_star = || {
+            first
+                .parse()
+                .is_ok_and(|address| misses_star(tree, lacking.document, &address))
+        };
+        match similar_path(tree, lacking.document, first) {
+            Some(similar) => failure.tip(call.did_you_mean(first, &similar)),
+            None if adds && !is_star() => failure.tip(call.create_adds_it()),
+            None => failure,
+        }
     })
 }
 

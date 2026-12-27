@@ -1,4 +1,4 @@
-# Change the YAML at the top of Markdown files
+# Change the YAML, TOML or JSON at the top of Markdown files
 
 Pages for a site made with Hugo or Jekyll, or a file such as `SKILL.md`, often start with YAML between two lines of `---`, called front
 matter. confq reads it, and a change there leaves every byte below it as it is.
@@ -32,6 +32,91 @@ tags: [news, "team", shop]
 The names end with `.md`, `.markdown` or `.mdx`. `paths`, `why`, `delete`, `rename`, `move`, `sort`, `patch`, `edit`, `lint` and `diff`
 work in the same way, and so does `--format json`.
 
+A page without front matter only gets it with `--create`:
+
+<!-- file: content/about.md -->
+```markdown
+# About us
+```
+
+```console
+$ confq set content/about.md title 'About us' --create
+note: content/about.md: title is a new key
+changed content/about.md (4 lines added, 1 stays exactly as it is)
+$ cat content/about.md
+---
+title: About us
+---
+
+# About us
+```
+
+With a pattern, such a page is always left out, so `--create` cannot add front matter to a README by accident.
+
+## TOML and JSON at the top
+
+Hugo and Zola also take TOML between two lines of `+++`, and Hugo takes JSON from the first `{` to its `}`. The same commands work, with
+[what TOML can do](formats.md):
+
+<!-- file: content/shop.md -->
+```markdown
++++
+title = "The shop"   # shown in the menu
+
+[params]
+color = "red"
++++
+
+# The shop
+```
+
+```console
+$ confq set content/shop.md params.color blue params.size 3
+note: content/shop.md: params.size is a new key
+changed content/shop.md (1 line changed, 1 added, 7 stay exactly as they are)
+$ confq paths content/shop.md
+title	The shop
+params.color	blue
+params.size	3
+```
+
+JSON counts only if its first key is on the first line or below the `{`, because `{` can also start code in an `.mdx` page.
+
+## The block of a Python file
+
+A single Python file can name what it needs in a block of comments, as [PEP 723](https://peps.python.org/pep-0723/) describes it. `uv run`
+and `pipx run` read it. There is TOML behind each `#`, and confq reads and changes only that:
+
+<!-- file: load.py -->
+```python
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "requests<3",   # for the prices
+# ]
+# ///
+import requests
+```
+
+```console
+$ confq set load.py 'dependencies[+]' rich
+changed load.py (1 line added, 7 stay exactly as they are)
+$ confq get load.py:5
+rich
+$ confq set '*.py' requires-python '>=3.12'
+load.py:2  requires-python  changed
+1 value in 1 file changed
+$ head -n 6 load.py
+# /// script
+# requires-python = ">=3.12"
+# dependencies = [
+#   "requests<3",   # for the prices
+#   "rich",
+# ]
+```
+
+A file without such a block is left out, and one with two of them is a mistake, as PEP 723 says. `set` does not add a block.
+
 ## All pages at once
 
 A pattern in quotes that ends with `.md` finds Markdown files. A folder alone still means only its `.yml` and `.yaml` files.
@@ -57,12 +142,12 @@ Each page starts with a title.
 $ confq lint 'content/**/*.md'
 note: content/README.md has no YAML at the top and is left out
 content/news/second.md:3:8: Programs with YAML 1.1 read yes as true, others read it as text. Write "yes" in quotes if it is a text, or true if it is a switch. (boolean-word)
-1 finding in 1 of 2 files
+1 finding in 1 of 4 files
 $ confq set 'content/**/*.md' draft false
 note: content/README.md has no YAML at the top and is left out
 note: content/news/second.md: line 3: the value was a text and is now true or false, use --text to keep it a text
 content/news/second.md:3  draft  changed
-1 value in 1 file changed, 1 is so already
+1 value in 1 file changed, 1 is so already, 2 files have no such value
 $ confq get 'content/**/*.md' draft
 false
 false
@@ -102,7 +187,7 @@ no difference.
 - `git diff` [with confq](commands/confq-diff.md) shows the lines of a page, so you see a change in the text too.
 - confq cannot tell that standard input is Markdown, so [`--language markdown`](formats.md#standard-input) says it. `diff` takes the kind
   from the other file: `git show main:content/first.md | confq diff - content/first.md`.
-- A page without YAML at the top does not get one, and TOML between two lines of `+++` is not read.
+- The [interactive view](view.md) only knows YAML at the top, and `move`, `patch`, `edit` and `why` do not know TOML.
 
 ---
 

@@ -8,7 +8,6 @@ use super::{get, own_comments, wants_json};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
 use crate::input::STANDARD_INPUT;
-use crate::language::parse_named;
 use crate::output::print_bytes;
 use crate::places::{document_names, object_name};
 use confq_core::{Changed, NodeId, Path, Tree, json};
@@ -37,7 +36,7 @@ impl Report {
     /// The values are only for a trial, because one could be a password in the public log of a build server.
     pub(super) fn add(&mut self, change: &FileChange, is_trial: bool) {
         let (before, after) = change.yaml();
-        let before = parse_named(&change.place, before);
+        let before = change.language.parse(before);
         let after = before.read_again(after);
         let names = document_names(&before);
         let (mut known, mut objects) = (HashSet::new(), HashMap::new());

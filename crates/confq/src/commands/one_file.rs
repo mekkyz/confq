@@ -18,8 +18,8 @@ use crate::places::{Choice, Named, Wanted, has_value, line_in_list};
 use crate::spelling::{Spelling, Word};
 use confq_core::program::PROGRAM;
 use confq_core::{
-    Action, Address, Change, Editor, Kind, NodeId, Note, Path, Position, Problem, ReadAs, SetOptions, SortOptions,
-    Step, Style, Tree, with_same_sign,
+    Action, Address, Change, Editor, Kind, Language, NodeId, Note, Path, Position, Problem, ReadAs, SetOptions,
+    SortOptions, Step, Style, Tree, with_same_sign,
 };
 use std::collections::HashSet;
 
@@ -27,8 +27,9 @@ pub(super) struct FileChange {
     pub(super) place: String,
     /// The whole file.
     pub(super) before: String,
-    /// See [`Source::yaml_end`](crate::input::Source).
-    pub(super) yaml_end: Option<usize>,
+    /// What was read of the file, for a Markdown file without the page below.
+    pub(super) read: String,
+    pub(super) language: Language,
     pub(super) after: After,
     pub(super) values: Vec<ChangedValue>,
     /// For a `.env` file, and for a value from `--stdin`.
@@ -38,12 +39,7 @@ pub(super) struct FileChange {
 impl FileChange {
     /// The old and the new text, for a Markdown file without the page below.
     pub(super) fn yaml(&self) -> (&str, &str) {
-        let below = self.yaml_end.map_or(0, |end| self.before.len() - end);
-        let [before, after] = [&self.before, &self.after.text].map(|text| {
-            let end = text.len().saturating_sub(below);
-            text.get(..end).unwrap_or(text)
-        });
-        (before, after)
+        (&self.read, &self.after.read)
     }
 }
 
@@ -480,7 +476,8 @@ impl Changing<'_> {
         Ok(Some(FileChange {
             place: self.source.shown_name().to_string(),
             before: self.source.text.clone(),
-            yaml_end: self.source.yaml_end,
+            read: self.source.yaml().to_string(),
+            language: self.source.language(),
             after: After::new(self.source, self.tree, after)?,
             values,
             hides_values: self.hides_values(),

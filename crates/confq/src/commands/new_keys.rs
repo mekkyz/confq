@@ -9,7 +9,7 @@ use super::schema_files::{Reader, Unread, from_disk, named_in};
 use super::set;
 use crate::command_line::empty_call;
 use crate::input::shown_name;
-use crate::language::{is_markdown_name, parse_named};
+use crate::language::{is_page_name, parse_named};
 use crate::output::{plural, say_note};
 use crate::places::document_names;
 use confq_core::lint::{Cure, Finding, without_exceptions};
@@ -60,7 +60,7 @@ impl NewKeys {
         (before, after): (&str, &str),
         changes: &[Change],
     ) -> Option<Vec<UnknownKey>> {
-        if !changes.iter().any(can_bring_key) || is_markdown_name(name) {
+        if !changes.iter().any(can_bring_key) || is_page_name(name) {
             return None;
         }
         let tree = parse_named(name, after);

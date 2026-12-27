@@ -30,7 +30,7 @@ New here? Start with the [first steps](first-steps.md), or try it in the [playgr
 - [Change a YAML, JSON or TOML file from JavaScript](javascript.md): the same for a script that runs with Node
 - [Change values in Helm and Jinja templates](templates.md): the file has `{{ }}` in it
 - [Change JSON files and keep their comments](json.md): `tsconfig.json` has comments, and many tools refuse them or throw them away
-- [Change the YAML at the top of Markdown files](markdown.md): the pages of your site have a title and a date there
+- [Change the YAML, TOML or JSON at the top of Markdown files](markdown.md): the pages of your site have a title and a date there
 - [Find out who changed a value](log.md): `git blame` only shows who formatted the file
 - [Compare two files, also in git diff](diff.md): the usual diff is full of lines that only moved
 - [confq for scripts and AI agents](scripts-and-agents.md): a program changes your files, and you want small changes that it can check

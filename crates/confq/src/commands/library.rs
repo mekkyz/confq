@@ -14,13 +14,14 @@ use crate::command_line::{Call, empty_call};
 use crate::failure::{Answer, Cause, Failure, Result};
 use crate::files::Options;
 use crate::input::{Source, settle, shown_name};
+use crate::language::is_page_name;
 use crate::output::{keep_notes, plural, print_bytes, take_notes};
 use crate::places::{Choice, Wanted, document_names, with_quotes_for};
 use crate::writing::write_named;
 use confq_core::reader::Meaning;
 use confq_core::{
-    Action, Json, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Tree, is_hcl_value, is_markdown_name,
-    is_toml_value, json, parse_only_json,
+    Action, Json, Kind, NodeId, Note, Path, Problem, ReadAs, SetOptions, Tree, is_hcl_value, is_toml_value, json,
+    parse_only_json,
 };
 use language::Language;
 use request::{Request, Step, Task, Value, Way, What, has_half_character, parse_json};
@@ -99,7 +100,7 @@ impl Request {
     /// The text as this file. Only the YAML at the top of a Markdown file is read.
     fn source(&self, text: String) -> Result<Source> {
         let name = self.file.clone().unwrap_or_default();
-        let is_page = is_markdown_name(&name);
+        let is_page = is_page_name(&name);
         let source = Source {
             name,
             text,

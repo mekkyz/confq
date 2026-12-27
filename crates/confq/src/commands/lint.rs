@@ -9,11 +9,12 @@ use crate::failure::{Answer, Failure, Result};
 use crate::input::{
     NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, note_language, read, settle, shown_name,
 };
-use crate::language::{is_markdown_name, parse_named};
+use crate::language::{is_markdown_name, is_page_name, parse_named, telling_name};
 use crate::output::{Ink, is_person_reading, plural, print_bytes, say, say_line, say_note, say_notes, some_of};
 use crate::search::{tip_for_hcl, tip_for_toml};
 use crate::writing::save;
 use clap::Command;
+use confq_core::block::{Found as Inside, find_block};
 use confq_core::lint::{
     Checked, Format, Rule, github_notices, likely_text, lint_in, notes_about, text_to_mark, value_text,
 };
@@ -125,21 +126,33 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
-        let language = language_of(name);
-        let json = language.json();
+        let mut language = language_of(name);
         let mut yaml = content.as_slice();
-        if is_markdown_name(name)
+        let block;
+        let mut margin = 0;
+        if is_page_name(name)
             && let Ok(text) = text::decode(&content)
         {
-            match top(text) {
-                Top::Yaml(end) => yaml = yaml.get(..end).unwrap_or(yaml),
-                Top::NoEnd => say_note(format!("{}: {NO_END}", on_one_line(name))),
-                Top::Nothing => {
-                    without_yaml.push(name.clone());
-                    continue;
+            if let Inside::Block(found) = find_block(telling_name(name), text) {
+                language = found.language;
+                margin = found.margin();
+                block = found.text;
+                yaml = block.as_bytes();
+            } else if let Inside::NoEnd(message) = find_block(telling_name(name), text) {
+                say_note(format!("{}: {message}", on_one_line(name)));
+                continue;
+            } else {
+                match top(text) {
+                    Top::Yaml(end) => yaml = yaml.get(..end).unwrap_or(yaml),
+                    Top::NoEnd => say_note(format!("{}: {NO_END}", on_one_line(name))),
+                    Top::Nothing => {
+                        without_yaml.push(name.clone());
+                        continue;
+                    }
                 }
             }
         }
+        let json = language.json();
         let place = name;
         let name = shown_name(name);
         let shown = on_one_line(name);
@@ -211,6 +224,10 @@ fn run(call: &Call) -> Result<Answer> {
             _ => Vec::new(),
         };
         let mut findings = report.findings;
+        for finding in &mut findings {
+            finding.place.column += margin;
+            finding.end.column += margin;
+        }
         if let Some(text) = text {
             format.mark_lines(&text_to_mark(text, language), &mut findings);
         }
@@ -254,9 +271,7 @@ fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
     })?;
     settle(name)?;
     let mut source = Source::read(call, name)?;
-    let language = language_of(name);
-    let json = language.json();
-    if is_markdown_name(name) {
+    if is_page_name(name) {
         let Ok(only_top) = source.only_top() else {
             say_note(format!(
                 "{name}: only the YAML at the top of a Markdown file can be repaired, nothing was written"
@@ -265,6 +280,8 @@ fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
         };
         source = only_top;
     }
+    let language = source.language();
+    let json = language.json();
     let unknown = match language {
         Language::Settings(settings) if settings.can_read(&source.text) => Some(settings.language()),
         Language::Hcl(_) if language.parse(&source.text).is_hcl() => Some("HCL"),
@@ -277,7 +294,7 @@ fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
         return Ok(());
     }
     let tree = match language {
-        Language::Toml => language.parse(&source.text),
+        Language::Toml => language.parse(source.yaml()),
         _ => as_lint_reads(source.yaml(), json),
     };
     if tree.problems().is_empty() {

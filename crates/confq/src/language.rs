@@ -4,8 +4,8 @@ use crate::command_line::Call;
 use crate::failure::{Failure, Result};
 use crate::input::{STANDARD_INPUT, shown_name};
 use crate::places::Named;
-use confq_core::Tree;
 use confq_core::suggest::closest;
+use confq_core::{Tree, is_python_name};
 use std::sync::OnceLock;
 
 /// The words for each language, the one for messages first, and a name that stands for it.
@@ -111,6 +111,11 @@ pub(crate) fn flag_for(name: &str) -> Option<String> {
 
 pub(crate) fn is_markdown_name(name: &str) -> bool {
     confq_core::is_markdown_name(telling_name(name))
+}
+
+/// True for a file of which only a part is read, a page or a program in Python.
+pub(crate) fn is_page_name(name: &str) -> bool {
+    is_markdown_name(name) || is_python_name(telling_name(name))
 }
 
 pub(crate) fn is_toml_name(name: &str) -> bool {
