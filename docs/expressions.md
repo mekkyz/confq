@@ -192,7 +192,8 @@ In a folder, all files change or none, and a new key needs `--create`, so that n
 
 - **Numbers** that the expression does not touch keep their digits: `1.10` stays `1.10`. Whole numbers are calculated exactly, however large
   they are. Decimals are rounded as in other programs, so `1.10 + 1` is `2.1`.
-- **A text stays a text** and keeps its quotes, and a date stays a date.
+- **A text stays a text** and keeps its quotes. A date stays a date, also as a copy such as `.end = .start`. In a copy of a whole map, it
+  would become a text, so confq stops.
 - **Aliases** follow their anchor, and a note says so. An expression that changes the value only at an alias or behind a merge key (`<<`)
   stops, because the anchor has it.
 - **Tags** such as `!Ref` are not in the data. The tag stays in front of a new text. Where it would get lost, as for a number or in a copy,
@@ -245,9 +246,8 @@ as in jq 1.7. This is different:
 - A result that is infinite or no number is an error, and jq prints null or a very large number.
 - Patterns for `test`, `match` and `sub` cannot look around, as with `(?=x)`, or repeat a group, as with `\1`. `\w`, `\d` and `\b` know only
   English letters and digits. The flag `l` is missing.
-- Functions such as `first(...)`, `limit(...)`, `try` and `label` cannot stand in front of `=`. Write `.a[0] = 1` and not `first(.a[]) = 1`.
 - `?//`, `$__loc__` and `@base32` are missing too, and so are rare functions for numbers such as `gamma` and `frexp`.
-- An expression stops after 10 seconds for one document, and after 1000000 results.
+- An expression stops after 10 seconds for one document, after 1000000 results, and if a result has more than 200 levels.
 
 ## What is different from yq
 

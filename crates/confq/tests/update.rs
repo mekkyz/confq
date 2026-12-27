@@ -221,6 +221,7 @@ fn a_part_never_replaces_the_document() {
             ".users[] | # why\n .age = 18",
             vec!["only a part", "(.a[] | select(.b) | .c) = 1"],
         ),
+        ("(.version + 1) = 1", vec!["the left side of a change has to be a path"]),
         ("empty", vec!["gives no result, so there is nothing to write"]),
         ("select(.version > 5) | .version = 1", vec!["gives no result"]),
     ] {
