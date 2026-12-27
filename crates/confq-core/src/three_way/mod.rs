@@ -9,10 +9,14 @@
 //! # Ok::<(), confq_core::Problem>(())
 //! ```
 
+mod behind;
 mod edits;
+mod items;
 mod json;
+mod marks;
 mod open;
 mod order;
+mod same;
 
 use crate::address::Address;
 use crate::compare::{Data, compare};
@@ -23,6 +27,7 @@ use crate::witness::{self, Doubt};
 pub use crate::witness::{Change, Finding, Side};
 use edits::{Version, join, refuse};
 use json::{Block, with_lines};
+pub use marks::{Marks, Style};
 use open::Open;
 pub use open::OpenPlace;
 use std::borrow::Cow;
@@ -48,25 +53,121 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Result<Merged> {
     merge_blocks([base, ours, theirs], false)
 }
 
-fn merge_blocks([base, ours, theirs]: [&str; 3], is_json: bool) -> Result<Merged> {
+/// Merges by entries, and then also by the items of lists without names and without what both sides did in the same way.
+fn merge_blocks(texts: [&str; 3], is_json: bool) -> Result<Merged> {
+    let first = match merge_by_names(texts, is_json) {
+        Ok(merged) => return Ok(merged),
+        Err(problem) => problem,
+    };
+    // the first reason is about the texts that somebody has seen
+    let mut reason = first;
+    for settled in Settled::all(texts) {
+        match merge_settled(texts, &settled, is_json) {
+            Ok(merged) => return Ok(merged),
+            Err(problem) if settled.texts() == texts && problem.message.contains(" (line") => reason = problem,
+            Err(_) => {}
+        }
+    }
+    Err(reason)
+}
+
+fn merge_by_names([base, ours, theirs]: [&str; 3], is_json: bool) -> Result<Merged> {
     let prove = |ours: &str, theirs: &str, result: &str| {
         witness::prove(base, ours, theirs, result, is_json).map_err(|Doubt(reason)| refuse(reason))
     };
-    let [text, swapped] = join(base, ours, theirs)?;
-    // nobody has seen this text
-    let explain = |problem: Problem| {
-        if problem.message.contains("the result") {
-            refuse("the changes of both sides do not fit together")
-        } else {
-            problem
-        }
-    };
+    let [text, swapped] = join([base, ours, theirs], false)?;
     let changes = prove(ours, theirs, &text).map_err(explain)?;
     // the answer may not depend on which side is called ours
     if swapped != text {
         prove(theirs, ours, &swapped).map_err(explain)?;
     }
     Ok(Merged { text, changes })
+}
+
+fn merge_settled(given: [&str; 3], settled: &Settled, is_json: bool) -> Result<Merged> {
+    let texts = settled.texts();
+    let prove = |is_swapped: bool, result: &str| {
+        let steps = [given, settled.comments.each_ref().map(String::as_str)];
+        let steps = steps.map(|[base, ours, theirs]| {
+            if is_swapped {
+                [base, theirs, ours]
+            } else {
+                [base, ours, theirs]
+            }
+        });
+        let proved = witness::prove_settled(steps, texts[0], result, is_json);
+        proved.map_err(|Doubt(reason)| refuse(reason))
+    };
+    let [text, swapped] = join(texts, true)?;
+    let changes = prove(false, &text).map_err(explain)?;
+    if swapped != text {
+        prove(true, &swapped).map_err(explain)?;
+    }
+    Ok(Merged { text, changes })
+}
+
+/// Nobody has seen the result.
+fn explain(problem: Problem) -> Problem {
+    if problem.message.contains("the result") {
+        refuse("the changes of both sides do not fit together")
+    } else {
+        problem
+    }
+}
+
+/// The three texts without what needs no merge, because both sides did the same or changed other parts of a line.
+struct Settled {
+    /// The base, ours and theirs, where a comment that one side changed is in all of them.
+    comments: [String; 3],
+    /// The first of them with everything that both sides did in the same way.
+    base: String,
+}
+
+impl Settled {
+    /// What both sides added can stand where ours has it, or where theirs has it. The second one is only made if it is needed.
+    fn all(texts: [&str; 3]) -> impl Iterator<Item = Settled> {
+        let [base, ours, theirs] = texts;
+        let first = Settled::of(texts).ok();
+        let first_base = first
+            .as_ref()
+            .filter(|settled| settled.base != settled.comments[0])
+            .map(|settled| settled.base.clone());
+        let second = std::iter::once_with(move || {
+            let settled = Settled::of([base, theirs, ours]).ok()?;
+            let [base, theirs, ours] = settled.comments;
+            let is_other = settled.base != first_base?;
+            is_other.then_some(Settled {
+                comments: [base, ours, theirs],
+                base: settled.base,
+            })
+        });
+        first.into_iter().chain(second.flatten())
+    }
+
+    fn of(texts: [&str; 3]) -> Result<Settled> {
+        let has_base = !texts[0].trim().is_empty();
+        let mut versions = Version::all(texts, true)?;
+        let places = open::find(versions.each_ref()).filter(|_| has_base).unwrap_or_default();
+        let comments = behind::with_comments(versions.each_ref(), &places);
+        // a step that is not proved is left out, and then its places stay open
+        let comments =
+            comments.filter(|new| witness::check_comments(texts, new.each_ref().map(String::as_str)).is_ok());
+        if let Some(comments) = &comments {
+            versions = Version::all(comments.each_ref().map(String::as_str), true)?;
+        }
+        let base = same::base_with_same(versions.each_ref());
+        let comments = comments.clone().unwrap_or_else(|| texts.map(String::from));
+        let base = base.filter(|base| witness::check_base(comments.each_ref().map(String::as_str), base).is_ok());
+        Ok(Settled {
+            base: base.unwrap_or_else(|| comments[0].clone()),
+            comments,
+        })
+    }
+
+    fn texts(&self) -> [&str; 3] {
+        let [_, ours, theirs] = &self.comments;
+        [&self.base, ours, theirs]
+    }
 }
 
 /// Like [`merge`], for a file that is read in this way. In JSON, each entry needs a line of its own.
@@ -108,36 +209,35 @@ fn as_json(merged: Merged, base: &Block, json: Json) -> Result<Merged> {
 pub fn open_places(base: &str, ours: &str, theirs: &str, json: Json) -> Result<Vec<OpenPlace>> {
     let texts = [base, ours, theirs];
     check_length(texts)?;
+    let find = |texts: [&str; 3]| find_open(Version::all(Settled::of(texts)?.texts(), true)?.each_ref());
     let places = if are_json(texts, json) {
-        let blocks = blocks(texts, json)?;
-        find_open(blocks.each_ref().map(|block| block.text.as_str()))?
+        find(blocks(texts, json)?.each_ref().map(|block| block.text.as_str()))?
     } else {
-        find_open(texts)?
+        find(texts)?
     };
     let mut found: Vec<OpenPlace> = Vec::new();
-    for Open { place, is_comment, .. } in places {
+    for Open {
+        place,
+        is_comment,
+        places,
+        ..
+    } in places
+    {
         match found.iter_mut().find(|known| known.place == place) {
             Some(known) => known.is_comment &= is_comment,
-            None => found.push(OpenPlace { place, is_comment }),
+            None => found.push(OpenPlace {
+                place,
+                is_comment,
+                places,
+            }),
         }
     }
     Ok(found)
 }
 
-fn find_open(texts: [&str; 3]) -> Result<Vec<Open>> {
-    let versions = read(texts)?;
+fn find_open(versions: [&Version; 3]) -> Result<Vec<Open>> {
     let refused = || refuse("a side can only be chosen in a file with one map, or with one list of named items");
-    open::find(versions.each_ref()).ok_or_else(refused)
-}
-
-fn read(texts: [&str; 3]) -> Result<[Version<'_>; 3]> {
-    let [base, ours, theirs] = texts;
-    let [base_name, ours_name, theirs_name] = NAMES;
-    Ok([
-        Version::read(base, base_name)?,
-        Version::read(ours, ours_name)?,
-        Version::read(theirs, theirs_name)?,
-    ])
+    open::find(versions).ok_or_else(refused)
 }
 
 /// Like [`merge_as`], with a side for each of the [`open_places`]. There, the merge is as if the other side had changed nothing.
@@ -161,24 +261,119 @@ pub fn merge_with(
 ) -> Result<Merged> {
     let texts = [base, ours, theirs];
     check_length(texts)?;
-    let settled = |texts: [&str; 3]| {
-        let places = find_open(texts)?;
-        let sides: Vec<_> = places.iter().map(|open| side_of(&open.place)).collect();
-        let settled = open::settle(read(texts)?.each_ref(), &places, &sides);
-        settled.ok_or_else(|| refuse("the first key of an item cannot be taken from one side"))
-    };
     let merged = if are_json(texts, json) {
         let [base, ours, theirs] = blocks(texts, json)?;
-        let texts = settled([&base.text, &ours.text, &theirs.text])?;
-        let [base_text, ours_text, theirs_text] = texts.each_ref().map(String::as_str);
-        let merged = merge_blocks([base_text, ours_text, theirs_text], true);
+        let merged = merge_chosen([&base.text, &ours.text, &theirs.text], true, side_of);
         merged.and_then(|merged| as_json(merged, &base, json))
     } else {
-        let texts = settled(texts)?;
-        merge_blocks(texts.each_ref().map(String::as_str), false)
+        merge_chosen(texts, false, side_of)
     };
     // the lines are the ones of texts that nobody has seen
     merged.map_err(|problem| refuse(problem.message.split(" (line").next().unwrap_or_default()))
+}
+
+fn merge_chosen(texts: [&str; 3], is_json: bool, side_of: impl Fn(&Address) -> Side) -> Result<Merged> {
+    let mut reason = None;
+    for settled in Settled::all(texts) {
+        let versions = Version::all(settled.texts(), true)?;
+        let places = find_open(versions.each_ref())?;
+        match merge_places(versions.each_ref(), &places, is_json, &side_of) {
+            Ok(merged) => return Ok(merged),
+            Err(problem) => reason = reason.or(Some(problem)),
+        }
+    }
+    Err(reason.unwrap_or_else(|| refuse("the three versions cannot be read")))
+}
+
+fn merge_places(
+    versions: [&Version; 3],
+    places: &[Open],
+    is_json: bool,
+    side_of: impl Fn(&Address) -> Side,
+) -> Result<Merged> {
+    let sides: Vec<_> = places.iter().map(|open| side_of(&open.place)).collect();
+    let texts = open::settle(versions, places, &sides);
+    let texts = texts.ok_or_else(|| refuse("the first key of an item cannot be taken from one side"))?;
+    merge_blocks(texts.each_ref().map(String::as_str), is_json)
+}
+
+/// A text with all changes that can be joined, and with marks around the places that `side_of` gives no side.
+///
+/// ```
+/// use confq_core::{Json, three_way::{Marks, Style, merge_with_marks}};
+///
+/// let (base, ours, theirs) = ("tag: 1\nport: 80\n", "tag: 2\nport: 80\n", "tag: 3\nport: 81\n");
+/// let marks = Marks { size: 7, labels: ["base", "ours", "theirs"], style: Style::Merge };
+/// let text = merge_with_marks(base, ours, theirs, Json::Never, |_| None, &marks)?;
+/// assert_eq!(text, "<<<<<<< ours\ntag: 2\n=======\ntag: 3\n>>>>>>> theirs\nport: 81\n");
+/// # Ok::<(), confq_core::Problem>(())
+/// ```
+pub fn merge_with_marks(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    json: Json,
+    side_of: impl Fn(&Address) -> Option<Side>,
+    marks: &Marks,
+) -> Result<String> {
+    let texts = [base, ours, theirs];
+    check_length(texts)?;
+    if !are_json(texts, json) {
+        return mark(texts, None, side_of, marks);
+    }
+    let [base, ours, theirs] = blocks(texts, json)?;
+    mark(
+        [&base.text, &ours.text, &theirs.text],
+        Some((&base, json)),
+        side_of,
+        marks,
+    )
+}
+
+/// `json` is the block of the base, if the texts are blocks of JSON.
+fn mark(
+    texts: [&str; 3],
+    json: Option<(&Block, Json)>,
+    side_of: impl Fn(&Address) -> Option<Side>,
+    marks: &Marks,
+) -> Result<String> {
+    let refused = || refuse("the marks around the open places would not be clear");
+    let mut reason = None;
+    for settled in Settled::all(texts) {
+        let versions = Version::all(settled.texts(), true)?;
+        let places = find_open(versions.each_ref())?;
+        if places.iter().all(|open| side_of(&open.place).is_some()) {
+            return Err(refused());
+        }
+        let with = |missing: Side| {
+            let side_of = |place: &Address| side_of(place).unwrap_or(missing);
+            merge_places(versions.each_ref(), &places, json.is_some(), side_of).map(|merged| merged.text)
+        };
+        let merged = with(Side::Ours).and_then(|ours| Ok([ours, with(Side::Theirs)?]));
+        let [ours, theirs] = match merged {
+            Ok(merged) => merged,
+            Err(problem) => {
+                reason = reason.or(Some(problem));
+                continue;
+            }
+        };
+        let blocks = Version::all([&settled.base, &ours, &theirs], true)?;
+        let places = open::find_differences(blocks.each_ref()).ok_or_else(refused)?;
+        let Some((base, json)) = json else {
+            return marks::write(&settled.base, [&ours, &theirs], &places, None, marks).ok_or_else(refused);
+        };
+        let written = |text: &str| -> Result<(Block, String)> {
+            let (written, _) = json::write(text, &base.indentation).ok_or_else(refused)?;
+            is_same_as_block(&written, text, json)
+                .then_some(())
+                .ok_or_else(refused)?;
+            Ok((block_of(&written, NAMES[0], json)?, written))
+        };
+        let (base, ours, theirs) = (written(&settled.base)?, written(&ours)?, written(&theirs)?);
+        let blocks = Some([&base.0, &ours.0, &theirs.0]);
+        return marks::write(&base.1, [&ours.1, &theirs.1], &places, blocks, marks).ok_or_else(refused);
+    }
+    Err(reason.unwrap_or_else(refused))
 }
 
 /// Proves that `result` is `base` with exactly the changes of both sides, each one at its place.

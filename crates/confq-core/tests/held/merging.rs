@@ -46,6 +46,49 @@ fn rule<T: PartialEq>(base: T, ours: T, theirs: T) -> Option<T> {
     }
 }
 
+/// A list after a merge: item by item if both sides kept their places, or all of one side if it has the changes of the other one too.
+/// `None` if nobody can say.
+fn joined<T: Clone + PartialEq>(base: &[T], ours: &[T], theirs: &[T]) -> Option<Vec<T>> {
+    if let Some(all) = with_all(base, ours, theirs) {
+        return Some(all);
+    }
+    let keeps_places = |side: &[T]| {
+        let is_clear = |(old, new): (&T, &T)| old == new || !base.contains(new) && !side.contains(old);
+        base.len() == side.len() && base.iter().zip(side).all(is_clear)
+    };
+    if !keeps_places(ours) || !keeps_places(theirs) {
+        return None;
+    }
+    let items = base.iter().zip(ours).zip(theirs);
+    items
+        .map(|((base, ours), theirs)| rule(base, ours, theirs).cloned())
+        .collect()
+}
+
+/// All of one side if it has the changes of the other one too.
+fn with_all<T: Clone + PartialEq>(base: &[T], ours: &[T], theirs: &[T]) -> Option<Vec<T>> {
+    let count = |items: &[T], item: &T| items.iter().filter(|other| *other == item).count();
+    let has_all = |one: &[T], other: &[T]| {
+        let is_kept = |item: &T| {
+            let [old, own, more] = [base, one, other].map(|items| count(items, item));
+            own == old || own == more && old < 2 && own < 2
+        };
+        let shared = |items: &[T], others: &[T]| -> Vec<T> {
+            items.iter().filter(|item| others.contains(item)).cloned().collect()
+        };
+        base.iter().chain(one).all(is_kept)
+            && shared(one, other) == shared(other, one)
+            && shared(base, one) == shared(one, base)
+    };
+    if has_all(ours, theirs) {
+        return Some(theirs.to_vec());
+    }
+    if has_all(theirs, ours) {
+        return Some(ours.to_vec());
+    }
+    None
+}
+
 /// Checks a proved text with other parsers: each value follows the rule, and each line comes from a side.
 fn is_kept(judges: &[Judge], texts: [&str; 4]) {
     let what = format!("{texts:?}");
@@ -55,8 +98,22 @@ fn is_kept(judges: &[Judge], texts: [&str; 4]) {
         let lines = text.trim_start_matches('\u{FEFF}').lines();
         lines.for_each(|line| counts.entry(line).or_default()[number] += 1);
     }
+    // a line with the value of one side and the comment of the other one, and the lines that it stands for
+    let is_new = |line: &&str| counts[*line][..3] == [0; 3] && is_put_together(line, texts);
+    let new: Vec<&str> = result.lines().filter(is_new).collect();
+    let is_half = |line: &&str| {
+        let (words, comment) = halves(line);
+        let key = |words: &'_ str| words.split(": ").next().unwrap().trim_end_matches(':').to_string();
+        new.iter().map(|new| halves(new)).any(|(new_words, new_comment)| {
+            words == new_words || comment == new_comment && key(words) == key(new_words)
+        })
+    };
+    let halved: BTreeSet<&str> = counts.keys().copied().filter(is_half).collect();
     for (line, [b, o, t, r]) in counts {
         let sum = o + t - b;
+        if halved.contains(line) {
+            continue;
+        }
         let once = match (o > b && t > b, o < b && t < b) {
             (true, _) => o.max(t),
             (_, true) => o.min(t),
@@ -83,6 +140,23 @@ fn is_kept(judges: &[Judge], texts: [&str; 4]) {
             }
         }
     }
+}
+
+/// True if one side has the words of a line, and the other one the comment behind it.
+fn is_put_together(line: &str, [_, ours, theirs, _]: [&str; 4]) -> bool {
+    let (words, comment) = halves(line);
+    let has = |text: &str, half: for<'half> fn((&'half str, &'half str)) -> &'half str, wanted: &str| {
+        text.lines().any(|line| half(halves(line)) == wanted)
+    };
+    [(ours, theirs), (theirs, ours)]
+        .into_iter()
+        .any(|(one, two)| has(one, |halves| halves.0, words) && has(two, |halves| halves.1, comment))
+}
+
+/// The words of a line, and the comment behind them.
+fn halves(line: &str) -> (&str, &str) {
+    let words = line.split(" #").next().unwrap();
+    line.split_at(words.trim_end().len())
 }
 
 /// Data with aliases and merge keys put in.
@@ -160,6 +234,24 @@ fn follows(versions: [Option<&Whole>; 4], what: &str) {
         _ => None,
     });
     let none = BTreeMap::new();
+    let lists = versions.map(|version| match version {
+        Some(Whole::List(items)) => Some(items),
+        None => Some(const { &Vec::new() }),
+        _ => None,
+    });
+    if let ([Some(b), Some(o), Some(t), Some(r)], true) = (lists, named.iter().skip(1).any(Option::is_none)) {
+        if joined(b, o, t).as_ref() == Some(r) {
+            return;
+        }
+        assert!(
+            [o.len(), t.len(), r.len()] == [b.len(); 3],
+            "a list is not as the sides wrote it: {versions:?} in {what}"
+        );
+        for (((b, o), t), r) in b.iter().zip(o).zip(t).zip(r) {
+            follows([b, o, t, r].map(Some), what);
+        }
+        return;
+    }
     let [b, o, t, r] = match (&maps, &named) {
         ([b, Some(o), Some(t), Some(r)], _) => [b.unwrap_or(&none), o, t, r],
         (_, [b, Some(o), Some(t), Some(r)]) => [b.as_ref().unwrap_or(&none), o, t, r],
@@ -431,6 +523,49 @@ fn facts(entries: &[Entry], path: &[String], is_list: bool, all: &mut Facts, ord
     }
 }
 
+/// An entry that both sides changed in different ways, if only one answer is right.
+fn joined_own(base: Option<&Own>, ours: &Own, theirs: &Own) -> Option<Own> {
+    let nothing = Own {
+        comment: ours.comment.clone(),
+        line: ours.line.clone(),
+        value: Vec::new(),
+        below: ours.below.clone(),
+    };
+    let base = base.unwrap_or(&nothing);
+    if ours.value.is_empty() && theirs.value.is_empty() && base.value.is_empty() {
+        // the comment above belongs to the words
+        let [b, o, t] = [base, ours, theirs].map(|own| (&own.comment, halves(&own.line)));
+        let (comment, words) = rule((b.0, b.1.0), (o.0, o.1.0), (t.0, t.1.0))?;
+        let line = words.to_string() + rule(b.1.1, o.1.1, t.1.1)?;
+        let is_same = ours.below == theirs.below && ours.below == base.below;
+        return is_same.then(|| Own {
+            comment: comment.clone(),
+            line,
+            ..ours.clone()
+        });
+    }
+    let is_list = |own: &Own| own.value.first().is_none_or(|line| line.starts_with("- "));
+    let sides = [base, ours, theirs];
+    let is_text = ours.line.starts_with('|') && theirs.line.starts_with('|');
+    if !is_text && !sides.into_iter().all(is_list) {
+        return None;
+    }
+    let [b, o, t] = sides.map(|own| (&own.comment, &own.line));
+    let (comment, line) = rule(b, o, t)?;
+    let [b, o, t] = sides.map(|own| own.value.as_slice());
+    let value = if is_text { with_all(b, o, t) } else { joined(b, o, t) }?;
+    // what stands below the last item belongs to it
+    let [b, o, t] = sides.map(|own| (own.value.last(), &own.below));
+    let (_, below) = rule(b, o, t).or_else(|| [o, t].into_iter().find(|(last, _)| *last == value.last()))?;
+    let (comment, line, below) = (comment.clone(), line.clone(), below.clone());
+    Some(Own {
+        comment,
+        line,
+        value,
+        below,
+    })
+}
+
 /// Reads what [`write`] wrote, line by line and without any parser. `None` for anything else.
 fn read_facts(text: &str) -> Option<(Facts, Vec<Vec<String>>)> {
     let (mut all, mut order) = (Facts::new(), Vec::new());
@@ -472,6 +607,8 @@ fn read_facts(text: &str) -> Option<(Facts, Vec<Vec<String>>)> {
         } else {
             value.to_string()
         };
+        // an empty value has two blanks in front of its comment, and another value can get this comment
+        let value = value.replace("  #", " #");
         if value.starts_with('|') {
             text_from = Some(indent);
         }
@@ -524,7 +661,12 @@ fn stays_in_its_part(base: &Facts, side: &(Facts, Vec<Place>), result: &(Facts, 
             let before = above(&side.1, place);
             let own = |facts: &Facts, before: &Place| {
                 let (_, own) = facts.get(before)?;
-                Some((own.line.clone(), own.value.clone()))
+                // an item of a list stands for itself
+                let last = own.value.last().filter(|line| line.starts_with("- "));
+                Some(match last {
+                    Some(last) => (String::new(), vec![last.clone()]),
+                    None => (own.line.clone(), own.value.clone()),
+                })
             };
             let is_same = |before: &Place| own(&side.0, before) == own(&result.0, before);
             above(&result.1, place) == before && before.as_ref().is_none_or(is_same)
@@ -668,7 +810,9 @@ pub fn known_changes(judges: &[Judge], input: &[u8]) -> Known {
             }
         } else {
             let [b, o, t] = owns;
-            rule(b, o, t).map(Option::<&Own>::cloned)
+            rule(b, o, t)
+                .map(Option::<&Own>::cloned)
+                .or_else(|| Some(Some(joined_own(b, o?, t?)?)))
         };
         match (rule(b_above, o_above, t_above), own) {
             (Some(Some(above)), Some(Some(own))) => {

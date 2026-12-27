@@ -85,6 +85,8 @@ pub(super) struct Source<'text> {
     pub(super) nodes: Vec<Node>,
     pub(super) roots: Vec<Root>,
     pub(super) shape: Shape,
+    /// Where the comment behind an entry starts, by its line.
+    pub(super) comments: HashMap<usize, usize>,
     /// The anchors that are there twice in a document, with both lines.
     pub(super) double_anchors: Vec<(String, [usize; 2])>,
 }
@@ -111,6 +113,7 @@ impl<'text> Source<'text> {
                 has_last_break: text.ends_with('\n'),
                 has_carriage_returns,
             },
+            comments: HashMap::new(),
             double_anchors: Vec::new(),
         };
         let is_blank = |line: &&str| line.trim_matches([' ', '\t']).is_empty();
@@ -189,6 +192,9 @@ impl<'text> Source<'text> {
                 Event::Comment { .. } => {
                     if self.line(line).trim_start_matches([' ', '\t']).starts_with('#') {
                         self.set_kind(line, LineKind::Comment);
+                    } else {
+                        let start = self.line(line).char_indices().nth(span.start.col());
+                        self.comments.extend(start.map(|(at, _)| (line, at)));
                     }
                     continue;
                 }

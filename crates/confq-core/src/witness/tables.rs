@@ -1,7 +1,7 @@
 //! A text as two tables: each address with its data, and each address with its lines.
 
 use super::Doubt;
-use super::data::{Data, DataReader, DoubleKey, Key, Title, is_merge_key, key, names, no_word, titles};
+use super::data::{Data, DataReader, DoubleKey, ItemName, Key, Title, is_merge_key, key, no_word, titles};
 use super::read::{Content, LineKind, Node, Source};
 use crate::address::Address;
 use crate::path::{Step, Typed};
@@ -16,7 +16,7 @@ pub(super) enum Name {
     Document(usize),
     Titled(Title),
     Key(Key),
-    Item(String),
+    Item(ItemName),
     /// The lines from `---` to the first entry.
     Start,
     EndOfFile,
@@ -65,10 +65,7 @@ impl Names {
         while let Some(place) = next {
             match self.name(place) {
                 Some(Name::Key(key)) => steps.push(Typed::Step(Step::Key(key.text.clone()))),
-                Some(Name::Item(name)) => steps.push(Typed::Item {
-                    key: "name".into(),
-                    value: name.clone(),
-                }),
+                Some(Name::Item(name)) => steps.push(item(name)),
                 Some(Name::Titled(title)) => document = title.show(),
                 Some(Name::Document(number)) if *number > 0 => document = format!("document {}", number + 1),
                 Some(Name::EndOfFile) => document = "the end of the file".into(),
@@ -87,12 +84,27 @@ impl Names {
     }
 }
 
+fn item(name: &ItemName) -> Typed {
+    // the value of any other field could be a password
+    const SHOWN: [&str; 4] = ["name", "id", "uses", "repo"];
+    let with = |key: &str, value: &str| Typed::Item {
+        key: key.into(),
+        value: value.into(),
+    };
+    match name {
+        ItemName::Name(name) => with("name", name),
+        ItemName::Number(number) => Typed::Step(Step::Index(*number)),
+        ItemName::New { key, value } if SHOWN.contains(&key.as_str()) => with(key, value),
+        ItemName::New { .. } => Typed::Step(Step::NewItem),
+    }
+}
+
 /// The data at one address, without what has an address of its own.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Value<'data> {
     Map,
     /// The names of the items in their order.
-    List(Vec<&'data str>),
+    List(Vec<ItemName>),
     Whole(&'data Data),
 }
 
@@ -250,9 +262,9 @@ impl<'a> Writer<'a, '_> {
                 Value::Map
             }
             Data::List { items, .. } if data.is_open() => {
-                let names = names(items, "name").unwrap_or_default();
+                let names = data.item_names().unwrap_or_default();
                 for (name, data) in names.iter().zip(items) {
-                    below.push((self.names.place(Some(place), Name::Item((*name).into())), data));
+                    below.push((self.names.place(Some(place), Name::Item(name.clone())), data));
                 }
                 Value::List(names)
             }
@@ -305,12 +317,12 @@ impl<'a> Writer<'a, '_> {
                 }
                 Ok(true)
             }
-            (Content::List(numbers), Data::List { items, .. })
-                if node.is_block && data.is_open() && self.are_open_maps(numbers) =>
+            (Content::List(numbers), Data::List { items, known, .. })
+                if node.is_block && data.is_open() && (known.0.is_some() || self.are_open_maps(numbers)) =>
             {
-                let names = names(items, "name").unwrap_or_default();
+                let names = data.item_names().unwrap_or_default();
                 for ((name, data), number) in names.iter().zip(items).zip(numbers) {
-                    let place = self.names.place(Some(place), Name::Item((*name).into()));
+                    let place = self.names.place(Some(place), Name::Item(name.clone()));
                     let line = source.node(*number).map_or(0, |node| node.line);
                     self.start(place, self.line_of_dash(line)?, true)?;
                     self.entries(*number, Some(data), place)?;

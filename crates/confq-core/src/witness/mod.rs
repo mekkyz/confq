@@ -3,8 +3,10 @@
 mod alike;
 mod clean;
 mod data;
+mod pairs;
 mod proof;
 mod read;
+mod settled;
 mod tables;
 
 use std::cmp::Ordering;
@@ -15,6 +17,7 @@ use std::ops::RangeInclusive;
 pub use clean::Finding;
 pub(crate) use clean::judge;
 pub(crate) use proof::prove;
+pub(crate) use settled::{check_base, check_comments, prove_settled};
 
 /// Why something is not proved, for people.
 #[derive(Clone, PartialEq, Eq, Debug)]

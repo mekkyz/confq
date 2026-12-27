@@ -56,6 +56,31 @@ impl std::hash::Hash for First {
     fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
+/// What an item of a list is known by.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(super) enum ItemName {
+    /// Its `name`.
+    Name(String),
+    /// Its number in the base.
+    Number(usize),
+    /// A new item, by the field that says what it is.
+    New { key: String, value: String },
+}
+
+/// The names of the items, if [`pair`](super::pairs::pair) has found some. They come from other texts, so they are no data.
+#[derive(Clone, Eq, Default, Debug)]
+pub(super) struct Known(pub(super) Option<Vec<ItemName>>);
+
+impl PartialEq for Known {
+    fn eq(&self, _: &Known) -> bool {
+        true
+    }
+}
+
+impl std::hash::Hash for Known {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Data {
     Text {
@@ -65,6 +90,7 @@ pub(super) enum Data {
     List {
         tag: Tag,
         items: Vec<Data>,
+        known: Known,
     },
     Map {
         tag: Tag,
@@ -101,7 +127,7 @@ impl Data {
     pub(super) fn is_nothing(&self) -> bool {
         match self {
             Data::Text { .. } => self.is_null(),
-            Data::List { tag, items } => tag.is_none() && items.is_empty(),
+            Data::List { tag, items, .. } => tag.is_none() && items.is_empty(),
             Data::Map { tag, entries, .. } => tag.is_none() && entries.is_empty(),
             Data::Unclear => false,
         }
@@ -141,7 +167,7 @@ impl Data {
         self.entries()?.get(key)
     }
 
-    fn entries(&self) -> Option<&BTreeMap<Key, Data>> {
+    pub(super) fn entries(&self) -> Option<&BTreeMap<Key, Data>> {
         match self {
             Data::Map { entries, .. } => Some(entries),
             _ => None,
@@ -219,6 +245,52 @@ impl Data {
         })
     }
 
+    /// The names of the items. `None` if they have no addresses of their own.
+    pub(super) fn item_names(&self) -> Option<Vec<ItemName>> {
+        let Data::List {
+            tag: None,
+            items,
+            known,
+        } = self
+        else {
+            return None;
+        };
+        known.0.clone().or_else(|| {
+            let names = names(items, "name")?;
+            Some(names.into_iter().map(|name| ItemName::Name(name.into())).collect())
+        })
+    }
+
+    /// The items of a list, and their names.
+    pub(super) fn list_mut(&mut self) -> Option<(&mut Vec<Data>, &mut Known)> {
+        match self {
+            Data::List { items, known, .. } => Some((items, known)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn entries_mut(&mut self) -> Option<&mut BTreeMap<Key, Data>> {
+        match self {
+            Data::Map { entries, .. } => Some(entries),
+            _ => None,
+        }
+    }
+
+    /// What an item is about, the first of these fields that it has and its value without a version. `None` if no field says it.
+    pub(super) fn about(&self, fields: &[&'static str]) -> Option<(&str, &str)> {
+        let known = fields.iter().find_map(|name| Some((*name, self.field(name)?)));
+        let first = || match self {
+            Data::Map {
+                first: First(Some(key)),
+                ..
+            } => Some((key.text.as_str(), self.entry(key)?.text()?)),
+            _ => None,
+        };
+        let (key, value) = known.or_else(first)?;
+        let end = value.find('@').filter(|_| key == "uses").unwrap_or(value.len());
+        Some((key, value.get(..end)?))
+    }
+
     fn count_texts(&self) -> usize {
         let below: usize = self.items().iter().chain(self.values()).map(Data::count_texts).sum();
         below + usize::from(self.text().is_some())
@@ -251,7 +323,7 @@ impl Data {
     pub(super) fn is_open(&self) -> bool {
         match self {
             Data::Text { .. } | Data::Unclear => false,
-            Data::List { tag, items } => tag.is_none() && names(items, "name").is_some(),
+            Data::List { tag, items, known } => tag.is_none() && (known.0.is_some() || names(items, "name").is_some()),
             Data::Map { tag, entries, .. } => tag.is_none() && !entries.is_empty(),
         }
     }
@@ -490,6 +562,7 @@ impl<'source, 'text> DataReader<'source, 'text> {
                 let items = items.iter().map(|item| self.read_at(*item, depth + 1));
                 Data::List {
                     items: items.collect::<Result<_, _>>()?,
+                    known: Known::default(),
                     tag: own_tag(LIST_TAG),
                 }
             }

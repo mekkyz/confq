@@ -16,7 +16,9 @@ mod merges;
 mod merging;
 
 use confq_core::Json;
-use confq_core::three_way::{Finding, Side, judge, judge_as, merge, merge_as, merge_with, open_places, prove};
+use confq_core::three_way::{
+    Finding, Marks, Side, Style, judge, judge_as, merge, merge_as, merge_with, merge_with_marks, open_places, prove,
+};
 use merges::Answer;
 use merging::{Known, known_changes};
 
@@ -1142,6 +1144,15 @@ fn a_side_for_each_open_place_keeps_all_other_changes() {
             "s:\n  - name: x\n    v: 2\n    w: 2\n  - name: y\n    v: 3\nl: [1, 2]\n",
             "s:\n  - name: x\n    v: 3\n    w: 2\n  - name: y\n    v: 3\nl: [1, 3]\n",
         ),
+        // an item without a name has its number
+        (
+            "s:\n  - uses: a@1\n    x: 1\n  - run: b\n  - c\n",
+            "s:\n  - uses: a@2\n    x: 1\n  - run: b2\n  - c\n",
+            "s:\n  - uses: a@3\n    x: 2\n  - run: b\n  - c2\n",
+            &["s[0].uses"],
+            "s:\n  - uses: a@2\n    x: 2\n  - run: b2\n  - c2\n",
+            "s:\n  - uses: a@3\n    x: 2\n  - run: b2\n  - c2\n",
+        ),
         // only the comments are open, and the value of one side is taken in any case
         (
             "# one\na: 1\nb: # x\n  c: 1\n",
@@ -1185,6 +1196,87 @@ fn a_side_for_each_open_place_keeps_all_other_changes() {
     }
 }
 
+fn marked(texts: [&str; 3], json: Json, style: Style) -> String {
+    let marks = Marks {
+        size: 7,
+        labels: ["base", "ours", "theirs"],
+        style,
+    };
+    let [base, ours, theirs] = texts;
+    let found = merge_with_marks(base, ours, theirs, json, |_| None, &marks);
+    found.unwrap_or_else(|problem| problem.message)
+}
+
+#[test]
+fn only_the_open_places_get_marks() {
+    let base = "a: 1\nb:\n  c: 1\n  d: 1\ne: 1\nf: 1\n";
+    let ours = "a: 2\nb:\n  c: 2\n  d: 1\ne: 2\nf: 1\n";
+    let theirs = "a: 1\nb:\n  c: 3\n  d: 3\nf: 3\n";
+    let texts = [base, ours, theirs];
+    let wanted = "a: 2\nb:\n<<<<<<< ours\n  c: 2\n=======\n  c: 3\n>>>>>>> theirs\n  d: 3\n<<<<<<< ours\ne: 2\n=======\n>>>>>>> theirs\nf: 3\n";
+    assert_eq!(marked(texts, Json::Never, Style::Merge), wanted);
+    let with_base = wanted
+        .replace("  c: 2\n", "  c: 2\n||||||| base\n  c: 1\n")
+        .replace("e: 2\n", "e: 2\n||||||| base\ne: 1\n");
+    assert_eq!(marked(texts, Json::Never, Style::Diff3), with_base);
+    let windows = texts.map(|text| text.replace('\n', "\r\n"));
+    let windows = windows.each_ref().map(String::as_str);
+    assert_eq!(marked(windows, Json::Never, Style::Merge), wanted.replace('\n', "\r\n"));
+    // both sides have the first line of the text
+    let texts = ["a: |\n  x\n  y\n", "a: |\n  x\n  1\n", "a: |\n  x\n  2\n"];
+    let part = "a: |\n  x\n<<<<<<< ours\n  1\n||||||| base\na: |\n  x\n  y\n=======\n  2\n>>>>>>> theirs\n";
+    assert_eq!(marked(texts, Json::Never, Style::Zdiff3), part);
+}
+
+#[test]
+fn marks_in_json_have_the_commas_of_both_sides() {
+    let base = "{\n  \"a\": 1,\n  \"b\": {\n    \"c\": 1\n  },\n  \"d\": 1\n}\n";
+    let ours = with(base, &[("\"a\": 1", "\"a\": 2"), (",\n  \"d\": 1", "")]);
+    let theirs = with(base, &[("\"c\": 1", "\"c\": 3"), ("\"d\": 1", "\"d\": 3")]);
+    let wanted =
+        "{\n  \"a\": 2,\n  \"b\": {\n    \"c\": 3\n<<<<<<< ours\n  }\n=======\n  },\n  \"d\": 3\n>>>>>>> theirs\n}\n";
+    assert_eq!(marked([base, &ours, &theirs], Json::Expected, Style::Merge), wanted);
+}
+
+#[test]
+fn marks_that_are_not_clear_are_not_written() {
+    let refused = "the marks around the open places would not be clear";
+    for (base, ours, theirs) in [
+        // the last line needs a line break
+        ("a: 1", "a: 2", "a: 3"),
+        // a line of the file looks like a mark
+        (
+            "a: 1\nb: |\n =======\n",
+            "a: 2\nb: |\n =======\n",
+            "a: 3\nb: |\n =======\n",
+        ),
+        // nothing is open
+        ("a: 1\nb: 1\n", "a: 2\nb: 1\n", "a: 1\nb: 2\n"),
+        ("\u{FEFF}a: 1\n", "\u{FEFF}a: 2\n", "\u{FEFF}a: 3\n"),
+    ] {
+        let found = marked([base, ours, theirs], Json::Never, Style::Merge);
+        let is_mark = ours.contains("\n =======");
+        assert_eq!(found == refused, !is_mark, "{found}");
+    }
+    let texts = ["a: 1\nb: \"\n=======\n  x\"\n"; 3];
+    let [base, ours, theirs] = [1, 2, 3].map(|number| texts[0].replace("a: 1", &format!("a: {number}")));
+    assert_eq!(marked([&base, &ours, &theirs], Json::Never, Style::Merge), refused);
+}
+
+/// The choice may not use what the merge refuses.
+#[test]
+fn a_choice_does_not_hide_what_the_proof_refuses() {
+    let (base, ours, theirs) = (
+        "image: x\nport: 80\nz: 1\n",
+        "picture: x\nport: 80\nz: 2\n",
+        "img: x\nport: 80\nz: 3\n",
+    );
+    for side in [Side::Ours, Side::Theirs] {
+        let refused = merge_with(base, ours, theirs, Json::Never, |_| side).unwrap_err();
+        assert_eq!(refused.message, "both sides changed image");
+    }
+}
+
 #[test]
 fn a_side_can_be_chosen_in_json_with_comments() {
     let ours = with(
@@ -1223,7 +1315,6 @@ fn a_place_that_is_not_clear_is_not_open() {
     for (base, ours, theirs) in [
         ("a: 1\n---\nb: 1\n", "a: 2\n---\nb: 1\n", "a: 3\n---\nb: 1\n"),
         ("[1]\n", "[2]\n", "[3]\n"),
-        ("- 1\n", "- 2\n", "- 3\n"),
         ("a: 1\n", "- name: a\n", "a: 3\n"),
     ] {
         let problem = open_places(base, ours, theirs, Json::Never).unwrap_err();
