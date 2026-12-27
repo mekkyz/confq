@@ -401,9 +401,13 @@ impl Changing<'_> {
         let mut sorted = Vec::new();
         for (number, work) in self.request.steps.iter().enumerate() {
             let is_set = work.is_set();
+            let added = self.add_items(work, &mut editor)?;
+            if !added.is_empty() {
+                values.extend(added_values(self.tree, added.clone(), &editor));
+            }
             // an earlier step may have added the place of this one, but paths to delete belong to the old text
             let text = editor.text().to_string();
-            let again = (number > 0 && is_set).then(|| self.tree.read_again(&text));
+            let again = (number > 0 && is_set || !added.is_empty()).then(|| self.tree.read_again(&text));
             let mut seen = Seen::default();
             let found = self.find(number, work, again.as_ref(), &editor, &mut seen, count)?;
             is_meant |= seen.has_target || seen.lacking > 0;
@@ -413,7 +417,9 @@ impl Changing<'_> {
             }
             if is_set {
                 deleted.check_new(self.source.shown_name(), &found)?;
-                values.extend(self.set(work, again.as_ref().unwrap_or(self.tree), found, &mut editor, count)?);
+                let now = again.as_ref().unwrap_or(self.tree);
+                values.extend(self.set(work, (now, !added.is_empty()), found, &mut editor, count)?);
+                self.check_items(work, &added, &editor)?;
                 continue;
             }
             if let Work::Rename { wanted, name } = work {
@@ -426,6 +432,7 @@ impl Changing<'_> {
             }
             if let Work::Sort { options, .. } = work {
                 let count = found.len();
+                let found = self.with_deeper(found);
                 let found = found.into_iter().filter(|place| self.can_sort(work, options, place));
                 let found: Vec<_> = found.collect();
                 if found.is_empty() && count > 0 && !self.is_one_of_several {
@@ -438,10 +445,14 @@ impl Changing<'_> {
             let explain = |problem| choice.explain(self.call, self.source, self.tree, work.wanted(), problem);
             for (document, path) in found {
                 let (line, old) = old_value(self.tree, document, &path).unzip();
-                if deleted
-                    .add(self.tree, document, path.clone(), work.wanted())
-                    .map_err(explain)?
-                {
+                let is_new = match deleted.add(self.tree, document, path.clone(), work.wanted()) {
+                    Err(problem) => {
+                        self.or_nothing(work, Err(explain(problem)))?;
+                        false
+                    }
+                    Ok(is_new) => is_new,
+                };
+                if is_new {
                     values.push(ChangedValue {
                         document,
                         line: line.unwrap_or_else(|| typed_line(work.wanted())),
@@ -628,7 +639,7 @@ impl Changing<'_> {
     }
 
     /// The places that change with this step. `again` is the text after the earlier ones.
-    fn find(
+    pub(super) fn find(
         &self,
         number: usize,
         work: &Work,
@@ -643,12 +654,19 @@ impl Changing<'_> {
             self.check_spelling(count)?;
         }
         let targets = if work.has_star() {
-            self.targets(again, work, editor, seen, &mut count.empty)?
+            match self.targets(again, work, editor, seen, &mut count.empty) {
+                Err(failure) => Targets {
+                    found: self.or_nothing(work, Err(failure))?,
+                    lacking: Vec::new(),
+                },
+                targets => targets?,
+            }
         } else if self.is_one_of_several {
             self.documents(now, work, seen)?
         } else {
             let (creates, choice) = (work.creates(self.request), &self.request.choice);
-            let found = choice.several(self.call, self.source, (now, self.tree), work.wanted(), creates)?;
+            let found = choice.several(self.call, self.source, (now, self.tree), work.wanted(), creates);
+            let found = self.or_nothing(work, found)?;
             seen.left_out = if found.is_empty() {
                 self.count_left_out(now, work)?
             } else {
@@ -831,7 +849,7 @@ impl Changing<'_> {
     fn set(
         &self,
         work: &Work,
-        now: &Tree,
+        (now, has_new_items): (&Tree, bool),
         places: Vec<(usize, Path)>,
         editor: &mut Editor,
         count: &mut Count,
@@ -841,6 +859,12 @@ impl Changing<'_> {
         };
         let (value, options) = self.typed(now, &places, value, *form)?;
         let value = &value;
+        let (places, there) = self.only_missing(now, places, value, options, editor)?;
+        count.same += there.len();
+        self.say_there(&there);
+        if places.is_empty() {
+            return Ok(Vec::new());
+        }
         for (document, path) in &places {
             // whether a key of an entry is a mistake was already checked for all entries together
             if !work.has_star() || now.find(*document, path).is_ok() {
@@ -849,7 +873,12 @@ impl Changing<'_> {
             self.check_secret(now, *document, path)?;
         }
         say_typed_break(self.source, now, &places, value, options);
-        let values = self.values_with_signs(work, now, &places, value, options);
+        if let Some(slot) = self.request.rules.slot.as_ref().filter(|_| !has_new_items) {
+            let added = self.set_at((now, slot), work, places, value, options, editor)?;
+            return Ok(added_values(now, added, editor));
+        }
+        let others = self.set_over_merge_keys((now, work), places.clone(), value, options, editor)?;
+        let values = self.values_with_signs(work, now, &others, value, options);
         let result = editor.set_each_in_documents(values, options).map(drop);
         result.map_err(|(document, problem)| {
             let stopped = named_place(&places, document, &problem.message);
@@ -967,6 +996,26 @@ impl Changing<'_> {
         }
         Ok(targets)
     }
+}
+
+/// Lists new values at their exact places.
+fn added_values(now: &Tree, places: Vec<(usize, Path)>, editor: &Editor) -> Vec<ChangedValue> {
+    let after = now.read_again(editor.text());
+    let value = |(document, path): (usize, Path)| {
+        let line = after.find(document, &path).map(|found| line_in_list(&after, &found));
+        ChangedValue {
+            document,
+            line: line.unwrap_or_else(|_| "1".into()),
+            line_after: None,
+            old: None,
+            new: Some(text_of(&after, document, &path)),
+            place: path.clone(),
+            path,
+            name: None,
+            to: None,
+        }
+    };
+    places.into_iter().map(value).collect()
 }
 
 /// Lists what changed in these places, and counts the others.

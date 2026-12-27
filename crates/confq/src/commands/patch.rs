@@ -3,7 +3,7 @@
 use super::changes::{After, finish, still_there};
 use super::json_changes::{Report, wants_json_of_changes};
 use super::own_comments::warnings;
-use super::{Entry, Group, dry_run, file_word, json_format, language, yaml_file};
+use super::{Entry, Group, check, dry_run, file_word, json_format, language, yaml_file};
 use crate::command_line::{Call, shell_word, suggested};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{STANDARD_INPUT, Source, settle};
@@ -40,7 +40,8 @@ fn define(command: Command) -> Command {
     let command = command
         .arg(yaml_file())
         .arg(file_word("patch", "PATCH", "The operations, - is standard input"))
-        .arg(dry_run("Show the changed lines, write nothing"));
+        .arg(dry_run("Show the changed lines, write nothing"))
+        .arg(check());
     Choice::flag(command.arg(json_format("How to show what changed")).arg(language()))
 }
 
@@ -51,7 +52,8 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let has_json = wants_json_of_changes(call, &name)?;
     let choice = Choice::of(call)?;
-    if !call.has("dry-run") {
+    let is_trial = call.has("dry-run") || call.has("check");
+    if !is_trial {
         settle(&name)?;
     }
     if patch.trim_start().starts_with(['[', '{']) && !std::path::Path::new(&patch).exists() {
@@ -61,7 +63,7 @@ fn run(call: &Call) -> Result<Answer> {
     // a broken patch is explained like any other file
     drop(patch.tree()?);
     let (source, after) = Source::work_on(call, &name, |source| patched(call, source, &patch, &choice, has_json))?;
-    finish(call, &source, after, call.has("dry-run"))
+    finish(call, &source, after, is_trial)
 }
 
 fn patched(call: &Call, source: &Source, patch: &Source, choice: &Choice, has_json: bool) -> Result<After> {

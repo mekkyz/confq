@@ -6,7 +6,7 @@ mod update;
 mod value;
 mod words;
 
-use super::changes::{After, Form, Request as Changes, Work, change_text};
+use super::changes::{After, Form, Request as Changes, Rules, Work, change_text};
 use super::new_keys::NewKeys;
 use super::questions::Answered;
 use super::{paths, set};
@@ -295,6 +295,7 @@ impl Request {
             is_trial: true,
             has_json: false,
             is_secret: false,
+            rules: Rules::default(),
         };
         let mut changed = change_text(call, source, &tree, &request)?;
         if let Some(new) = new {

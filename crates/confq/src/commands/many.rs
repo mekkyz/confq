@@ -1,5 +1,6 @@
 //! The same change in many files, in all of them or in none.
 
+use super::additions::{can_be_gone, check_typing};
 use super::again::Again;
 use super::changes::{ChangedValue, Changing, Request, Work, similar_key};
 use super::generated::{is_generated, say_generated};
@@ -102,20 +103,30 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     }
     if let Err(failure) = check(call, request, &count, (word, looked_at)) {
         let mut again = Again::new(request);
+        // a mistake in a condition or in a path with a star is none that can be left out
+        let is_gone = request.rules.if_exists && can_be_gone(&failure) && count.mistake(call, request).is_none();
         for file in files.iter().filter(|file| !is_link(file)) {
             let Some(source) = Source::read_one_of_many(call, &file.place)? else {
                 continue;
             };
             if let Some(tree) = source.tree_unless_template()? {
                 again.look(&tree);
+                for work in request.steps.iter().filter(|_| is_gone) {
+                    check_typing(call, &tree, work, &failure)?;
+                }
             }
         }
-        again.explain(shown_name(word), failure)?;
-        if request.has_json {
-            report.print(false)?;
+        if is_gone {
+            // the other paths still change
+            failure.messages.iter().for_each(|message| say_note(&message.text));
+        } else {
+            again.explain(shown_name(word), failure)?;
+            if request.has_json {
+                report.print(false)?;
+            }
+            say(summary(&changes, &count, request, looked_at));
+            return Ok(Answer::Fine);
         }
-        say(summary(&changes, &count, request, looked_at));
-        return Ok(Answer::Fine);
     }
     count.say_idle(request, word);
     let mut elsewhere = 0;
@@ -151,10 +162,12 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     };
     let unknown: Vec<UnknownKey> = changes.iter().flat_map(look).collect();
     if request.has_json {
-        changes.iter().for_each(|change| report.add(change, request.is_trial));
+        changes
+            .iter()
+            .for_each(|change| report.add(change, request.shows_values()));
         report.add_unknown(&unknown);
         report.print(!request.is_trial && !changes.is_empty())?;
-    } else if request.is_trial {
+    } else if request.shows_values() {
         print_bytes(as_list(&changes, |value| value.line.clone(), with_values).as_bytes())?;
     } else if !changes.is_empty() {
         say_changes(&changes);
@@ -164,7 +177,8 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
     }
     say(summary(&changes, &count, request, looked_at));
     new_keys::say(&unknown);
-    Ok(Answer::Fine)
+    let is_different = call.is_on("check") && !changes.is_empty();
+    Ok(if is_different { Answer::Different } else { Answer::Fine })
 }
 
 /// The failure if there is nothing to change in any file.

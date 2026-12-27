@@ -91,6 +91,11 @@ impl Editor<'_> {
 }
 
 impl Tree<'_> {
+    /// True if two values have the same data. Numbers are compared by what they are worth, and the order of keys does not count.
+    pub fn has_equal(&self, one: NodeId, (other, two): (&Tree, NodeId)) -> bool {
+        is_equal(self, one, other, two)
+    }
+
     /// Writes a JSON value as [`Editor::patch`] writes it into this text, or as TOML or HCL for such a text.
     pub fn write_json(&self, json: &Tree) -> Result<String> {
         let nothing = || Problem::new("no-value", "there is no value", "");
@@ -578,15 +583,11 @@ fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str)
     first_proven(places, &expected, |way| {
         let text = places.text;
         if places.is_flow(collection) {
-            let mut at = next.start;
-            if places.tree.is_json() {
-                for comment in comments_of(places, &entries, index, false).iter().rev() {
-                    let (start, end) = (comment.span.start as usize, comment.span.end as usize);
-                    if end <= at && comma_after(places, end, at).is_none() {
-                        at = start;
-                    }
-                }
-            }
+            let at = if places.tree.is_json() {
+                above_comments_in_brackets(places, &entries, next)
+            } else {
+                next.start
+            };
             let line = line_start_of_text(text, at);
             let margin = slice(text, line, skip_blanks(text, line));
             let written = flow_pieces(places, (collection, margin), std::slice::from_ref(&entry), way)?.concat();
@@ -623,8 +624,20 @@ fn insert_before(places: &Places, collection: NodeId, index: usize, value: &str)
     })
 }
 
+/// In front of an entry in the brackets of JSON, and of the comments that belong to it.
+pub(crate) fn above_comments_in_brackets(places: &Places, entries: &[Entry], next: &Entry) -> usize {
+    let mut at = next.start;
+    for comment in comments_of(places, entries, next.index, false).iter().rev() {
+        let (start, end) = (comment.span.start as usize, comment.span.end as usize);
+        if end <= at && comma_after(places, end, at).is_none() {
+            at = start;
+        }
+    }
+    at
+}
+
 /// Above the item and the comments directly on top of it.
-fn place_before(places: &Places, entries: &[Entry], next: &Entry) -> usize {
+pub(crate) fn place_before(places: &Places, entries: &[Entry], next: &Entry) -> usize {
     let text = places.text;
     if !is_first_on_line(text, next.start) {
         return next.start;
@@ -651,7 +664,10 @@ fn is_equal(one: &Tree, first: NodeId, two: &Tree, second: NodeId) -> bool {
         let Ok(first) = one.resolve(first) else { return false };
         let kinds = (one.node(first).kind, two.node(second).kind);
         match kinds {
-            (Kind::Scalar, Kind::Scalar) if is_same_scalar(one, first, two, second) => {}
+            (Kind::Scalar, Kind::Scalar)
+                if is_same_scalar(one, first, two, second)
+                    // a text and an expression of HCL can have the same letters
+                    && (one.dialect().is_none() || one.type_name(first) == two.type_name(second)) => {}
             (Kind::List, Kind::List) if one.children(first).count() == two.children(second).count() => {
                 open.extend(one.children(first).zip(two.children(second)));
             }

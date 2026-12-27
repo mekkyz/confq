@@ -7,10 +7,12 @@ mod change;
 mod git;
 mod names;
 mod quotes;
+mod slot;
 mod tree;
 
 pub(crate) use change::{delete, delete_on_line, rename, rename_on_line, set};
 pub use names::{is_env_example, with_list_names};
+pub(crate) use slot::put_in_front;
 pub use tree::parse_settings;
 pub(crate) use tree::{meaning, show, value};
 

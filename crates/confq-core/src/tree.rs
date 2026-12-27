@@ -577,7 +577,7 @@ pub struct Walk<'tree, 'text> {
 
 impl Walk<'_, '_> {
     /// Skips the children of the node that was entered last.
-    pub(crate) fn leave_out(&mut self, id: NodeId) {
+    pub fn leave_out(&mut self, id: NodeId) {
         let node = self.tree.node(id);
         self.next = if id == self.root {
             None

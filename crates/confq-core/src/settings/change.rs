@@ -787,9 +787,9 @@ fn delete_section(open: &Open, path: &Path) -> Result<Done> {
 }
 
 /// The section, the key and the line of the entries.
-type Lines = Vec<(Vec<String>, String)>;
+pub(super) type Lines = Vec<(Vec<String>, String)>;
 
-fn all_lines(settings: Settings, reading: &Reading, is_wanted: impl Fn(usize, &Entry) -> bool) -> Lines {
+pub(super) fn all_lines(settings: Settings, reading: &Reading, is_wanted: impl Fn(usize, &Entry) -> bool) -> Lines {
     let entries = reading.entries.iter().enumerate();
     let entries = entries.filter(|(number, entry)| is_wanted(*number, entry));
     let line = |(_, entry): (usize, &Entry)| {
@@ -801,7 +801,7 @@ fn all_lines(settings: Settings, reading: &Reading, is_wanted: impl Fn(usize, &E
     entries.map(line).chain(includes).collect()
 }
 
-fn check_rest(settings: Settings, after: &str, expected: &Lines) -> Result<()> {
+pub(super) fn check_rest(settings: Settings, after: &str, expected: &Lines) -> Result<()> {
     if all_lines(settings, &settings.read(after)?, |_, _| true) == *expected {
         Ok(())
     } else {
@@ -857,7 +857,7 @@ fn end_with_comments(settings: Settings, text: &str, end: usize) -> usize {
 }
 
 /// The start of the comments directly above a line. The ones at the start of the file belong to the file.
-fn comments_above(settings: Settings, text: &str, start: usize) -> Option<usize> {
+pub(super) fn comments_above(settings: Settings, text: &str, start: usize) -> Option<usize> {
     let mut first = start;
     while first > text_start(text) {
         let above = slice(text, 0, first);

@@ -6,6 +6,7 @@ mod new_entry;
 mod new_value;
 mod same_comments;
 mod same_form;
+mod slot;
 #[cfg(test)]
 mod tests;
 mod together;
@@ -18,6 +19,8 @@ pub(crate) use new_entry::{
 };
 pub use new_value::is_text_with_lines;
 pub(crate) use new_value::{adapted_breaks, as_json, check_value, in_file_form, other_number_note};
+pub use slot::Slot;
+pub(crate) use slot::{Written, names_in};
 pub(crate) use together::{Moves, TruePath};
 
 use crate::anchors::Unreadable;
@@ -34,7 +37,7 @@ use crate::path::{Path, Position, Step};
 use crate::problem::{Advice, Note, Problem, Result};
 use crate::program::PROGRAM;
 use crate::proof::Proof;
-use crate::put::{Put, Value, Way, first_possible, with_value};
+use crate::put::{Put, Value, Way, first_possible, no_way, with_value};
 use crate::put_back::document::{own_lines, remove_lines};
 use crate::second_opinion::SecondOpinion;
 use crate::settings::{self, Settings};
@@ -160,6 +163,30 @@ impl<'t> Editor<'t> {
         let quoted =
             quoted_braces(value).filter(|_| !self.original.is_template() && !has_helm_action(self.original.text()));
         Given { text: value, quoted }
+    }
+
+    /// Writes a key into its map that has the key only from another map, through a merge key. The other map stays as it is.
+    pub fn set_over_merge_key(
+        &mut self,
+        document: usize,
+        path: &Path,
+        value: &str,
+        options: SetOptions,
+    ) -> Result<&mut Self> {
+        self.step(|places| {
+            template::check_new_text(places, value)?;
+            let found = places.tree.find(document, path)?;
+            let Some(map) = places.tree.map_with_merge_key(document, path) else {
+                let message = format!("{path} does not come from a merge key alone");
+                return Err(Problem::new("no-merge-key", message, ""));
+            };
+            let gap = Gap {
+                collection: Some(map),
+                depth: path.steps().len().saturating_sub(1),
+                problem: no_way(),
+            };
+            add_in_gap(places, (document, path), gap, Some(found.value), &value.into(), options)
+        })
     }
 
     /// Deletes an entry with its adjacent comments. An emptied collection becomes `{}` or `[]`.
@@ -567,6 +594,18 @@ fn set_given(places: &Places, document: usize, path: &Path, value: &Given, optio
         }
         return set_existing(places, document, path, &found, value, options.read_as);
     };
+    add_in_gap(places, (document, path), gap, None, value, options)
+}
+
+/// `old` is a value whose type the new one gets.
+fn add_in_gap(
+    places: &Places,
+    (document, path): (usize, &Path),
+    gap: Gap,
+    old: Option<NodeId>,
+    value: &Given,
+    options: SetOptions,
+) -> Result<Done> {
     let missing = path.steps().get(gap.depth..).unwrap_or_default();
     let here: Path = path.steps().iter().take(gap.depth + 1).cloned().collect();
     if missing.len() > 1 && !options.creates_path {
@@ -577,7 +616,7 @@ fn set_given(places: &Places, document: usize, path: &Path, value: &Given, optio
             ..gap.problem
         });
     }
-    let (mut content, mut notes) = new_value(places, None, gap.collection, value, options.read_as)?;
+    let (mut content, mut notes) = new_value(places, old, gap.collection, value, options.read_as)?;
     if missing.iter().any(|step| step.as_key() == Some("<<")) {
         notes.push(unsaid::quoted_merge_key(places, gap.collection));
     }
@@ -636,6 +675,18 @@ fn set_given(places: &Places, document: usize, path: &Path, value: &Given, optio
         changes,
         notes,
     })
+}
+
+impl Tree<'_> {
+    /// The map around a path if it has the key only through its own `<<`. `None` if the map itself comes from another place.
+    pub fn map_with_merge_key(&self, document: usize, path: &Path) -> Option<NodeId> {
+        let (around, last) = path.split_last()?;
+        let key = last.as_key()?;
+        self.find(document, path).ok()?.alias?;
+        let around = self.find(document, &around).ok()?;
+        let is_own = around.alias.is_none() && self.node(around.value).kind == Kind::Map;
+        (is_own && matches!(self.entry(around.value, key), Ok(None))).then_some(around.value)
+    }
 }
 
 /// The first step of a path that does not exist.

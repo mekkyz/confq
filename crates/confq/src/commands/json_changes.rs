@@ -26,7 +26,7 @@ pub(super) struct Report {
 /// True for `--format json`. Without `--dry-run`, the output for `-` is the new text already.
 pub(super) fn wants_json_of_changes(call: &Call, file: &str) -> Result<bool> {
     let has_json = wants_json(call)?;
-    if has_json && file == STANDARD_INPUT && !call.has("dry-run") {
+    if has_json && file == STANDARD_INPUT && !call.has("dry-run") && !call.is_on("check") {
         let message = "with - as FILE, --format json needs --dry-run, because the new text is printed otherwise";
         return Err(Failure::wrong_use(message));
     }

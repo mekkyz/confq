@@ -14,7 +14,7 @@ use confq_core::program::PROGRAM;
 use confq_core::suggest::{closest, closest_address, from_other_tools, needs_language, paths};
 use confq_core::text::visible;
 use confq_core::{
-    Address, DocumentTitle, DoubleKey, Found, Match, NodeId, Path, Problem, Settings, Step, Style, Tree,
+    Address, DocumentTitle, DoubleKey, Found, Kind, Match, NodeId, Path, Problem, Settings, Step, Style, Tree,
     is_package_in_toml, is_yaml_name, with_double_quotes, with_list_names,
 };
 use std::collections::HashMap;
@@ -795,6 +795,7 @@ impl Choice {
         };
         let is_no_map = problem.code == "not-a-map";
         let is_no_list = problem.code == "not-a-list";
+        let is_new_item = similar.is_empty() && problem.code == "no-such-item" && !call.is_on("create");
         let is_new_key = similar.is_empty() && problem.code == "no-such-key";
         let failure = Failure::from(problem).in_file(name);
         if is_new_key && let Some(tip) = self.document_for_new_key(call, tree, wanted) {
@@ -826,6 +827,12 @@ impl Choice {
         {
             return failure.tip(format!("put a table in its place: {command}"));
         }
+        let failure = match wanted {
+            Wanted::Path { address, .. } if is_new_item && adds_keys(call) && lacks_named_item(tree, address) => {
+                failure.tip(call.create_adds_it())
+            }
+            _ => failure,
+        };
         match similar.split_first() {
             Some((first, more)) => more
                 .iter()
@@ -900,6 +907,17 @@ impl Choice {
             .or_else(|problem| chosen.unwrap_or(Err(problem)))
             .unwrap_or_else(|_| tree.closest_document(address))
     }
+}
+
+/// True if a list of maps has no item with the name that the path asks for.
+fn lacks_named_item(tree: &Tree, address: &Address) -> bool {
+    let has_maps = |list: &Address| {
+        let items = list.with_every_entry();
+        let places = (0..tree.documents().len()).filter_map(|number| tree.matches(number, &items).ok());
+        let mut values = places.flatten().filter_map(|place| place.entry(1));
+        values.all(|item| tree.resolve(item).is_ok_and(|item| tree.node(item).kind == Kind::Map))
+    };
+    address.count_stars() == 0 && address.named_items().iter().any(|(list, ..)| has_maps(list))
 }
 
 /// The command that removes the first one of two equal keys. Most programs do not read that one.

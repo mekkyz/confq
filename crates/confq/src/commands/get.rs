@@ -1,16 +1,19 @@
 //! `confq get`: print values.
 
 use super::json_values::{Entries, answer_as_json};
+use super::many::is_several;
 use super::own_comments::Hidden;
 use super::questions::{Answered, Answers, Question};
-use super::{Entry, Group, json_format, language, path_word, switch, wants_json, yaml_files};
+use super::{Entry, Group, language, option, path_word, switch, yaml_files};
 use crate::command_line::{Call, shell_word};
-use crate::failure::{Answer, Failure, Result};
+use crate::failure::{Answer, Cause, Failure, Message, Result};
+use crate::fence;
 use crate::input::Source;
 use crate::output::{plural, print_text, say_note, say_notes};
-use crate::places::{Choice, Named, Wanted, document_name, document_names, line_of};
+use crate::places::{Choice, Named, Wanted, document_name, document_names, line_of, refuse_files_as_paths};
 use clap::Command;
-use confq_core::{Kind, NodeId, Note, Path, Tree};
+use confq_core::suggest::address_without_typing_mistakes;
+use confq_core::{JsonWriter, Kind, NodeId, Note, Path, Tree, json, parse};
 
 pub(super) const ENTRY: Entry = Entry {
     name: "get",
@@ -56,18 +59,58 @@ template with lines such as '{{- if }}', no value with an action is printed.",
 fn define(command: Command) -> Command {
     let command = command
         .arg(yaml_files())
-        .arg(path_word())
+        .arg(path_word().num_args(0..))
+        .arg(option("default", "VALUE", "Print this if nothing is there, or null"))
         .arg(switch("path", "Print the path and not the value").id("path-only"))
         .arg(switch("comments", "Print the comments at a value too, in front of it"))
-        .arg(json_format("How to show the values"))
+        .arg(option("format", "text|json|data", "How to show the values"))
         .arg(language());
     Choice::flags_for_questions(command)
+}
+
+/// What `--format` asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Text,
+    /// A list with the place of each value.
+    Json,
+    /// Only the values, each one as JSON on a line of its own.
+    Data,
+}
+
+impl Format {
+    fn of(call: &Call) -> Result<Format> {
+        match call.value("format").as_deref() {
+            None | Some("text") => Ok(Format::Text),
+            Some("json") => Ok(Format::Json),
+            Some("data") => Ok(Format::Data),
+            Some(other) => {
+                let message = format!("--format is text, json or data, not \"{other}\"");
+                Err(call.unknown_word(message, other, &["text", "json", "data"]))
+            }
+        }
+    }
 }
 
 fn run(call: &Call) -> Result<Answer> {
     let word = call.needed("file", "FILE")?;
     let named = Named::read(&word);
-    let has_json = wants_json(call)?;
+    let format = Format::of(call)?;
+    let has_json = format == Format::Json;
+    let paths = call.values("path");
+    refuse_files_as_paths(call, &named.file, &paths)?;
+    if format == Format::Data {
+        for flag in ["path", "comments"] {
+            if call.has(if flag == "path" { "path-only" } else { flag }) {
+                return Err(Failure::wrong_use(format!(
+                    "--format data prints only values, so no --{flag}"
+                )));
+            }
+        }
+    }
+    if paths.len() > 1 || call.is_given("default") {
+        return print_named(call, (&word, &named), &paths, format);
+    }
     if has_json && call.has("path-only") {
         let message = "--path is not needed with --format json, because each value has its path there";
         return Err(Failure::wrong_use(message));
@@ -85,7 +128,13 @@ fn run(call: &Call) -> Result<Answer> {
                 add_as_json(entries, file.name, file.tree, &file.found)
             });
         }
+        if format == Format::Data {
+            return print_data(question);
+        }
         return print_several(call, question);
+    }
+    if format == Format::Data {
+        return print_named(call, (&word, &named), &paths, format);
     }
     let choice = Choice::of(call)?;
     let wanted = Wanted::of(call, &word, &named)?;
@@ -137,6 +186,236 @@ fn run(call: &Call) -> Result<Answer> {
     })?;
     print_text(&answer)?;
     Ok(Answer::Fine)
+}
+
+/// Prints one value for each path in the order of the paths, all of them or none.
+fn print_named(call: &Call, (word, named): (&str, &Named), paths: &[String], format: Format) -> Result<Answer> {
+    let has_several = paths.len() > 1;
+    let default = call.value("default");
+    let what = if has_several {
+        "several paths are"
+    } else {
+        "--default is"
+    };
+    if is_several(&named.file) {
+        let message = format!("{what} for one file, and {word} means several");
+        return Err(Failure::wrong_use(message));
+    }
+    for flag in ["path-only", "comments"] {
+        if call.has(flag) && default.is_some() {
+            return Err(Failure::wrong_use(
+                "--default is a value, so not for --path and --comments",
+            ));
+        }
+    }
+    if default.is_some() && format == Format::Json {
+        let failure = Failure::wrong_use("--default has no place in a file, so it does not fit to --format json");
+        return Err(failure.tip("--format data prints it as JSON"));
+    }
+    if has_several && call.has("comments") && format == Format::Text {
+        let failure = Failure::wrong_use("with several paths, each value is one line, so --comments does not fit");
+        return Err(failure.tip("--format json has the comments of each value"));
+    }
+    let mut wanted = Vec::new();
+    for path in paths {
+        let one = Wanted::path(call, path)?;
+        if one.address().is_some_and(|address| address.count_stars() > 0) {
+            let failure = Failure::wrong_use(format!("{what} for one value each, and {path} means several"));
+            return Err(failure.tip("take a call of its own for this path"));
+        }
+        wanted.push(one);
+    }
+    if !has_several || named.line.is_some() {
+        wanted = vec![Wanted::of(call, word, named)?];
+    }
+    let choice = Choice::of_questions(call)?;
+    let (_, answer) = Source::work_on(call, &named.file, |source| {
+        let tree = source.any_tree()?;
+        let name = source.shown_name();
+        let mut found = Vec::new();
+        for wanted in &wanted {
+            found.push(find_one(call, source, &tree, &choice, wanted, default.is_some())?);
+        }
+        let mut doubts = Doubts::default();
+        let answered = found.iter().flatten();
+        answered.for_each(|one| doubts.add(name, &tree, std::slice::from_ref(one)));
+        doubts.say();
+        let in_file = |problem| Failure::from(problem).in_file(name);
+        if format == Format::Json {
+            let mut entries = Entries::default();
+            entries.only_one();
+            entries.with_comments(call.has("comments"));
+            let found: Vec<Answered> = found.into_iter().flatten().collect();
+            add_as_json(&mut entries, name, &tree, &found).map_err(in_file)?;
+            return Ok(entries.into_text());
+        }
+        let mut text = String::new();
+        let mut writer = JsonWriter::new(&tree);
+        for one in &found {
+            let Some(one) = one else {
+                let default = default.as_deref().unwrap_or_default();
+                text += &with_line_break(match format {
+                    Format::Data => as_json(default),
+                    _ => default.to_string(),
+                });
+                continue;
+            };
+            text += &if call.has("path-only") {
+                format!("{}\n", one.path)
+            } else if format == Format::Data {
+                data_of(&mut writer, &tree, one).map_err(in_file)?
+            } else {
+                let shown = tree.get(one.document, &one.path).map_err(in_file)?;
+                say_notes(name, &shown.notes);
+                let line = with_line_break(shown.single.unwrap_or(shown.text));
+                if has_several {
+                    check_line(&tree, one, &line).map_err(|failure| failure.in_file(name))?;
+                }
+                line
+            };
+        }
+        say_lost_tags(&writer);
+        Ok(text)
+    })?;
+    print_text(&answer)?;
+    Ok(Answer::Fine)
+}
+
+/// The only value at a path, `None` for one that is missing or `null` if there is a default for it.
+fn find_one(
+    call: &Call,
+    source: &Source,
+    tree: &Tree,
+    choice: &Choice,
+    wanted: &Wanted,
+    has_default: bool,
+) -> Result<Option<Answered>> {
+    let wrong = |problem| choice.explain(call, source, tree, wanted, problem);
+    let place = match wanted {
+        Wanted::Path { typed, address } if choice.has_conditions() => {
+            let places = choice.places(tree, None, address).map_err(wrong)?;
+            let mut found = places.found.into_iter().map(|(document, place)| (document, place.path));
+            match (found.next(), found.count()) {
+                (Some(place), 0) => place,
+                (Some(_), others) => {
+                    let failure = Failure::new(format!("{} documents have {typed}", others + 1));
+                    let failure = failure.in_file(source.shown_name());
+                    return Err(failure.tip("choose one of them with one more --where"));
+                }
+                (None, _) if has_default => return Ok(None),
+                (None, _) => {
+                    let message = choice.conditions().no_document_has(typed);
+                    let failure = Failure::new(message).because(Cause::MISSING);
+                    return Err(failure.in_file(source.shown_name()));
+                }
+            }
+        }
+        _ => {
+            let place = choice.one(call, source, tree, wanted);
+            let is_gone = |failure: &Failure| {
+                let is_document = |one: &Message| one.cause.code == "no-such-document" && choice.has_document();
+                let mut messages = failure.messages.iter();
+                has_default && messages.all(|one| one.cause.is_missing && !is_document(one))
+            };
+            match place {
+                Err(failure) if is_gone(&failure) => {
+                    say_typing_mistake(source, tree, wanted);
+                    return Ok(None);
+                }
+                place => place?,
+            }
+        }
+    };
+    let (document, path) = place;
+    let found = match tree.find(document, &path) {
+        Err(problem) if has_default && problem.is_missing() => {
+            say_typing_mistake(source, tree, wanted);
+            return Ok(None);
+        }
+        found => found.map_err(wrong)?,
+    };
+    let value = tree.resolve(found.value).map_err(wrong)?;
+    if has_default && tree.is_tagged(value, "null") {
+        return Ok(None);
+    }
+    Ok(Some(Answered { document, path, found }))
+}
+
+/// The default would hide it.
+fn say_typing_mistake(source: &Source, tree: &Tree, wanted: &Wanted) {
+    let Some(address) = wanted.address() else { return };
+    if let Some(right) = address_without_typing_mistakes(tree, address) {
+        say_note(format!(
+            "{}: nothing here has {address}, but there is {right}",
+            source.shown_name()
+        ));
+    }
+}
+
+/// With several paths, a script counts the lines.
+fn check_line(tree: &Tree, one: &Answered, line: &str) -> Result<()> {
+    let value = tree.resolve(one.found.value).map_err(Failure::from)?;
+    let what = match tree.node(value).kind {
+        Kind::Map | Kind::List => format!("is {}", tree.describe(value)),
+        _ if line.trim_end_matches('\n').contains(['\n', '\r']) || line.ends_with("\n\n") => "has several lines".into(),
+        _ => return Ok(()),
+    };
+    let message = format!("{} {what}, and with several paths each value is one line", one.path);
+    Err(Failure::new(message).tip("--format data prints every value as JSON on one line"))
+}
+
+fn data_of(writer: &mut JsonWriter, tree: &Tree, one: &Answered) -> confq_core::Result<String> {
+    if tree.is_template() {
+        // refuses a value with an action
+        tree.get(one.document, &one.path)?;
+    }
+    let value = tree.resolve(one.found.value)?;
+    Ok(writer.write(value, &one.path)? + "\n")
+}
+
+fn say_lost_tags(writer: &JsonWriter) {
+    if writer.lost_tags() > 0 {
+        let what = plural(writer.lost_tags(), "tag");
+        say_note(format!("{what} such as !Ref left out, because JSON has none"));
+    }
+}
+
+/// A value of the command line as JSON, read like a new value.
+fn as_json(typed: &str) -> String {
+    let tree = parse(typed);
+    let root = tree.documents().first().and_then(|document| document.root);
+    let is_whole = tree.problems().is_empty() && tree.documents().len() == 1;
+    let written = root
+        .filter(|_| is_whole)
+        .map(|root| JsonWriter::new(&tree).write(root, &Path::default()));
+    written
+        .and_then(std::result::Result::ok)
+        .unwrap_or_else(|| json::string(typed))
+}
+
+/// Every value as JSON on a line of its own, also maps and lists.
+fn print_data(question: &Question) -> Result<Answer> {
+    let mut text = String::new();
+    let mut hidden = false;
+    let rest = question.ask(|file| {
+        let mut writer = JsonWriter::new(file.tree);
+        for one in &file.found {
+            if file.tree.hides_values() && fence::is_closed() {
+                hidden = true;
+                text += "null\n";
+                continue;
+            }
+            let data = data_of(&mut writer, file.tree, one);
+            text += &data.map_err(|problem| Failure::from(problem).in_file(file.name))?;
+        }
+        say_lost_tags(&writer);
+        Ok(())
+    })?;
+    if hidden {
+        say_note("values that can be passwords are left out, only one file with the path of one value shows it");
+    }
+    print_text(&text)?;
+    rest.finish()
 }
 
 /// Values of `.env` and INI files that programs read in different ways. One note is enough for all of them.

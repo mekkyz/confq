@@ -93,7 +93,7 @@ pub use cut::Shown;
 pub use delete::{delete_order, still_named};
 pub use documents::DocumentTitle;
 pub use double_keys::DoubleKey;
-pub use editor::{Editor, ReadAs, SetOptions, is_text_with_lines};
+pub use editor::{Editor, ReadAs, SetOptions, Slot, is_text_with_lines};
 pub use find::Found;
 pub use language::{Language, other_languages};
 pub use layout::shown_comment;
