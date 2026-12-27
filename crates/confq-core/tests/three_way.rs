@@ -1046,6 +1046,13 @@ fn a_change_and_another_layout_that_do_not_fit_are_refused() {
             "{\"a\": 2, // x\n \"b\": 1}\n",
             "{\"a\": 1, // x\n \"b\": 2}\n",
         ),
+        // what both sides took out is there with another name
+        (
+            Json::Expected,
+            "{\"a\": 1, \"old\": [\"x\", \"y\", \"z\"], \"c\": 1}\n",
+            "{\"a\": 1, \"c\": 1, \"new\": [\"x\", \"y\"]}\n",
+            "{\"a\": 2, \"c\": 1}\n",
+        ),
         // two items change places, and the other side changes one
         (Json::Never, "a: [x, y]\n", "a: [y, x]\n", "a: [x, z]\n"),
         // the comment belongs to the old value
@@ -1468,6 +1475,75 @@ fn large_and_deep_files_are_left_to_git() {
 }
 
 /// Each list was compared again for every list around it, so 25 of them were too many.
+#[test]
+fn the_new_items_of_both_sides_can_be_taken() {
+    for (base, ours, theirs, result) in [
+        (
+            "l:\n- a\n",
+            "l:\n- a\n- b\n",
+            "l:\n- c\n- a\n- d\n",
+            "l:\n- c\n- a\n- b\n- d\n",
+        ),
+        // what both added is there once, and the others stay on their side of it
+        (
+            "l:\n- a\n",
+            "l:\n- a\n- b\n- x\n",
+            "l:\n- a\n- c\n- x\n- d\n",
+            "l:\n- a\n- b\n- c\n- x\n- d\n",
+        ),
+        (
+            "z: 1\n",
+            "z: 1\nl:\n- a\n- x\n",
+            "z: 1\nl:\n- b\n- x\n",
+            "z: 1\nl:\n- a\n- b\n- x\n",
+        ),
+        (
+            "z: 1\n",
+            "z: 1\nl:\n- name: a\n",
+            "z: 1\nl:\n- name: b\n",
+            "z: 1\nl:\n- name: a\n- name: b\n",
+        ),
+        // the order of what both added is not the same
+        ("l:\n- a\n", "l:\n- a\n- b\n- c\n", "l:\n- a\n- c\n- b\n", ""),
+        ("l:\n- a\n", "l:\n- b\n- a\n", "l:\n- a\n- b\n", ""),
+        // the same name twice
+        (
+            "l:\n- a\n",
+            "l:\n- a\n- id: x\n  v: 1\n",
+            "l:\n- a\n- id: x\n  v: 2\n",
+            "",
+        ),
+    ] {
+        let merged = merge_with(base, ours, theirs, Json::Never, |_| Side::Both);
+        assert_eq!(merged.map_or_else(|_| String::new(), |merged| merged.text), result);
+        let places = open_places(base, ours, theirs, Json::Never).unwrap();
+        assert_eq!(places[0].can_take_both, !result.is_empty(), "{ours}");
+    }
+}
+
+/// Each of these took minutes or stopped the program before it had a limit.
+#[test]
+fn long_lists_and_deep_brackets_end_in_a_moment() {
+    let start = std::time::Instant::now();
+    let deep = |last: &str| format!("a: {}{last}{}\n", "[".repeat(5_000), "]".repeat(5_000));
+    assert!(merge(&deep("1"), &deep("2"), &deep("1, 3")).is_err());
+    let deep = |last: &str| format!("{}{last}{}", "[".repeat(5_000), "]".repeat(5_000));
+    assert!(merge_as(&deep("1"), &deep("2"), &deep("1, 3"), Json::Expected).is_err());
+    let items = |changed: usize| (0..10_000).map(move |number| if number == changed { 1_000_000 } else { number });
+    let line = |changed: usize| {
+        let items: Vec<_> = items(changed).map(|item| item.to_string()).collect();
+        format!("[{}]\n", items.join(","))
+    };
+    let lines = |changed: usize| items(changed).map(|item| format!("- {item}\n")).collect::<String>();
+    let base = 10_000;
+    assert!(merge_as(&line(base), &line(5), &line(6), Json::Expected).is_err());
+    let one_line = |changed: usize| line(changed).replace("1000000", &format!("\"{changed}\""));
+    assert!(merge_as(&line(base), &one_line(5), &one_line(6), Json::Expected).is_ok());
+    let more_lines = |changed: usize| lines(changed).replace("1000000", &format!("\"{changed}\""));
+    assert!(merge(&lines(base), &more_lines(5), &more_lines(6)).is_ok());
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}
+
 #[test]
 fn lists_in_lists_are_compared_once() {
     const LEVELS: usize = 25;

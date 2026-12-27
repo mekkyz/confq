@@ -351,8 +351,7 @@ fn find_places(texts: [&str; 3]) -> Result<Vec<OpenPlace>> {
     let versions = Version::all(settled.texts(), true)?;
     let mut found: Vec<OpenPlace> = Vec::new();
     for open in find_open(versions.each_ref())? {
-        let can_take_both = open::settle_both(versions.each_ref(), &[&open])
-            .is_some_and(|new| witness::check_added(settled.texts(), new.each_ref().map(String::as_str)).is_ok());
+        let can_take_both = open::settle_both(versions.each_ref(), &[&open]).is_some();
         let Open {
             place,
             is_comment,

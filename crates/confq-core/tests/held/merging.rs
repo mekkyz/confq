@@ -285,8 +285,13 @@ fn by_name(items: &[Whole]) -> Option<BTreeMap<String, Whole>> {
     for item in items {
         let Whole::Map(map) = item else { return None };
         let (_, name) = map.iter().find(|(key, _)| key.contains("\"name\\\"\""))?;
+        // the tag is a part of the value and not of the name
+        let word = match name {
+            Whole::List(parts) => parts.last().unwrap_or(name),
+            name => name,
+        };
         named
-            .insert(format!("{name:?}"), item.clone())
+            .insert(format!("{word:?}"), item.clone())
             .is_none()
             .then_some(())?;
     }
@@ -847,7 +852,7 @@ pub fn known_changes(judges: &[Judge], input: &[u8]) -> Known {
         };
         let keeps = |side: &[Place], other: &[Place]| follows(&without(order), &without(side), &without(other));
         let keeps_one = follows(order, our_order, their_order) || follows(order, their_order, our_order);
-        wanted.as_ref() == Some(all) && keeps(our_order, their_order) && keeps(their_order, our_order) && {
+        wanted.as_ref() == Some(all) && keeps_one && keeps(our_order, their_order) && keeps(their_order, our_order) && {
             // what both sides added can only be at one of the two places
             let [ours, theirs] = [our_facts, their_facts].map(|side| out_of_their_part(b, side, &result));
             ours.iter()

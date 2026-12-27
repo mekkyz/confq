@@ -3,21 +3,18 @@
 Merge two changed versions of a file.
 
 ```text
-confq merge [--dry-run]
-confq merge FILE [--ours PATH]... [--theirs PATH]... [--both PATH]...
+confq merge [FILE] [--ours PATH]... [--theirs PATH]... [--both PATH]...
 confq merge BASE OURS THEIRS [-o FILE]
 confq merge --install [--json] [--toml] | --uninstall [--global]
 ```
 
-In the middle of a git conflict, give it only the file. confq looks at the entries and takes the changes of both sides, if it can prove that they do not touch each other. Otherwise it names the places where both sides changed the same, and writes nothing until `--ours` `PATH` or `--theirs` `PATH` says what to take for each of them. `--both` `PATH` is for a list to which both sides only added items. In a rebase, theirs is your own commit.
+In the middle of a git conflict, give it the file, or no name for all files with one. confq looks at the entries and takes the changes of both sides, if it can prove that they do not touch each other. Otherwise it names the open places and writes nothing until `--ours` `PATH`, `--theirs` `PATH` or `--both` `PATH` says what to take for each of them. In a rebase, theirs is your own commit.
 
-Without a file, it does this for every file with a conflict that it can read, and lists what is open in each of them.
+With three files, `BASE` is the version that `OURS` and `THEIRS` come from. The result goes to standard output, with marks (`<<<<<<<`) around the places that are open. confq also names a place that neither side wrote, such as a key that is there twice. The exit code is 1 then, and if a conflict is left.
 
-With three files, `BASE` is the version that `OURS` and `THEIRS` come from. The result goes to standard output, with the marks of git (`<<<<<<<`) if a conflict is left. confq also names a place that neither side wrote, such as a key that is there twice. The exit code is 1 then, and if a conflict is left.
+It reads YAML, JSON, TOML, `.env` and INI, and the comments stay.
 
-It reads YAML, JSON, TOML, `.env` and INI, and the comments stay. For a file that a program writes, such as `Cargo.lock`, it names the command that does it again.
-
-`--install` lets git merge `*.yml` and `*.yaml` with confq in this repository, with `--json` also `*.json` and `*.jsonc`, with `--toml` also `*.toml`, with `--global` in all of yours. Your own rules in `.gitattributes` still count. Every line that changes is shown, and `--uninstall` takes the settings back.
+`--install` lets git merge `*.yml` and `*.yaml` with confq in this repository, with `--json` and `--toml` these files too, with `--global` in all of yours. Your own rules in `.gitattributes` still count, and `--uninstall` takes the settings back.
 
 ## Examples
 
@@ -97,7 +94,7 @@ Take theirs there.
 
 `--both <PATH>`
 
-Take the new items of both for a list.
+Take the new items of both in a list.
 
 ### `--format`
 

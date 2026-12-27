@@ -191,8 +191,10 @@ impl<'version, 'text> Writer<'version, 'text> {
         let chunks = |version: &Version<'text>, part: &Part| {
             chunks(version, part.entry.value, whole(part), part.entry.first + 1)
         };
+        // without an old text, nobody can say if a line is missing in one or new in the other
+        let is_list = ours.tree.node(one.entry.value).kind == Kind::List;
         let items = [
-            old.map_or_else(|| Some(Chunks::default()), |old| chunks(base, old)),
+            old.map_or_else(|| is_list.then(Chunks::default), |old| chunks(base, old)),
             chunks(ours, one),
             chunks(theirs, two),
         ];
@@ -284,6 +286,9 @@ fn parts<'version>(version: &'version Version, value: NodeId, top: usize) -> Opt
     Some(parts.collect())
 }
 
+/// The lines of an item.
+type Item<'text> = Vec<&'text str>;
+
 /// The lines of a list or of a text over several lines, item by item.
 #[derive(Default)]
 struct Chunks<'text> {
@@ -347,13 +352,58 @@ pub(super) fn items_of_both<'text>(versions: [&Version<'text>; 3], open: &Open) 
         return None;
     }
     let (ours_new, theirs_new) = (gaps(&old.items, &ours.items)?, gaps(&old.items, &theirs.items)?);
-    let mut lines = ours.head;
-    let mut old = old.items.iter();
+    let mut items: Vec<Item> = Vec::new();
+    let mut old_items = old.items.iter();
     for (ours, theirs) in ours_new.into_iter().zip(theirs_new) {
-        let others = theirs.iter().filter(|item| !ours.contains(item));
-        lines.extend(ours.iter().chain(others).chain(old.next()).flatten());
+        items.extend(one_by_one(ours, theirs)?);
+        items.extend(old_items.next().cloned());
     }
-    Some(lines)
+    // an item that both sides added is meant once
+    let mut counts: HashMap<&Item, [usize; 3]> = HashMap::new();
+    for (number, items) in [&ours.items, &theirs.items, &items].into_iter().enumerate() {
+        for item in items {
+            let count = counts.entry(item).or_default().get_mut(number);
+            count.into_iter().for_each(|count| *count += 1);
+        }
+    }
+    let is_once = counts.values().all(|[ours, theirs, all]| all == ours.max(theirs));
+    if !is_once || has_same_name(&ours.items, &theirs.items) {
+        return None;
+    }
+    Some(ours.head.into_iter().chain(items.into_iter().flatten()).collect())
+}
+
+/// The new items of ours and then the ones of theirs. What both added keeps its place between them. `None` if the order is not clear.
+fn one_by_one<'text>(ours: &[Item<'text>], theirs: &[Item<'text>]) -> Option<Vec<Item<'text>>> {
+    let mut found = Vec::new();
+    let mut rest = theirs;
+    let mut own = Vec::new();
+    for item in ours {
+        let Some(place) = rest.iter().position(|other| other == item) else {
+            own.push(item.clone());
+            continue;
+        };
+        let (before, behind) = rest.split_at_checked(place)?;
+        found.append(&mut own);
+        found.extend(before.iter().cloned());
+        found.push(item.clone());
+        rest = behind.get(1..)?;
+    }
+    found.append(&mut own);
+    found.extend(rest.iter().cloned());
+    Some(found)
+}
+
+/// True if both sides have an item with the same `name` or `id`, and these are not the same.
+fn has_same_name(ours: &[Item], theirs: &[Item]) -> bool {
+    let name = |item: &Item| {
+        let words = item.iter().map(|line| line.trim_start_matches(['-', ' ']));
+        let mut names = words.filter(|line| line.starts_with("name:") || line.starts_with("id:"));
+        names.next().map(String::from)
+    };
+    let known: HashMap<_, _> = theirs.iter().filter_map(|item| Some((name(item)?, item))).collect();
+    ours.iter()
+        .any(|item| name(item).is_some_and(|name| known.get(&name).is_some_and(|other| *other != item)))
 }
 
 /// The new items in front of each old one and behind the last one. `None` if an old one is gone.

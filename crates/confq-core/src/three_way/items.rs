@@ -74,26 +74,29 @@ fn walk(versions: [&Version; 3], values: [NodeId; 3], found: &mut [Found; 3], de
     let Some((lists, [base, ours, theirs])) = best(versions, values) else {
         return;
     };
-    for (own, (name, _)) in lists[0].iter().zip(&base) {
-        let same = |names: &Names, items: &[NodeId]| {
-            let is_same = |(other, is_replaced): &(Name, bool)| other == name && !is_replaced;
-            items.get(names.iter().position(is_same)?).copied()
-        };
-        if let (Some(ours), Some(theirs)) = (same(&ours, &lists[1]), same(&theirs, &lists[2])) {
-            walk(versions, [*own, ours, theirs], found, depth + 1);
+    let by_name = [(&ours, &lists[1]), (&theirs, &lists[2])].map(|(names, items)| {
+        let named = names.iter().zip(items);
+        named
+            .map(|((name, is_replaced), node)| (name, (*is_replaced, *node)))
+            .collect::<HashMap<_, _>>()
+    });
+    let mut own = Names::with_capacity(base.len());
+    let mut same = Vec::new();
+    for ((name, _), node) in base.iter().zip(&lists[0]) {
+        let found = by_name.each_ref().map(|items| items.get(name).copied());
+        // the item of the base is one piece too, if one side has another one there
+        own.push((
+            name.clone(),
+            found.iter().flatten().any(|(is_replaced, _)| *is_replaced),
+        ));
+        if let [Some((false, ours)), Some((false, theirs))] = found {
+            same.push([*node, ours, theirs]);
         }
     }
-    // the item of the base is one piece too, if one side has another one there
-    let is_replaced = |name: &Name| {
-        [&ours, &theirs]
-            .into_iter()
-            .flatten()
-            .any(|(other, is_replaced)| *is_replaced && other == name)
-    };
-    let base: Names = base
-        .into_iter()
-        .map(|(name, _)| (name.clone(), is_replaced(&name)))
-        .collect();
+    for values in same {
+        walk(versions, values, found, depth + 1);
+    }
+    let base = own;
     for (((found, names), items), value) in found.iter_mut().zip([base, ours, theirs]).zip(&lists).zip(values) {
         let replaced = items.iter().zip(&names).filter(|(_, (_, is_replaced))| *is_replaced);
         found.replaced.extend(replaced.map(|(item, _)| *item));
@@ -228,17 +231,16 @@ fn by_place(lists: &[Vec<Item>; 3]) -> Option<[Names; 3]> {
     };
     let (our_names, their_names) = (names(ours)?, names(theirs)?);
     // the same new item at two places would be there twice
-    let new = |side: &[Item], names: &Names| -> HashMap<(String, String), usize> {
-        let new = side.iter().zip(names).enumerate().filter(|(_, (_, (_, flag)))| *flag);
-        new.map(|(number, (item, _))| (item.about.clone(), number)).collect()
-    };
-    let (our_new, their_new) = (new(ours, &our_names), new(theirs, &their_names));
-    let is_at_same_place = |(about, number): (&_, &usize)| their_new.get(about).is_none_or(|other| other == number);
+    let mut new: HashMap<&(String, String), usize> = HashMap::new();
+    for (side, names) in [(ours, &our_names), (theirs, &their_names)] {
+        for (number, (item, _)) in side.iter().zip(names).enumerate().filter(|(_, (_, name))| name.1) {
+            if new.insert(&item.about, number).is_some_and(|known| known != number) {
+                return None;
+            }
+        }
+    }
     let own = (0..base.len()).map(|number| (Name::Number(number), false)).collect();
-    our_new
-        .iter()
-        .all(is_at_same_place)
-        .then_some([own, our_names, their_names])
+    Some([own, our_names, their_names])
 }
 
 /// Each item has the number of the one in the base that is about the same. `None` if two items of a list are about the same.

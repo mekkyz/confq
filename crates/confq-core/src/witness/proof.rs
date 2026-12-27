@@ -56,7 +56,7 @@ pub(super) fn prove_with(written: [&str; 4], is_json: bool, by_items: bool) -> R
     for (side, other) in [(o, t), (t, o)] {
         check_comments(b, side, other, r, &names)?;
         check_parts([b, side, r], &names, is_json)?;
-        check_new_places(b, side, other, &names)?;
+        check_new_places([b, side, other], &names, true)?;
     }
     check_moves([b, o, t], &names)?;
     check_new_comments([b, o, t, r], &names)?;
@@ -286,8 +286,9 @@ fn check_parts([b, side, r]: [&Tables; 3], names: &Names, is_json: bool) -> Resu
     Ok(())
 }
 
-/// The fourth law: an entry that goes can have a new name or a new place.
-fn check_new_places(b: &Tables, side: &Tables, other: &Tables, names: &Names) -> Result<(), Doubt> {
+/// The fourth law: an entry that goes can have a new name or a new place. With `is_strict`, nothing new may be beside an entry that
+/// both sides took out.
+pub(super) fn check_new_places([b, side, other]: [&Tables; 3], names: &Names, is_strict: bool) -> Result<(), Doubt> {
     // a single value is only known together with its name
     let known_by = |place: Place, data| (data, names.name(place).filter(|_| !Data::is_open(data)));
     let mut new = HashMap::new();
@@ -306,7 +307,7 @@ fn check_new_places(b: &Tables, side: &Tables, other: &Tables, names: &Names) ->
         let is_same_news = own.difference(&old).eq(others.difference(&old));
         let has_news = others != old;
         for gone in below.iter().filter(|place| !side.values.contains_key(place)) {
-            if !other.values.contains_key(gone) && !is_same_news {
+            if is_strict && !other.values.contains_key(gone) && !is_same_news {
                 let place = names.show(*gone);
                 return Err(Doubt::new(format!(
                     "both sides took {place} out, and something new is beside it"

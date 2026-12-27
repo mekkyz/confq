@@ -15,7 +15,8 @@ The name of a file says what it is: `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndj
 | `sort` | yes | yes | yes | no | no | no |
 | `move`, `patch`, `edit`, `why` | yes | yes | no | no | no | no |
 | `validate`, `split`, `check` | yes | yes | no | no | no | no |
-| `merge` | yes | yes | yes | only lines | yes | yes |
+| `merge` with a conflict in one file | yes | yes | yes | no | yes | yes |
+| `merge` with three files | yes | yes | yes | only lines | yes | yes |
 | `combine` | yes | yes | yes | yes | yes | yes |
 | `combine --into` | yes | yes | no | no | no | no |
 
