@@ -24,6 +24,9 @@ has the new value already. A key that is most likely a typo, such as `iamge`, gi
 With `--check`, `set`, `delete`, `rename`, `move`, `sort` and `patch` write nothing and give 1 if something would change, and 0 if all is
 right already. An error is still 2. A list says where, but shows no values, because the log of a build server is often public.
 
+`confq query` gives 0 also if the expression finds nothing or only null, and a note says so if there is nothing at all. `confq update` gives 0 if
+everything is right already, and 2 if the expression gives no result for any document.
+
 `confq merge` with three files always gives you the merged file, also with exit code 1. Then it has the marks of a conflict, or a place that neither side
 wrote, and a line on standard error says which. Use the result only if the code is 0.
 

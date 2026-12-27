@@ -50,6 +50,16 @@ fn call(command: &str, (_, name, _, path): (&str, &str, &str, &str)) -> Vec<Stri
     let words = match command {
         "get" | "paths" | "edit" | "why" => vec![command, name, path],
         "set" => vec![command, name, path, "81"],
+        "query" => vec![
+            command,
+            name,
+            "[.. | objects | .port, .PORT | select(.) | tonumber] | .[0]",
+        ],
+        "update" => vec![
+            command,
+            name,
+            "(.. | objects | .port, .PORT | select(.)) |= tonumber + 1",
+        ],
         "delete" => vec![command, name, path],
         "rename" => vec![command, name, path, "listen"],
         "sort" if path.contains('.') => vec![command, name, "server"],
@@ -108,6 +118,12 @@ fn the_table_is_true() {
                 assert!(cell == "yes" || cell == "no", "{command} {name}: {cell}");
                 let expected = if cell == "yes" { 0 } else { 2 };
                 assert_eq!(ran.code, expected, "{words:?}: {}{}", ran.output, ran.messages);
+                if command == "query" {
+                    assert_eq!(ran.output, "80\n", "{name}");
+                }
+                if command == "update" {
+                    assert_eq!(place.read(name), text.replace("80", "81"), "{name}");
+                }
                 if cell == "no" {
                     assert!(ran.messages.contains("this is "), "{words:?}: {}", ran.messages);
                     assert_eq!(place.read(name), text);
@@ -116,7 +132,7 @@ fn the_table_is_true() {
         }
     }
     for command in [
-        "get", "set", "sort", "move", "combine", "validate", "log", "edit", "why",
+        "get", "query", "set", "update", "sort", "move", "combine", "validate", "log", "edit", "why",
     ] {
         assert!(
             seen.iter().any(|one| one == command),
