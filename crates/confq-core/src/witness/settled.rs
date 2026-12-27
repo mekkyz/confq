@@ -1,31 +1,34 @@
-//! Proves a merge in which something was settled before: what both sides did in the same way is in the base already, and a comment
-//! that only one side changed behind a value is in all three texts.
+//! Proves a merge in which something was settled before: what both sides did in the same way is in the base already, and where they
+//! changed other parts of a line, both have the same line.
 
 use super::data::Data;
+use super::layout::is_merged;
 use super::pairs::pair;
 use super::proof::{changes, check_moves, count_lines, is_same_order, orders, prove_with};
 use super::tables::{Names, Place, Tables, Text, Value};
-use super::{Change, Doubt, count_each, each, rule};
+use super::{Change, Doubt, count_each, each};
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
-/// Proves the result after both steps, which [`check_comments`] and [`check_base`] have proved. `given` and `comments` are the base,
-/// ours and theirs before and after the first step, and `base` is the one after the second.
+/// Proves the result after both steps, which [`check_lines`] and [`check_base`] have proved. `given` and `settled` are the base, ours
+/// and theirs before and after them.
 pub(crate) fn prove_settled(
-    [given, comments]: [[&str; 3]; 2],
-    base: &str,
+    [given, settled]: [[&str; 3]; 2],
     result: &str,
     is_json: bool,
 ) -> Result<Vec<Change>, Doubt> {
-    let [_, ours, theirs] = comments;
+    let [base, ours, theirs] = settled;
     let found = prove_with([base, ours, theirs, result], is_json, true)?;
     // a line that one side took out can be a comment of an entry that both took out
-    let texts = each([comments[0], ours, theirs, result].map(Text::read))?;
+    let texts = each([given[0], ours, theirs, result].map(Text::read))?;
     count_lines(texts.each_ref())?;
-    if given[0] == base {
-        return Ok(found);
-    }
     // what both sides did is no change of the new base
-    Ok(all_changes(given, result).unwrap_or(found))
+    let is_new = given[0] != base;
+    Ok(if is_new {
+        all_changes(given, result).unwrap_or(found)
+    } else {
+        found
+    })
 }
 
 fn all_changes([base, ours, theirs]: [&str; 3], result: &str) -> Result<Vec<Change>, Doubt> {
@@ -37,91 +40,53 @@ fn all_changes([base, ours, theirs]: [&str; 3], result: &str) -> Result<Vec<Chan
     Ok(changes(b, o, t, r, &names))
 }
 
-/// The words of a line, and the comment behind them with the blanks in front of it.
-fn halves<'text>(text: &Text<'text>, number: usize) -> (&'text str, &'text str) {
-    let line = text.source.line(number);
-    let end = text.source.comments.get(&number).copied();
-    let words = line.get(..end.unwrap_or(line.len())).unwrap_or(line);
-    let words = words.trim_end_matches([' ', '\t']);
-    line.split_at_checked(words.len()).unwrap_or((line, ""))
-}
-
-fn read_all(texts: [&str; 3]) -> Result<[Text<'_>; 3], Doubt> {
-    let [base, ours, theirs] = texts.map(Text::with_data);
-    Ok([base?, ours?, theirs?])
-}
-
-/// The data stays as it is, and in a changed line each half follows the first law.
-pub(crate) fn check_comments(given: [&str; 3], comments: [&str; 3]) -> Result<(), Doubt> {
-    let refused = || Doubt::new("a comment behind a value is not clear");
-    let (old, new) = (read_all(given)?, read_all(comments)?);
-    if old.iter().zip(&new).any(|(old, new)| {
-        old.documents != new.documents
-            || old.source.shape != new.source.shape
-            || old.source.lines.len() != new.source.lines.len()
-    }) {
-        return Err(refused());
-    }
-    // the lines that are not as before have to be the same entry in all three texts
-    let mut old = old;
-    let mut nothing = old[0].documents.clone();
-    let [base, ours, theirs] = &mut old;
-    pair([
-        &mut base.documents,
-        &mut ours.documents,
-        &mut theirs.documents,
-        &mut nothing,
-    ]);
-    let mut names = Names::default();
-    let [Ok(b), Ok(o), Ok(t)] = old.each_ref().map(|text| Tables::of(text, false, true, &mut names)) else {
-        return Err(refused());
-    };
-    // the lines of a table are parts of its text
-    let numbers = old.each_ref().map(|text| {
-        let starts = text.source.lines.iter().enumerate();
-        starts
-            .map(|(number, line)| (line.as_ptr(), number))
-            .collect::<HashMap<_, _>>()
-    });
-    let mut known = 0;
-    for place in names.all() {
-        let lines = [&b, &o, &t].map(|tables| tables.lines.get(&place)?.last().copied());
-        let [Some(b), Some(o), Some(t)] = lines else { continue };
-        let [b_numbers, o_numbers, t_numbers] = &numbers;
-        let found = [(b_numbers, b), (o_numbers, o), (t_numbers, t)].map(|(numbers, line)| numbers.get(&line.as_ptr()));
-        let [Some(b_number), Some(o_number), Some(t_number)] = found else {
-            return Err(refused());
+/// Compares each place of ours and of theirs before and after a step. `is_right` gets the tables of the base, of both sides and of the
+/// new text for each one that is another one now.
+fn check_changed(
+    [base, ours, theirs]: [&str; 3],
+    new: [&str; 2],
+    is_right: impl Fn([&Tables; 4], Place) -> bool,
+) -> Result<(), Doubt> {
+    for (old, new) in [ours, theirs].into_iter().zip(new) {
+        let read = |last| -> Result<[Text<'_>; 4], Doubt> {
+            let mut texts = each([base, ours, theirs, last].map(Text::with_data))?;
+            pair(texts.each_mut().map(|text| &mut text.documents));
+            Ok(texts)
         };
-        let [b_new, o_new, t_new] = &new;
-        let written = [
-            b_new.source.line(*b_number),
-            o_new.source.line(*o_number),
-            t_new.source.line(*t_number),
-        ];
-        let count = [b, o, t].iter().zip(&written).filter(|(old, new)| old != new).count();
-        if count == 0 {
-            continue;
-        }
-        known += count;
-        let [b_old, o_old, t_old] = &old;
-        let (b, o, t) = (
-            halves(b_old, *b_number),
-            halves(o_old, *o_number),
-            halves(t_old, *t_number),
-        );
-        let wanted = rule(b.0, o.0, t.0).zip(rule(b.1, o.1, t.1));
-        let wanted = wanted.map(|(words, comment)| format!("{words}{comment}"));
-        let [b, o, t] = written;
-        if wanted.is_none() || rule(b, o, t) != wanted.as_deref() {
-            return Err(refused());
+        let (before, after) = (read(old)?, read(new)?);
+        let mut names = Names::default();
+        let mut tables = |text| Tables::of(text, false, true, &mut names);
+        let [_, _, _, old] = &before;
+        let [base, ours, theirs, new] = &after;
+        let [b, o, t, n] = [tables(base)?, tables(ours)?, tables(theirs)?, tables(new)?];
+        let old = tables(old)?;
+        for place in names.all() {
+            let is_same = old.values.get(&place) == n.values.get(&place)
+                && old.lines.get(&place) == n.lines.get(&place)
+                && old.above.get(&place) == n.above.get(&place);
+            // an entry in brackets is a part of the lines around it
+            let mut with_lines = place;
+            while let Some(around) = names.parent(with_lines).filter(|_| !n.lines.contains_key(&with_lines)) {
+                with_lines = around;
+            }
+            if !is_same && !is_right([&b, &o, &t, &n], with_lines) {
+                return Err(Doubt::new(format!("both sides changed {}", names.show(place))));
+            }
         }
     }
-    let count = |(old, new): (&Text, &Text)| {
-        let lines = old.source.lines.iter().zip(&new.source.lines);
-        lines.filter(|(old, new)| old != new).count()
-    };
-    let changed: usize = old.iter().zip(&new).map(count).sum();
-    (changed == known).then_some(()).ok_or_else(refused)
+    Ok(())
+}
+
+/// `new` is ours and theirs with the changes of both in some of their lines.
+pub(crate) fn check_lines(texts: [&str; 3], new: [&str; 2]) -> Result<(), Doubt> {
+    check_changed(texts, new, |tables, place| {
+        let lines = tables.map(|tables| tables.lines.get(&place).copied());
+        let [Some(base), Some(ours), Some(theirs), Some(new)] = lines else {
+            return false;
+        };
+        let [base, ours, theirs, new] = [base, ours, theirs, new].map(|lines| lines.join("\n") + "\n");
+        is_merged([&base, &ours, &theirs, &new])
+    })
 }
 
 /// Each place of the new base is as in the old one, or as on both sides. Of a list or a text, it can be what one side made of it, if
@@ -184,43 +149,8 @@ pub(crate) fn check_base([base, ours, theirs]: [&str; 3], new: &str) -> Result<(
 
 /// `new` is ours and theirs after both got the items of the other one. Only one list may be another one, with all old items and with
 /// each new one once, in the order of its side.
-pub(crate) fn check_added([base, ours, theirs]: [&str; 3], new: [&str; 2]) -> Result<(), Doubt> {
-    for (old, new) in [ours, theirs].into_iter().zip(new) {
-        let mut texts = each([base, ours, theirs, new].map(Text::with_data))?;
-        pair(texts.each_mut().map(|text| &mut text.documents));
-        let mut old = Text::with_data(old)?;
-        let mut again = [base, ours, theirs].map(Text::with_data).into_iter().flatten();
-        if let (Some(mut base), Some(mut ours), Some(mut theirs)) = (again.next(), again.next(), again.next()) {
-            pair([
-                &mut base.documents,
-                &mut ours.documents,
-                &mut theirs.documents,
-                &mut old.documents,
-            ]);
-        }
-        let mut names = Names::default();
-        let [base, ours, theirs, new] = texts.each_ref();
-        let mut tables = |text| Tables::of(text, false, true, &mut names);
-        let [b, o, t, n, old] = [
-            tables(base)?,
-            tables(ours)?,
-            tables(theirs)?,
-            tables(new)?,
-            tables(&old)?,
-        ];
-        for place in names.all() {
-            let is_same = old.values.get(&place) == n.values.get(&place)
-                && old.lines.get(&place) == n.lines.get(&place)
-                && old.above.get(&place) == n.above.get(&place);
-            if !is_same && !has_added([&b, &o, &t, &n], place) {
-                return Err(Doubt::new(format!(
-                    "both sides can only be taken for a list where each one only added items, and {} is not like that",
-                    names.show(place)
-                )));
-            }
-        }
-    }
-    Ok(())
+pub(crate) fn check_added(texts: [&str; 3], new: [&str; 2]) -> Result<(), Doubt> {
+    check_changed(texts, new, has_added)
 }
 
 /// True if the last text has the items of all three at this place.
@@ -309,11 +239,29 @@ fn has_all(base: &Tables, side: &Tables, other: &Tables, place: Place) -> bool {
     else {
         return false;
     };
+    // with another indentation, the same item has other lines
+    let [old, own, more] =
+        [old, own, more].map(|items| items.iter().map(|item| without_indentation(item)).collect::<Vec<_>>());
+    let data = [base, side, other].map(|tables| items_of(tables, place).collect::<Vec<_>>());
+    let [old_data, own_data, more_data] = &data;
+    head == other_head && has_every([&old, &own, &more]) && has_every([old_data, own_data, more_data])
+}
+
+fn without_indentation(item: &str) -> String {
+    let blanks = item.len() - item.trim_start_matches(' ').len();
+    let line = |line: &str| {
+        line.get(blanks.min(line.len() - line.trim_start_matches(' ').len())..)
+            .map(String::from)
+    };
+    item.split('\n').filter_map(line).collect::<Vec<_>>().join("\n")
+}
+
+fn has_every<T: Hash + Eq>([old, own, more]: [&[T]; 3]) -> bool {
     let counts = count_each([old.iter(), own.iter(), more.iter()]);
     // which of several equal ones it was is not clear
     let is_kept = |[old, own, more]: &[usize; 3]| own == old || own == more && *old <= 1 && *own <= 1;
-    let has_order = |items: &[String], others: &[String], places: [usize; 2]| {
-        let is_shared = |item: &&String| {
+    let has_order = |items: &[T], others: &[T], places: [usize; 2]| {
+        let is_shared = |item: &&T| {
             let counts = counts.get(item);
             counts.is_some_and(|counts| {
                 places
@@ -324,10 +272,7 @@ fn has_all(base: &Tables, side: &Tables, other: &Tables, place: Place) -> bool {
         items.iter().filter(is_shared).eq(others.iter().filter(is_shared))
     };
     // another order of the old items would be lost without a word
-    head == other_head
-        && counts.values().all(is_kept)
-        && has_order(&own, &more, [1, 2])
-        && has_order(&old, &own, [0, 1])
+    counts.values().all(is_kept) && has_order(own, more, [1, 2]) && has_order(old, own, [0, 1])
 }
 
 /// What both sides took out can only stay out if nothing new on one side could be it with another name or at another place.

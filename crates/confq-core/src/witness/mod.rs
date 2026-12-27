@@ -3,6 +3,7 @@
 mod alike;
 mod clean;
 mod data;
+mod layout;
 mod pairs;
 mod proof;
 mod read;
@@ -16,8 +17,9 @@ use std::ops::RangeInclusive;
 
 pub use clean::Finding;
 pub(crate) use clean::judge;
+pub(crate) use layout::prove_layout;
 pub(crate) use proof::prove;
-pub(crate) use settled::{check_added, check_base, check_comments, prove_settled};
+pub(crate) use settled::{check_added, check_base, check_lines, prove_settled};
 
 /// Why something is not proved, for people.
 #[derive(Clone, PartialEq, Eq, Debug)]

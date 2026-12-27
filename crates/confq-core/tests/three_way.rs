@@ -921,7 +921,7 @@ fn json_that_does_not_fit_is_refused_with_its_lines() {
         ),
         (
             one,
-            "{\"a\": 1, \"s3cret\": 1}\n".into(),
+            "{\"a\": 3, \"s3cret\": 1}\n".into(),
             one.replace('1', "2"),
             "ours does not have a line of its own for each entry",
         ),
@@ -933,14 +933,14 @@ fn json_that_does_not_fit_is_refused_with_its_lines() {
         ),
         (
             one,
-            "{\n  \"a\": 1,\n  \"b\": {\n  }\n}\n".into(),
+            "{\n  \"a\": 3,\n  \"b\": {\n  }\n}\n".into(),
             one.replace('1', "2"),
             "line 4 of ours has a comment, a blank or a line break at an unusual place",
         ),
         (one, "{}\n".into(), one.replace('1', "2"), "ours has no entries"),
         (
             one,
-            one.replace("  ", "    "),
+            one.replace("  ", "    ").replace('1', "3"),
             one.replace('1', "2"),
             "one side changed the indentation",
         ),
@@ -959,6 +959,103 @@ fn json_that_does_not_fit_is_refused_with_its_lines() {
     ] {
         let problem = merge_as(base, &ours, &theirs, Json::Expected).unwrap_err();
         assert_eq!(problem.message, reason);
+    }
+}
+
+#[test]
+fn everything_on_one_line_or_in_another_layout_gets_both_changes() {
+    let long = "{\n  \"a\": 1,\n  \"b\": [1, 2],\n  \"c\": {\"d\": 1, \"e\": 1}\n}\n";
+    for (json, base, ours, theirs, result) in [
+        (
+            Json::Expected,
+            "{\"a\":1,\"b\":[1,2],\"c\":3}",
+            "{\"a\":2,\"b\":[1,2],\"c\":3,\"d\":4}",
+            "{\"a\":1,\"b\":[1,3]}",
+            "{\"a\":2,\"b\":[1,3],\"d\":4}",
+        ),
+        // entries in brackets, on lines of their own
+        (
+            Json::Expected,
+            long,
+            &with(long, &[("[1, 2]", "[5, 2]"), ("\"e\": 1", "\"e\": 2")]),
+            &with(long, &[("[1, 2]", "[1, 6]"), ("\"d\": 1", "\"d\": 3, \"f\": 1")]),
+            &with(
+                long,
+                &[
+                    ("[1, 2]", "[5, 6]"),
+                    ("\"d\": 1, \"e\": 1", "\"d\": 3, \"f\": 1, \"e\": 2"),
+                ],
+            ),
+        ),
+        (
+            Json::Never,
+            "on:\n  push: {branches: [main, dev], tags: [v1]} # all\n",
+            "on:\n  push: {branches: [main, next], tags: [v1]} # all\n",
+            "on:\n  push: {branches: [trunk, dev]} # all\n",
+            "on:\n  push: {branches: [trunk, next]} # all\n",
+        ),
+        // only another indentation, and a comment stays in it
+        (
+            Json::Never,
+            "a:\n    b: 1 # x\n    l:\n        - x\n        - y\n",
+            "a:\n  b: 1 # x\n  l:\n    - x\n    - y\n",
+            "a:\n    b: 2 # x\n    l:\n        - x\n        - z\n",
+            "a:\n  b: 2 # x\n  l:\n    - x\n    - z\n",
+        ),
+        (
+            Json::Expected,
+            "{\n  \"a\": 1,\n  \"b\": 1\n}\n",
+            "{\n\t\"a\": 1,\n\t\"b\": 1\n}\n",
+            "{\n  \"a\": 1,\n  \"b\": 2,\n  \"c\": 3\n}\n",
+            "{\n\t\"a\": 1,\n\t\"b\": 2,\n\t\"c\": 3\n}\n",
+        ),
+        // the comment behind a value
+        (Json::Never, "a: 1 # x\n", "a: 1 # y\n", "a: 2 # x\n", "a: 2 # y\n"),
+    ] {
+        for (ours, theirs) in [(ours, theirs), (theirs, ours)] {
+            let found = merge_as(base, ours, theirs, json).map_or_else(|problem| problem.message, |merged| merged.text);
+            assert_eq!(found, result);
+        }
+    }
+}
+
+#[test]
+fn a_change_and_another_layout_that_do_not_fit_are_refused() {
+    let one_line = "{\"a\": 1, \"b\": 1}\n";
+    for (json, base, ours, theirs) in [
+        // the same value
+        (
+            Json::Expected,
+            one_line,
+            "{\"a\": 2, \"b\": 1}\n",
+            "{\"a\": 3, \"b\": 1}\n",
+        ),
+        // both sides changed the layout
+        (
+            Json::Expected,
+            one_line,
+            "{ \"a\": 1, \"b\": 1 }\n",
+            "{\"a\":1,\"b\":2}\n",
+        ),
+        // one side took out what the other one changed
+        (Json::Expected, one_line, "{\"b\": 1}\n", "{\"a\": 2, \"b\": 1}\n"),
+        // a comment that YAML would take for a word
+        (
+            Json::WithComments,
+            "{\"a\": 1, // x\n \"b\": 1}\n",
+            "{\"a\": 2, // x\n \"b\": 1}\n",
+            "{\"a\": 1, // x\n \"b\": 2}\n",
+        ),
+        // two items change places, and the other side changes one
+        (Json::Never, "a: [x, y]\n", "a: [y, x]\n", "a: [x, z]\n"),
+        // the comment belongs to the old value
+        (Json::Never, "a:\n    b: 1\n", "a:\n  # one\n  b: 1\n", "a:\n    b: 2\n"),
+        (Json::Never, "a: \"x\"\n", "a: 'x'\n", "a: \"y\"\n"),
+    ] {
+        for (ours, theirs) in [(ours, theirs), (theirs, ours)] {
+            let found = merge_as(base, ours, theirs, json);
+            assert!(found.is_err(), "{found:?}");
+        }
     }
 }
 
@@ -1625,7 +1722,7 @@ fn a_refusal_names_the_version_and_its_reason() {
         (
             "{a: 1, b: 1}\n",
             "{a: 2, b: 1}\n",
-            "{a: 1, b: 2}\n",
+            "{a: 3, b: 2}\n",
             "everything in the base is in brackets, which counts as one value",
         ),
         (
