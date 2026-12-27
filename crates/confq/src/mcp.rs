@@ -346,7 +346,7 @@ fn start(folder: &Path, request: &Request, sender: &Sender<Event>) -> io::Result
 }
 
 /// On Linux, this is still the same program after an update has replaced the file.
-fn own_file() -> io::Result<PathBuf> {
+pub(crate) fn own_file() -> io::Result<PathBuf> {
     let same = Path::new("/proc/self/exe");
     if cfg!(target_os = "linux") && same.exists() {
         return Ok(same.into());
