@@ -266,6 +266,12 @@ impl Call {
         format!("{} adds it", self.with("--create"))
     }
 
+    /// The whole command with one flag in place of another one, which has no value.
+    pub(crate) fn with_in_place_of(&self, old: &str, flag: &str) -> String {
+        let others = self.arguments.iter().filter(|word| *word != old).cloned();
+        with_flag(&others.collect::<Vec<_>>(), flag)
+    }
+
     /// The whole command with one more flag, in front of a `--`.
     pub(crate) fn with(&self, flag: &str) -> String {
         with_flag(&self.arguments, flag)

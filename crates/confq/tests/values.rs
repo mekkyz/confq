@@ -1739,6 +1739,105 @@ fn a_new_key_for_one_of_several_documents_gets_a_command() {
 }
 
 #[test]
+fn a_new_path_goes_into_the_only_document_that_fits() {
+    const STREAM: &str = "kind: Deployment\nmetadata: {name: web}\nspec:\n  template:\n    containers:\n      - name: web\n---\n\
+                          kind: Service\nmetadata: {name: web}\nspec:\n  ports: []\n";
+    let place = Workplace::new(&[("k8s.yml", STREAM)]);
+    let note = "note: k8s.yml: only document Deployment/web has a part of";
+    for (path, expected) in [
+        (
+            "spec.template.containers[name=web].resources.limits.cpu",
+            STREAM.replace(
+                "- name: web\n",
+                "- name: web\n        resources:\n          limits:\n            cpu: 1\n",
+            ),
+        ),
+        (
+            "spec.template.labels.a",
+            STREAM.replace("- name: web\n", "- name: web\n    labels:\n      a: 1\n"),
+        ),
+    ] {
+        for more in [&[][..], &["--format", "json"]] {
+            place.write("k8s.yml", STREAM);
+            let ran = place.run(&[&["set", "k8s.yml", path, "1", "--create"], more].concat());
+            ran.says(0, &[note]);
+            assert_eq!(place.read("k8s.yml"), expected, "{path}");
+        }
+        // an agent has the same way
+        place.write("k8s.yml", STREAM);
+        let change = format!(r#"{{"op": "set", "path": "{path}", "value": 1}}"#);
+        let arguments = format!(r#"{{"file": "k8s.yml", "create": true, "changes": [{change}]}}"#);
+        place.run_with(&arguments, &["--tool", "change"]).says(0, &[note]);
+        assert_eq!(place.read("k8s.yml"), expected, "{path}");
+    }
+    place.write("k8s.yml", STREAM);
+    let ran = place.run(&["set", "k8s.yml", "spec.ports[+].a.b", "1", "--create"]);
+    ran.says(0, &["only document Service/web has a part of spec.ports[+].a.b"]);
+    place.write("k8s.yml", STREAM);
+    // an item that is not there is no new key, and without the flag nothing is chosen
+    for arguments in [
+        &["spec.template.containers[name=api].image", "x", "--create"][..],
+        &["spec.ports.a.b", "1", "--create"],
+        &["spec.template.labels.a", "1"],
+    ] {
+        let ran = place.run(&[&["set", "k8s.yml"], arguments].concat());
+        ran.expect(2, "", &["none of the 2 documents has this path"]);
+        assert!(!ran.messages.contains("only document"), "{}", ran.messages);
+    }
+    assert_eq!(place.read("k8s.yml"), STREAM);
+}
+
+#[test]
+fn a_new_path_that_fits_several_documents_gets_commands_that_work() {
+    const STREAM: &str = "kind: Deployment\nmetadata: {name: web}\n---\nkind: Service\nmetadata: {name: web}\n";
+    let place = Workplace::new(&[("k8s.yml", STREAM)]);
+    let set = ["set", "k8s.yml", "metadata.labels.t", "x", "--create"];
+    let start = "confq set k8s.yml metadata.labels.t x --create";
+    place.run(&set).expect(
+        2,
+        "",
+        &[
+            &format!("tip: {start} --document Deployment/web adds it to document Deployment/web\n"),
+            &format!("tip: {start} --where metadata adds it to every document with metadata\n"),
+        ],
+    );
+    let ran = place.run(&[&set[..], &["--all-documents"]].concat());
+    let tip = format!(
+        "tip: --all-documents is only for documents with this path, {start} --where metadata adds it where metadata is\n"
+    );
+    ran.expect(2, "", &[&tip]);
+    let ran = place.run(&[&set[..], &["--all-documents", "--format", "json"]].concat());
+    let command = format!("\"command\": \"{start} --format json --where metadata\"");
+    assert!(ran.code == 2 && ran.output.contains(&command), "{}", ran.output);
+    // no document has a part of it, but both have a kind
+    let ran = place.run(&["set", "k8s.yml", "a.b", "1", "--create", "--all-documents"]);
+    ran.says(
+        2,
+        &["confq set k8s.yml a.b 1 --create --where kind adds it where kind is"],
+    );
+    assert_eq!(place.read("k8s.yml"), STREAM);
+    place
+        .run(&[&set[..], &["--document", "Deployment/web"]].concat())
+        .says(0, &["changed k8s.yml"]);
+    // now one of them has the path, and --all-documents still leaves the other one as it is
+    place
+        .run(&[
+            "set",
+            "k8s.yml",
+            "metadata.labels.t",
+            "z",
+            "--create",
+            "--all-documents",
+        ])
+        .says(0, &[]);
+    assert_eq!(place.read("k8s.yml").matches("t: z").count(), 1);
+    place
+        .run(&[&set[..], &["--where", "metadata"]].concat())
+        .says(0, &["changed k8s.yml"]);
+    assert_eq!(place.read("k8s.yml").matches("t: x").count(), 2);
+}
+
+#[test]
 fn an_alias_of_the_same_value_stays_and_a_note_names_the_ones_that_are_left() {
     const SHOP: &str = "init: &image shop:1\nread: *image\nwrite: *image\n";
     let place = Workplace::new(&[("shop.yml", SHOP)]);

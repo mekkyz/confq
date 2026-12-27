@@ -84,6 +84,11 @@ fn has_open_values(key: &str) -> bool {
 }
 
 impl Address {
+    /// The first steps of it, all of them if there are not so many.
+    pub fn start(&self, count: usize) -> Address {
+        Address(self.0.iter().take(count).cloned().collect())
+    }
+
     /// True if a message can show the values that are there, because the last key is `kind`, `name` or `id`.
     pub fn has_open_values(&self) -> bool {
         let last = self.0.last();

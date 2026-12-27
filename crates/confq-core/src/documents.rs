@@ -106,8 +106,7 @@ impl Tree<'_> {
     /// How many keys of the address the document has, from the left.
     fn depth_of(&self, number: usize, address: &Address) -> usize {
         let has = |count: &usize| {
-            let start = Address(address.0.iter().take(*count).cloned().collect());
-            let path = self.locate(number, &start);
+            let path = self.locate(number, &address.start(*count));
             path.is_ok_and(|path| self.find(number, &path).is_ok())
         };
         (1..=address.0.len()).take_while(has).count()
@@ -119,6 +118,15 @@ impl Tree<'_> {
         numbers
             .min_by_key(|number| Reverse(self.depth_of(*number, address)))
             .unwrap_or_default()
+    }
+
+    /// The documents that have the longest start of the address, and how many steps that are. Empty documents are left out.
+    pub fn documents_with_most(&self, address: &Address) -> (Vec<usize>, usize) {
+        let filled = filled_documents(&Places::new(self)).into_iter();
+        let depths: Vec<_> = filled.map(|number| (number, self.depth_of(number, address))).collect();
+        let most = depths.iter().map(|(_, depth)| *depth).max().unwrap_or_default();
+        let found = depths.into_iter().filter(|(_, depth)| *depth == most);
+        (found.map(|(number, _)| number).collect(), most)
     }
 
     /// The documents that have everything of the address but its last key.

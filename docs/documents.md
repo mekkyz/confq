@@ -193,6 +193,22 @@ dry run, nothing was written (1 line changed, 19 stay exactly as they are)
 `--where` compares texts, so `--where spec.replicas=1` finds the number `1` and also `"1"` in quotes. `--where spec.replicas` picks the
 documents that have this key, `--without spec.replicas` those that do not, and `--without kind=Deployment` those of another kind.
 
+If no document has the path yet, `--create` adds it to the one that has the most of it, and a note names this document. If several have
+the same part of it, `set` stops, and the tips have a command for one of them and one for all:
+
+```console
+$ confq set k8s.yml metadata.labels.team shop --create
+error: k8s.yml: none of the 3 documents has this path, document 1: there is nothing at metadata.labels: the keys are name (line 4)
+
+  tip: confq set k8s.yml metadata.labels.team shop --create --document Deployment/web adds it to document Deployment/web
+  tip: confq set k8s.yml metadata.labels.team shop --create --where metadata adds it to every document with metadata
+$ confq set k8s.yml metadata.labels.team shop --create --where metadata
+k8s.yml:6   metadata.labels.team  new
+k8s.yml:15  metadata.labels.team  new
+k8s.yml:24  metadata.labels.team  new
+changed k8s.yml (6 lines added, 20 stay exactly as they are)
+```
+
 ## Delete an object
 
 `confq delete` with `--document` and `--whole` removes the whole object and the comments in it:
@@ -200,7 +216,7 @@ documents that have this key, `--without spec.replicas` those that do not, and `
 ```console
 $ confq delete k8s.yml --document Service/web --whole
 note: k8s.yml: document 3, Service/web, is deleted
-changed k8s.yml (7 lines removed, 13 stay exactly as they are)
+changed k8s.yml (9 lines removed, 17 stay exactly as they are)
 ```
 
 ---

@@ -6,6 +6,7 @@ use crate::failure::{Cause, Failure, Result};
 use crate::files::read_content;
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
 use crate::language::{is_toml_name, telling_name};
+use crate::output::say_note;
 use crate::spelling::{
     Word, as_condition, corrected_everywhere, has_entries, instead_of, no_language, read_path, with_other_start,
 };
@@ -305,6 +306,14 @@ pub(crate) fn object_name(tree: &Tree, document: usize) -> Option<String> {
     let title = tree.document_title(document);
     let is_known = !title.kind.is_empty() && !title.name.is_empty() && !title.name.contains('{');
     is_known.then(|| visible(&document_name(&title, document)).into_owned())
+}
+
+/// The keys of the first document, as paths.
+fn keys_at_top(tree: &Tree) -> Vec<Address> {
+    let root = tree.documents().first().and_then(|document| document.root);
+    let keys = root.into_iter().flat_map(|root| tree.entries(root));
+    let path = |(key, _)| Address::from(Path::from_iter([Step::Key(tree.value(key).into_owned())]));
+    keys.map(path).collect()
 }
 
 /// The names of all documents for `--document`, with the number for each one that has no name of its own.
@@ -635,6 +644,14 @@ impl Choice {
             }
             return Ok(found);
         }
+        if creates && let Some(number) = self.document_for_new_path(tree, address) {
+            let name = document_names(tree).swap_remove(number);
+            say_note(format!(
+                "{}: only document {name} has a part of {address}, so it is added there",
+                source.shown_name()
+            ));
+            return Ok(vec![exact(number).map_err(wrong)?]);
+        }
         if self.has_all {
             let found = tree.locate_all(looked_for).map_err(wrong)?;
             let found = found.into_iter().map(|(number, _)| exact(number));
@@ -645,6 +662,65 @@ impl Choice {
             return Ok(vec![exact(number).map_err(wrong)?]);
         }
         Ok(vec![self.one(call, source, tree, wanted)?])
+    }
+
+    /// The only one of several documents that `--create` can mean, because it has more of the path than all others.
+    fn document_for_new_path(&self, tree: &Tree, address: &Address) -> Option<usize> {
+        if self.has_all || !self.is_open_for_new_path(tree, address) {
+            return None;
+        }
+        match tree.documents_with_most(address) {
+            (found, 1..) if found.len() == 1 => found.first().copied(),
+            _ => None,
+        }
+    }
+
+    /// True if no document has the path, one of them could get it, and nothing says which one is meant.
+    fn is_open_for_new_path(&self, tree: &Tree, address: &Address) -> bool {
+        let is_open = self.document.is_none() && !self.has_conditions() && address.count_stars() == 0;
+        let is_missing = || tree.choose(address, None).is_err_and(|problem| problem.is_missing());
+        if !is_open || tree.documents().len() < 2 || !is_missing() {
+            return false;
+        }
+        let (found, depth) = tree.documents_with_most(address);
+        found.iter().all(|number| {
+            let Ok(path) = tree.locate(*number, address) else {
+                return false;
+            };
+            let is_new_item = path.steps().get(depth) == Some(&Step::NewItem);
+            let code = tree.find(*number, &path).err().map(|problem| problem.code);
+            code == Some("no-such-key") || code == Some("no-such-item") && is_new_item
+        })
+    }
+
+    /// The commands that say where `--create` adds a path that no document has.
+    fn tips_for_new_path(&self, call: &Call, tree: &Tree, address: &Address) -> Vec<String> {
+        let (found, depth) = tree.documents_with_most(address);
+        let wanted = match self.has_all {
+            true => tree.documents_with_most(&Address::default()).0,
+            false => found.clone(),
+        };
+        let has = |number: &usize, start: &Address| has_value(tree, *number, start).unwrap_or(false);
+        // every object of Kubernetes has its kind
+        let starts = (1..=depth).rev().map(|count| address.start(count));
+        let mut starts = starts.chain(keys_at_top(tree));
+        let around = starts.find(|start| wanted.iter().all(|number| has(number, start)));
+        let everywhere = around.map(|around| {
+            let flag = format!("--where {}", shell_word(&around.to_string()));
+            if self.has_all {
+                let command = call.with_in_place_of("--all-documents", &flag);
+                format!("--all-documents is only for documents with this path, {command} adds it where {around} is")
+            } else {
+                example(format!("{} adds it to every document with {around}", call.with(&flag)))
+            }
+        });
+        let names = document_names(tree);
+        let first = found.first().and_then(|number| names.get(*number));
+        let first = first.filter(|_| !self.has_all).map(|name| {
+            let command = call.with(&format!("--document {}", shell_word(name)));
+            example(format!("{command} adds it to document {name}"))
+        });
+        first.into_iter().chain(everywhere).collect()
     }
 
     /// None of the documents that `--where` chooses has the value.
@@ -698,6 +774,16 @@ impl Choice {
         }
         if problem.code == "several-documents" {
             return self.several_documents(call, name, tree, &problem);
+        }
+        if let Wanted::Path { address, .. } = wanted
+            && problem.is_missing()
+            && adds_keys(call)
+            && call.has("create")
+            && self.is_open_for_new_path(tree, address)
+        {
+            let failure = Failure::from(problem).in_file(name);
+            let tips = self.tips_for_new_path(call, tree, address);
+            return tips.into_iter().fold(failure, Failure::tip);
         }
         if let Wanted::Path { address, .. } = wanted
             && problem.code == "several-places"
