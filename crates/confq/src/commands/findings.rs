@@ -69,7 +69,63 @@ pub(super) fn output(call: &Call, names: &[String]) -> Result<Option<String>> {
         let failure = Failure::wrong_use(format!("--output {output} would write the report over a file to check"));
         return Err(failure.tip("name a new file, such as --output report.xml"));
     }
+    if call.has("dry-run") {
+        return Err(Failure::wrong_use(
+            "--output writes a file and --dry-run writes nothing, so they do not go together",
+        ));
+    }
     Ok(Some(output))
+}
+
+/// Stops if the report would take the place of something else than an older report.
+pub(super) fn check_replaced(output: &str) -> Result<()> {
+    // something such as /dev/stderr is no file that can get lost
+    let is_file = std::fs::metadata(output).is_ok_and(|found| found.is_file());
+    if is_file && !std::fs::read_to_string(output).is_ok_and(|text| is_report(&text)) {
+        let failure = Failure::new(format!(
+            "{output} is there and is no report of confq, so it stays as it is"
+        ));
+        return Err(failure.tip("name a new file, or delete this one first"));
+    }
+    Ok(())
+}
+
+/// True for a text that `lint` or `validate` has written, in any format, also for one without findings.
+fn is_report(text: &str) -> bool {
+    let has_all = |line: &str, parts: &[&str]| parts.iter().all(|part| line.contains(part));
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty()).peekable();
+    let Some(first) = lines.peek().copied() else {
+        return true;
+    };
+    match first {
+        "[]" => text.trim() == "[]",
+        "[" => {
+            let start: String = lines.skip(1).take(8).collect();
+            has_all(&start, &["\"file\": ", "\"line\": ", "\"rule\": \"", "\"fix\": "])
+                || has_all(&start, &["\"check_name\": \"", "\"fingerprint\": \""])
+        }
+        "{" => text.contains("\"informationUri\": \"https://github.com/mekkyz/confq\""),
+        _ if first.starts_with("<?xml ") => text.contains("\n<testsuites name=\"confq\" "),
+        _ => {
+            let is_text = |line: &str| line.ends_with(')') && has_place(line);
+            let is_github = |line: &str| {
+                let is_command = line.starts_with("::error file=") || line.starts_with("::warning file=");
+                is_command && has_all(line, &[",line=", ",col=", ",title="])
+            };
+            lines.all(|line| is_text(line) || is_github(line))
+        }
+    }
+}
+
+/// True for a line with `:3:14: ` in it.
+fn has_place(line: &str) -> bool {
+    let is_number = |part: Option<&str>| {
+        part.is_some_and(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    line.match_indices(": ").any(|(end, _)| {
+        let mut parts = line.get(..end).unwrap_or_default().rsplitn(3, ':');
+        is_number(parts.next()) && is_number(parts.next()) && parts.next().is_some()
+    })
 }
 
 /// Shows the findings, or writes them into the file of `--output`.

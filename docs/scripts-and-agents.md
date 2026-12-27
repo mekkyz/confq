@@ -255,13 +255,13 @@ nothing is written, whatever follows. For Claude Code, in `.claude/settings.json
       "Bash(confq sort --dry-run *)",
       "Bash(confq patch --dry-run *)"
     ],
-    "ask": ["Bash(confq lint *--repair*)", "Bash(confq validate *--fix*)", "Bash(confq get *.env*)"]
+    "ask": ["Bash(confq lint *--repair*)", "Bash(confq validate *--fix*)", "Bash(confq * --output*)", "Bash(confq get *.env*)"]
   }
 }
 ```
 
-The three at the end still ask: `lint --repair` and `validate --fix` write, and `get` shows the passwords of a `.env` file. If you have
-taken these rules from confq 1.7 or older, add the one for `validate --fix`, which came with 1.8.
+The ones at the end still ask: `lint --repair` and `validate --fix` write, `--output` makes a file, and `get` shows the passwords of a
+`.env` file. If you have taken these rules from confq 1.7 or older, add the ones for `validate --fix` and `--output`, which came with 1.8.
 
 Codex looks only at the start of a command, so `lint` and `validate` need `--dry-run` there too. In `~/.codex/rules/confq.rules`:
 

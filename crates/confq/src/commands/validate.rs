@@ -2,7 +2,7 @@
 
 use super::built_in::BuiltIn;
 use super::findings::{
-    findings_arguments, format, ignored, names, output, say_summary, show, with_excerpts, wrong_comment,
+    check_replaced, findings_arguments, format, ignored, names, output, say_summary, show, with_excerpts, wrong_comment,
 };
 use super::fixes::{Fixed, fixed};
 use super::judges::{File, Judges, Remarks};
@@ -255,6 +255,7 @@ fn run(call: &Call) -> Result<Answer> {
             .tip("JSON and TOML files are only found with a pattern, such as '**/*.json' or '**/Cargo.toml'"));
     }
     let output = output(call, &names)?;
+    output.as_deref().map_or(Ok(()), check_replaced)?;
     let mut sources = Vec::new();
     for name in &names {
         let settled = if is_fix && !is_trial {

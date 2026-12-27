@@ -1,7 +1,7 @@
 //! `confq lint`: values that programs read differently than people.
 
 use super::findings::{
-    findings_arguments, format, ignored, names, output, say_summary, show, with_excerpts, wrong_comment,
+    check_replaced, findings_arguments, format, ignored, names, output, say_summary, show, with_excerpts, wrong_comment,
 };
 use super::many::{is_several, say_without_yaml};
 use super::{Entry, Group, dry_run, option, repairs};
@@ -89,7 +89,10 @@ fn run(call: &Call) -> Result<Answer> {
     }
     let format = format(call)?;
     // before a repair is written
-    output(call, &words)?;
+    let planned = output(call, &words)?;
+    if call.value("repair").is_some() {
+        planned.as_deref().map_or(Ok(()), check_replaced)?;
+    }
     let ignored = ignored::<Rule>(call)?;
     if let Some(number) = call.value("repair") {
         match words.as_slice() {
@@ -117,6 +120,7 @@ fn run(call: &Call) -> Result<Answer> {
             .tip(of_folder(tip_for_hcl)));
     }
     let output = output(call, &names)?;
+    output.as_deref().map_or(Ok(()), check_replaced)?;
     let (mut checked, mut templates) = (Vec::new(), Vec::new());
     let mut about_templates = Vec::new();
     let (mut excerpts, mut broken, mut notes) = (Vec::new(), Vec::new(), Vec::new());

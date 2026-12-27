@@ -1396,11 +1396,7 @@ fn a_note_says_if_a_file_is_generated() {
 #[test]
 fn a_report_for_build_servers_goes_into_a_file() {
     let text = "a: no\n\"<b> & \\\"\": 1\n\"<b> & \\\"\": 2\n";
-    let place = Workplace::new(&[
-        ("a.yml", text),
-        ("fine.yml", "a: 1\n"),
-        ("old.xml", "old and longer".repeat(999).as_str()),
-    ]);
+    let place = Workplace::new(&[("a.yml", text), ("fine.yml", "a: 1\n"), ("old.xml", "")]);
     let ran = place.run(&["lint", ".", "--format", "junit", "--output", "old.xml"]);
     ran.expect(1, "", &["2 findings in 1 of 2 files"]);
     let report = place.read("old.xml");
@@ -1454,4 +1450,50 @@ fn a_report_for_build_servers_goes_into_a_file() {
     assert_eq!(place.all(), before);
     let ran = place.run(&["lint", "fine.yml", "--output", "-", "--format", "json"]);
     ran.expect(0, "[]\n", &[]);
+}
+
+#[test]
+fn a_report_only_replaces_an_older_report() {
+    let place = Workplace::new(&[("a.yml", "a: no\nb: yes\n"), ("fine.yml", "a: 1\n")]);
+    // each format over a report of each other one, longer and shorter, with findings and without
+    for format in ["text", "json", "github", "gitlab", "sarif", "junit"] {
+        for (file, code) in [("a.yml", 1), ("fine.yml", 0), ("a.yml", 1)] {
+            let ran = place.run(&["lint", file, "--format", format, "--output", "report"]);
+            assert_eq!(ran.code, code, "{format} {file}: {}", ran.messages);
+            assert_eq!(
+                place.read("report"),
+                place.run(&["lint", file, "--format", format]).output
+            );
+        }
+    }
+    let others = [
+        "notes\n",
+        "[]\n[]\n",
+        "[\n  1\n]\n",
+        "{\n  \"a\": 1\n}\n",
+        "<?xml version=\"1.0\"?>\n<project/>\n",
+        "a.rs:1:2: a warning (mine)\nand more\n",
+        "[package]\nname = \"shop\"\n",
+    ];
+    for text in others {
+        place.write("other", text);
+        for command in ["lint", "validate"] {
+            let ran = place.run(&[command, "a.yml", "--output", "other"]);
+            ran.expect(
+                2,
+                "",
+                &[
+                    "other is there and is no report of confq, so it stays as it is",
+                    "name a new file",
+                ],
+            );
+        }
+        assert_eq!(place.read("other"), text);
+    }
+    for flags in [["lint", "--repair"], ["validate", "--fix"]] {
+        let [command, flag] = flags;
+        let ran = place.run(&[command, flag, "--dry-run", "a.yml", "--output", "new"]);
+        ran.expect(2, "", &["--output writes a file and --dry-run writes nothing"]);
+    }
+    assert!(!place.all().contains_key("new"));
 }
