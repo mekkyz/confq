@@ -41,11 +41,11 @@ fn all_changes([base, ours, theirs]: [&str; 3], result: &str) -> Result<Vec<Chan
 }
 
 /// Compares each place of ours and of theirs before and after a step. `is_right` gets the tables of the base, of both sides and of the
-/// new text for each one that is another one now.
+/// new text, and the ones of the old text, for each one that is another one now.
 fn check_changed(
     [base, ours, theirs]: [&str; 3],
     new: [&str; 2],
-    is_right: impl Fn([&Tables; 4], Place) -> bool,
+    is_right: impl Fn([&Tables; 4], &Tables, Place) -> bool,
 ) -> Result<(), Doubt> {
     for (old, new) in [ours, theirs].into_iter().zip(new) {
         let read = |last| -> Result<[Text<'_>; 4], Doubt> {
@@ -69,7 +69,7 @@ fn check_changed(
             while let Some(around) = names.parent(with_lines).filter(|_| !n.lines.contains_key(&with_lines)) {
                 with_lines = around;
             }
-            if !is_same && !is_right([&b, &o, &t, &n], with_lines) {
+            if !is_same && !is_right([&b, &o, &t, &n], &old, with_lines) {
                 return Err(Doubt::new(format!("both sides changed {}", names.show(place))));
             }
         }
@@ -79,7 +79,7 @@ fn check_changed(
 
 /// `new` is ours and theirs with the changes of both in some of their lines.
 pub(crate) fn check_lines(texts: [&str; 3], new: [&str; 2]) -> Result<(), Doubt> {
-    check_changed(texts, new, |tables, place| {
+    check_changed(texts, new, |tables, _, place| {
         let lines = tables.map(|tables| tables.lines.get(&place).copied());
         let [Some(base), Some(ours), Some(theirs), Some(new)] = lines else {
             return false;
@@ -154,7 +154,7 @@ pub(crate) fn check_added(texts: [&str; 3], new: [&str; 2]) -> Result<(), Doubt>
 }
 
 /// True if the last text has the items of all three at this place.
-fn has_added(tables: [&Tables; 4], place: Place) -> bool {
+fn has_added(tables: [&Tables; 4], old: &Tables, place: Place) -> bool {
     let [
         Some((_, base)),
         Some((head, ours)),
@@ -174,9 +174,11 @@ fn has_added(tables: [&Tables; 4], place: Place) -> bool {
     });
     let counts = count_each([base.iter(), ours.iter(), theirs.iter(), new.iter()]);
     let is_right = |[base, ours, theirs, new]: &[usize; 4]| base <= ours && base <= theirs && new == ours.max(theirs);
+    // a comment above it can be another one, and stays on its side
+    let has_own_head = parts(old, place).is_some_and(|(head, _)| head == new_head);
     is_list
-        && head == other_head
-        && head == new_head
+        && head.last() == other_head.last()
+        && has_own_head
         && counts.values().all(is_right)
         && [&base, &ours, &theirs].into_iter().all(|items| is_inside(items))
         && !has_same_name(tables, place)
@@ -242,6 +244,11 @@ fn has_all(base: &Tables, side: &Tables, other: &Tables, place: Place) -> bool {
     // with another indentation, the same item has other lines
     let [old, own, more] =
         [old, own, more].map(|items| items.iter().map(|item| without_indentation(item)).collect::<Vec<_>>());
+    // a new text has no old one that says what is missing in it
+    let is_text = matches!(side.values.get(&place), Some(Value::Whole(Data::Text { .. })));
+    if is_text && !base.values.contains_key(&place) {
+        return false;
+    }
     let data = [base, side, other].map(|tables| items_of(tables, place).collect::<Vec<_>>());
     let [old_data, own_data, more_data] = &data;
     head == other_head && has_every([&old, &own, &more]) && has_every([old_data, own_data, more_data])
@@ -276,7 +283,7 @@ fn has_every<T: Hash + Eq>([old, own, more]: [&[T]; 3]) -> bool {
 }
 
 /// What both sides took out can only stay out if nothing new on one side could be it with another name or at another place.
-fn check_removed(tables: [&Tables; 3], names: &Names) -> Result<(), Doubt> {
+pub(super) fn check_removed(tables: [&Tables; 3], names: &Names) -> Result<(), Doubt> {
     let [b, o, t] = tables;
     let new = [o, t].map(|side| {
         let mut found: HashMap<&Data, HashSet<Place>> = HashMap::new();

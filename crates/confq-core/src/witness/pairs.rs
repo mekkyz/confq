@@ -1,6 +1,6 @@
 //! Which items of a list without names belong together, from the data alone.
 
-use super::data::{Data, ItemName, Known};
+use super::data::{Data, ItemName, Known, titles};
 use std::collections::{HashMap, HashSet};
 
 /// These say what an item is, the first one that it has. A step can get a name on one side, and another one can keep its name.
@@ -16,7 +16,10 @@ const FIELDS: [[&str; 10]; 2] = [
 /// Gives the items of the base, of both sides and of another text their names, in each list where they are clear.
 pub(super) fn pair(texts: [&mut Vec<Data>; 4]) {
     let count = texts[0].len();
-    if texts.iter().any(|documents| documents.len() != count) {
+    // documents that change places belong together by their titles
+    let is_other =
+        |documents: &&mut Vec<Data>| documents.len() != count || count > 1 && titles(documents) != titles(texts[0]);
+    if texts.iter().any(is_other) {
         return;
     }
     let [base, ours, theirs, other] = texts;
@@ -31,11 +34,13 @@ fn walk(data: [&mut Data; 4]) {
         let (Some(base), Some(ours), Some(theirs), Some(other)) = (base, ours, theirs, other) else {
             return;
         };
-        for (key, base) in base {
-            if let (Some(ours), Some(theirs), Some(other)) =
-                (ours.get_mut(key), theirs.get_mut(key), other.get_mut(key))
-            {
-                walk([base, ours, theirs, other]);
+        for (key, ours) in ours {
+            let (Some(theirs), Some(other)) = (theirs.get_mut(key), other.get_mut(key)) else {
+                continue;
+            };
+            match base.get_mut(key) {
+                Some(base) => walk([base, ours, theirs, other]),
+                None => walk_new([ours, theirs, other]),
             }
         }
         return;
@@ -69,10 +74,12 @@ fn walk(data: [&mut Data; 4]) {
         return;
     }
     let [base_names, our_names, their_names, other_names] = &names;
+    let places = [our_names, their_names, other_names].map(|names| {
+        let numbered = names.iter().enumerate();
+        numbered.map(|(place, name)| (name, place)).collect::<HashMap<_, _>>()
+    });
     for (name, item) in base_names.iter().zip(base.0) {
-        let same = |names: &[ItemName]| names.iter().position(|other| other == name);
-        let places = (same(our_names), same(their_names), same(other_names));
-        let (Some(one), Some(two), Some(three)) = places else {
+        let [Some(one), Some(two), Some(three)] = places.each_ref().map(|places| places.get(name).copied()) else {
             continue;
         };
         if let (Some(one), Some(two), Some(three)) =
@@ -83,6 +90,24 @@ fn walk(data: [&mut Data; 4]) {
     }
     for (known, names) in [base.1, ours.1, theirs.1, other.1].into_iter().zip(names) {
         *known = Known::Names(names);
+    }
+}
+
+/// The same for what both sides added. A list with other items on each side is one piece.
+fn walk_new(data: [&mut Data; 3]) {
+    let names = data.each_ref().map(|data| data.item_names());
+    if data.iter().all(|data| data.tag().is_none() && data.entries().is_some()) {
+        if let [Some(ours), Some(theirs), Some(other)] = data.map(Data::entries_mut) {
+            for (key, ours) in ours {
+                if let (Some(theirs), Some(other)) = (theirs.get_mut(key), other.get_mut(key)) {
+                    walk_new([ours, theirs, other]);
+                }
+            }
+        }
+    } else if names[0] != names[1] {
+        for (_, known) in data.into_iter().filter_map(Data::list_mut) {
+            *known = Known::Piece;
+        }
     }
 }
 

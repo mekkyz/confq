@@ -9288,3 +9288,31 @@ a: "x # z"
 -> theirs
 a: "w # y"
 -> like git: both sides changed a (line 1 of the base)
+=== both add the same script, one with a line more
+a: 1
+-> ours
+a: 1
+run: |
+  make
+-> theirs
+a: 1
+run: |
+  make
+  make test
+-> like git: both sides added the key run, so it would be there twice
+=== both add the same list, one with an item more
+a: 1
+-> ours
+a: 1
+l:
+  - x
+-> theirs
+a: 1
+l:
+  - x
+  - y
+-> merged
+a: 1
+l:
+  - x
+  - y

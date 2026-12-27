@@ -2,12 +2,14 @@
 
 use super::data::{Data, Key};
 use super::pairs::are_same_items;
+use super::proof::check_new_places;
 use super::read::{Content, LineKind, Shape};
-use super::tables::Text;
+use super::settled::check_removed;
+use super::tables::{Names, Tables, Text};
 use super::{Change, Doubt, Side, each, rule};
 use crate::address::Address;
 use crate::path::{Step, Typed};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Proves that the result has the data of both sides, and returns their changes. Either everything is in brackets without any comments,
 /// or one side only changed the layout. Otherwise nobody can say what a comment or a neighbour means for a change of the other side.
@@ -34,6 +36,15 @@ pub(crate) fn prove_layout(base: &str, ours: &str, theirs: &str, result: &str) -
         |side: &&Text| side.documents == b.documents && comments(side) == comments(b) && keys(side) == keys(b);
     if !texts.iter().all(is_in_brackets) && !sides.iter().any(has_old_data) {
         return Err(Doubt::new("both sides changed more than the layout"));
+    }
+    // an entry that goes can have a new name or a new place
+    let mut names = Names::default();
+    let [b, o, t, _] = texts.each_ref();
+    let mut tables = |text| Tables::of(text, false, true, &mut names);
+    let [b, o, t] = [tables(b)?, tables(o)?, tables(t)?];
+    check_removed([&b, &o, &t], &names)?;
+    for sides in [[&b, &o, &t], [&b, &t, &o]] {
+        check_new_places(sides, &names, false)?;
     }
     prove(texts.each_ref())
 }
@@ -161,15 +172,18 @@ fn walk(data: [Option<&Data>; 4], path: &mut Vec<Typed>, changes: &mut Vec<Chang
     let [old_items, our_items, their_items, _] = items;
     let has_places = !old_items.is_empty() && items.iter().all(|items| items.len() == old_items.len());
     // the same new item at two places would be there twice
-    let new_in = |items: &'_ [Data]| -> Vec<(usize, Data)> {
-        let items = items.iter().enumerate();
-        let new = items.filter(|(_, item)| !old_items.contains(item));
-        new.map(|(place, item)| (place, item.clone())).collect()
-    };
     let is_there_twice = || {
-        let (ours, theirs) = (new_in(our_items), new_in(their_items));
-        ours.iter()
-            .any(|(place, item)| theirs.iter().any(|(other, same)| item == same && place != other))
+        let known: HashSet<_> = old_items.iter().collect();
+        let mut places: HashMap<&Data, [Vec<usize>; 2]> = HashMap::new();
+        for (side, items) in [our_items, their_items].into_iter().enumerate() {
+            for (place, item) in items.iter().enumerate().filter(|(_, item)| !known.contains(item)) {
+                let own = places.entry(item).or_default().get_mut(side);
+                own.into_iter().for_each(|own| own.push(place));
+            }
+        }
+        places
+            .values()
+            .any(|[ours, theirs]| !ours.is_empty() && !theirs.is_empty() && ours != theirs)
     };
     // what both sides changed has to be the same item still
     let groups = old_items.iter().zip(our_items).zip(their_items);
@@ -204,11 +218,14 @@ fn walk(data: [Option<&Data>; 4], path: &mut Vec<Typed>, changes: &mut Vec<Chang
 
 /// True if no changed item is one that the base has at another place.
 fn has_same_places(base: &[Data], side: &[Data]) -> bool {
-    let mut pairs = base.iter().zip(side).filter(|(old, new)| old != new);
-    pairs.all(|(old, new)| {
-        let is_about = |one: &Data, two: &Data| are_same_items(&[[one, two]]);
-        let is_single = base.iter().filter(|other| is_about(old, other)).count() == 1;
-        let is_new = !base.iter().any(|other| other == new || is_about(other, new)) && !side.contains(old);
-        is_about(old, new) && is_single || is_new
-    })
+    // more changed items than this are not compared
+    const MOST: usize = 100;
+    let pairs: Vec<_> = base.iter().zip(side).filter(|(old, new)| old != new).collect();
+    pairs.len() <= MOST
+        && pairs.into_iter().all(|(old, new)| {
+            let is_about = |one: &Data, two: &Data| are_same_items(&[[one, two]]);
+            let is_single = base.iter().filter(|other| is_about(old, other)).count() == 1;
+            let is_new = !base.iter().any(|other| other == new || is_about(other, new)) && !side.contains(old);
+            is_about(old, new) && is_single || is_new
+        })
 }
