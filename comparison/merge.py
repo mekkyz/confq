@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Merges real files with git alone, confq and Mergiraf and counts the changes that are lost. Needs the same as compare.py, git 2.44 or newer, and
-cargo, which builds Mergiraf once.
+"""Merges real files with git alone, confq, Mergiraf and stury and counts the changes that are lost. Needs the same as compare.py, git 2.44 or
+newer, and cargo, which builds Mergiraf once.
 
 merge.py                      all merges, about 20 minutes
 merge.py --write-page FILE    puts the numbers of a results.json into docs/merge.md
 merge.py --with confq=PATH    measures another program under this name, such as one before its release, never for the page
+merge.py --find FOLDER .toml  the lines for merges.json: the merges in a clone where git has a conflict in a file with this ending
 """
 
 import argparse
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 import compare
 from compare import yaml
@@ -31,7 +33,9 @@ from compare import yaml
 PAGE = compare.HERE.parent / "docs/merge.md"
 OUTPUT = compare.OUTPUT / "merges"
 LIST = json.loads((compare.HERE / "merges.json").read_text())
-TOOLS = ("git", "confq", "mergiraf")
+TOOLS = ("git", "confq", "mergiraf", "stury")
+SHOWN = {"git": "git alone", "confq": "confq", "mergiraf": "Mergiraf", "stury": "stury"}
+LANGUAGES = {"yaml": "YAML", "json": "JSON", "toml": "TOML"}
 SIDES = ("base", "ours", "theirs")
 VERSIONS = (*SIDES, "result")
 MOST_NODES, MOST_ITEMS = 300_000, 40
@@ -50,9 +54,21 @@ class NotJudged(Exception):
     pass
 
 
-def nodes_of(text, is_json):
+def nodes_of_toml(value):
+    if isinstance(value, dict):
+        return "map", tuple((("str", key), nodes_of_toml(below)) for key, below in value.items())
+    if isinstance(value, list):
+        return "list", tuple(nodes_of_toml(item) for item in value)
+    return type(value).__name__, str(value)
+
+
+def nodes_of(text, language):
     """The documents of a file, and True if a key is there twice."""
+    if language == "toml":
+        # a key that is there twice cannot be read
+        return [nodes_of_toml(tomllib.loads(text))], False
     known, is_double = set(), False
+    is_json = language == "json"
     names = iter(()) if is_json else (event.anchor for event in yaml.parse(text, Loader=yaml.CSafeLoader) if isinstance(event, yaml.AliasEvent))
 
     def node(found):
@@ -357,8 +373,13 @@ def join(base, ours, theirs):
 # ---- the judgement ----
 
 
-def comments_of(text, is_json):
-    if is_json:
+TOML_PART = re.compile(r'"""(?:\\.|[^\\])*?"""+|\'\'\'.*?\'\'\'+|"(?:\\.|[^"\\\n])*"|\'[^\'\n]*\'|(#[^\n]*)|.', re.DOTALL)
+
+
+def comments_of(text, language):
+    if language == "toml":
+        return [match[1].rstrip() for match in TOML_PART.finditer(text) if match[1]]
+    if language == "json":
         return [content for kind, content, _ in compare.json_parts(text) if kind == "comment"]
     found, position = [], 0
     for token in yaml.scan(text, Loader=yaml.CSafeLoader):
@@ -367,26 +388,29 @@ def comments_of(text, is_json):
     return [comment.rstrip() for comment in found + compare.COMMENT.findall(text, position)]
 
 
-def below_blank_lines(text, _is_json):
+def below_blank_lines(text, _language):
     lines = [line.strip() for line in text.split("\n")]
     return [line for before, line in zip(lines, lines[1:]) if line and not before]
 
 
-def is_something_lost(look, texts, is_json):
+def is_something_lost(look, texts, language):
     counts = collections.defaultdict(collections.Counter)
     for version, text in texts.items():
-        for what in look(text, is_json):
+        for what in look(text, language):
             counts[what][version] += 1
-    return bool(differences(counts)[0])
+    # each side can take out another one of two equal comments
+    both = [what for what, count in counts.items() if count["base"] > max(count["ours"], count["theirs"])]
+    lost = set(differences(counts)[0]) - {what for what in both if counts[what]["result"] >= sum(counts[what][side] for side in SIDES[1:]) - counts[what]["base"]}
+    return bool(lost)
 
 
-def judge(base, ours, theirs, result, is_json):
+def judge(base, ours, theirs, result, language):
     """right, wrong or not judged, with a reason."""
     texts, nodes, is_double = {}, {}, {}
     for version, content in zip(VERSIONS, (base, ours, theirs, result)):
         try:
             texts[version] = content.decode("utf-8-sig").replace("\r\n", "\n")
-            nodes[version], is_double[version] = nodes_of(texts[version], is_json) if texts[version].strip() else ([], False)
+            nodes[version], is_double[version] = nodes_of(texts[version], language) if texts[version].strip() else ([], False)
         except (yaml.YAMLError, UnicodeDecodeError, ValueError):
             if version == "result":
                 return {"verdict": "wrong", "reason": "cannot be read"}
@@ -406,8 +430,8 @@ def judge(base, ours, theirs, result, is_json):
         "lost": sorted({place for place, _ in lost}),
         "extra": sorted({place for place, _ in extra}),
         "order": orders,
-        "comments": is_something_lost(comments_of, texts, is_json),
-        "blank lines": is_something_lost(below_blank_lines, texts, is_json),
+        "comments": is_something_lost(comments_of, texts, language),
+        "blank lines": is_something_lost(below_blank_lines, texts, language),
     }
     if is_double["result"] and not was_double:
         return found | {"verdict": "wrong", "reason": "a key is there twice"}
@@ -467,16 +491,27 @@ def install(own):
         programs["mergiraf"] = folder / "bin/mergiraf"
         if not programs["mergiraf"].exists():
             subprocess.run(["cargo", "install", "mergiraf", "--version", version, "--locked", "--root", folder], check=True)
+    if "stury" not in own:
+        compare.TOOLS["stury"] = LIST["tools"]["stury"]
+        # the package for Python has the whole program in it
+        found = [file for file in compare.unpack("stury").rglob("stury") if file.is_file()]
+        if len(found) != 1:
+            sys.exit(f"the package of stury has {len(found)} files with the name stury")
+        programs["stury"] = found[0]
+        programs["stury"].chmod(0o755)
     return programs
 
 
 def commands(programs, name):
-    """As git calls them for a file with a conflict, and the file with the result."""
+    """As git calls them for a file with a conflict, and the file with the result, None for the standard output."""
     labels = ["base", "ours", "theirs"]
+    ending = pathlib.PurePath(name).suffix
     return {
         "git": ([programs["git"], "merge-file", "--diff-algorithm=histogram", "-L", "ours", "-L", "base", "-L", "theirs", "ours", "base", "theirs"], "ours"),
         "confq": ([programs["confq"], "merge", "-o", "new", "--git", *labels, "7", name, *labels], "new"),
         "mergiraf": ([programs["mergiraf"], "merge", "--git", *labels, "-s", "base", "-x", "ours", "-y", "theirs", "-p", name, "-l", "7"], "ours"),
+        # it knows the format by the ending
+        "stury": ([programs["stury"], "merge", *(f"{side}{ending}" for side in SIDES)], None),
     }
 
 
@@ -487,7 +522,8 @@ def run(merge, programs, home):
     for tool, (command, output) in commands(programs, path).items():
         with tempfile.TemporaryDirectory(dir=home) as folder:
             for side in SIDES:
-                (pathlib.Path(folder) / side).write_bytes(merge[side])
+                for name in (side, side + pathlib.PurePath(path).suffix):
+                    (pathlib.Path(folder) / name).write_bytes(merge[side])
             start = time.perf_counter()
             try:
                 done = subprocess.run(command, cwd=folder, env=environment, capture_output=True, timeout=SECONDS)
@@ -495,9 +531,10 @@ def run(merge, programs, home):
                 yield {"tool": tool, "state": "too slow", "seconds": SECONDS}, None
                 continue
             seconds = time.perf_counter() - start
-            place = pathlib.Path(folder) / output
-            result = place.read_bytes() if place.exists() else b""
-        state = "solved" if done.returncode == 0 else "conflict" if done.returncode < 128 and result else "failed"
+            place = pathlib.Path(folder) / (output or "none")
+            result = done.stdout if output is None else place.read_bytes() if place.exists() else b""
+        has_marks = b"<<<<<<<" in result
+        state = "solved" if done.returncode == 0 and not (output is None and has_marks) else "conflict" if done.returncode < 128 and result else "failed"
         yield {"tool": tool, "state": state, "seconds": round(seconds, 4)}, result
 
 
@@ -507,7 +544,7 @@ def examine(job):
     signal.signal(signal.SIGALRM, stop)
     signal.alarm(SECONDS)
     try:
-        found = judge(*(merge[side] for side in SIDES), result, is_json(merge["file"]))
+        found = judge(*(merge[side] for side in SIDES), result, language_of(merge["file"]))
     except TimeoutError:
         found = {"verdict": "not judged", "reason": "too large"}
     finally:
@@ -519,8 +556,8 @@ def stop(*_):
     raise TimeoutError
 
 
-def is_json(name):
-    return not name.endswith((".yml", ".yaml"))
+def language_of(name):
+    return "yaml" if name.endswith((".yml", ".yaml")) else "toml" if name.endswith(".toml") else "json"
 
 
 def is_lock_file(name):
@@ -543,12 +580,13 @@ def results_table(rows, kind):
     lines = [
         line("Solved, nothing is lost", lambda row: row.get("verdict") == "right"),
         line("Solved, but a change is lost, or something is there that nobody wrote", is_wrong),
+        line("Solved, but a comment is lost", lambda row: bool(row.get("comments"))),
         line("Solved, the script cannot tell", lambda row: row.get("verdict") == "not judged"),
         line("The conflict is left", lambda row: row["state"] != "solved"),
         times("Time for one file, the middle one", statistics.median),
         times("The longest time", max),
     ]
-    return compare.table([f"{len(of['git'])} {kind} files with a conflict", "git alone", "confq", "Mergiraf"], lines)
+    return compare.table([f"{len(of['git'])} {kind} files with a conflict", *(SHOWN[tool] for tool in TOOLS)], lines)
 
 
 def is_wrong(row):
@@ -557,13 +595,43 @@ def is_wrong(row):
 
 def blocks(results):
     about = results["run"]
-    in_json = [row for row in results["rows"] if is_json(row["file"])]
-    locks = [row for row in in_json if is_lock_file(row["file"])]
+    rows = {language: [row for row in results["rows"] if language_of(row["file"]) == language] for language in LANGUAGES}
+    locks = [row for row in rows["json"] if is_lock_file(row["file"])]
     versions = ", ".join(about["versions"].values())
     text = f"{about['date']}, {about['machine']}: {versions}. {len(locks) // len(TOOLS)} of the JSON files are lock files such as "
-    text += f"`package-lock.json`, which confq always leaves to git. {sum(map(is_wrong, locks))} of the {sum(map(is_wrong, in_json))} wrong JSON files are among them.\n"
-    in_yaml = [row for row in results["rows"] if not is_json(row["file"])]
-    return {"yaml": results_table(in_yaml, "YAML"), "json": results_table(in_json, "JSON"), "about": text}
+    text += f"`package-lock.json`, which confq always leaves to git. {sum(map(is_wrong, locks))} of the {sum(map(is_wrong, rows['json']))} wrong JSON files are among them.\n"
+    return {language: results_table(some, LANGUAGES[language]) for language, some in rows.items() if some} | {"about": text}
+
+
+# ---- the list ----
+
+
+def find(folder, ending):
+    """The merges in a clone where both sides changed a file with this ending and git alone has a conflict, as in merges.json."""
+
+    def git(*arguments, **more):
+        return subprocess.run(["git", "-C", folder, *arguments], capture_output=True, **more)
+
+    def blob(commit, path):
+        found = git("rev-parse", "--verify", "-q", f"{commit}:{path}")
+        return found.stdout.decode().strip() if found.returncode == 0 else ""
+
+    for line in git("log", "--all", "--merges", "--min-parents=2", "--max-parents=2", "--format=%H %P", check=True).stdout.decode().splitlines():
+        commit, ours, theirs = line.split()
+        base = git("merge-base", ours, theirs).stdout.decode().strip()
+        if not base:
+            continue
+        changed = [set(git("diff", "--name-only", "-z", base, side).stdout.decode().split("\0")) for side in (ours, theirs)]
+        for path in sorted(path for path in changed[0] & changed[1] if path.endswith(ending)):
+            blobs = dict(zip(SIDES, (blob(one, path) for one in (base, ours, theirs))))
+            if not blobs["ours"] or not blobs["theirs"] or len(set(blobs.values())) < 3:
+                continue
+            with tempfile.TemporaryDirectory() as place:
+                for side, name in blobs.items():
+                    (pathlib.Path(place) / side).write_bytes(git("cat-file", "blob", name, check=True).stdout if name else b"")
+                alone = subprocess.run(["git", "merge-file", "-p", "ours", "base", "theirs"], cwd=place, capture_output=True)
+            if 0 < alone.returncode < 128:
+                yield {"path": path, "commit": commit} | blobs
 
 
 def write_page(results, page=PAGE):
@@ -577,7 +645,10 @@ def main():
     options.add_argument("--write-page", metavar="FILE", type=pathlib.Path)
     options.add_argument("--with", action="append", default=[], metavar="NAME=PATH", dest="own")
     options.add_argument("--processes", type=int, default=min(4, os.cpu_count() or 1))
+    options.add_argument("--find", nargs=2, metavar=("FOLDER", "ENDING"))
     options = options.parse_args()
+    if options.find:
+        return print(",\n".join(f"      {json.dumps(merge)}" for merge in find(*options.find)))
     if options.write_page:
         return write_page(json.loads(options.write_page.read_text()))
     own = {name: pathlib.Path(path).resolve() for name, _, path in (word.partition("=") for word in options.own)}
