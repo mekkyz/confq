@@ -178,8 +178,8 @@ fn can_bring_key(change: &Change) -> bool {
     match &change.action {
         Action::Add(value) => !is_later_item() || can_have_keys(value),
         Action::Replace(value) => can_have_keys(value),
-        Action::Rename(_) | Action::Move(_) => true,
-        Action::Delete | Action::Sort => false,
+        Action::Rename(_) | Action::Move(_) | Action::SwitchOn => true,
+        Action::Delete | Action::Sort | Action::Comment | Action::SwitchOff => false,
     }
 }
 
@@ -241,7 +241,7 @@ impl Written {
         let mut names = HashMap::new();
         for (change, place) in changes.iter().zip(places_after(&changes)) {
             match &change.action {
-                Action::Add(_) => written.added.extend(place),
+                Action::Add(_) | Action::SwitchOn => written.added.extend(place),
                 Action::Replace(_) => written.replaced.extend(place),
                 Action::Move(to) => {
                     written.moved.insert(words_of(to));
@@ -249,8 +249,8 @@ impl Written {
                 Action::Rename(name) => {
                     names.insert(words_of(&change.path), name);
                 }
-                Action::Delete => written.removed.push(words_of(&change.path)),
-                Action::Sort => {}
+                Action::Delete | Action::SwitchOff => written.removed.push(words_of(&change.path)),
+                Action::Sort | Action::Comment => {}
             }
         }
         // a renamed key can be inside of another one

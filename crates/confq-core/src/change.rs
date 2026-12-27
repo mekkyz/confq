@@ -21,6 +21,12 @@ pub enum Action {
     Sort,
     /// The entry is at this path now, with its value and its comments.
     Move(Path),
+    /// Its comment changes, and the data stays.
+    Comment,
+    /// It is a comment now, with everything in it.
+    SwitchOff,
+    /// It was a comment before.
+    SwitchOn,
 }
 
 /// One change to the data.

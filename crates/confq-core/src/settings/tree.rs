@@ -432,6 +432,18 @@ impl Tree<'_> {
         Some(path.into_iter().map(Step::Key).collect())
     }
 
+    /// Where programs do not agree on a value, each with the start of its line. Empty for all other files.
+    pub(crate) fn doubts_of_settings(&self) -> Vec<(u32, &'static str)> {
+        let entries = self
+            .reading_of_settings()
+            .map(|reading| reading.entries)
+            .unwrap_or_default();
+        let doubts = entries
+            .iter()
+            .filter_map(|entry| Some((entry.key_span.start, entry.doubt?)));
+        doubts.collect()
+    }
+
     fn reading_of_settings(&self) -> Option<Reading<'_>> {
         self.settings()?.read(self.text).ok()
     }

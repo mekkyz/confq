@@ -196,6 +196,14 @@ impl Address {
         Address([self.0.as_slice(), &[Typed::Step(Step::NewItem)]].concat())
     }
 
+    /// The address around the last step, and this step. `None` for a step such as `[*]` or `[name=web]`.
+    pub fn split_last(&self) -> Option<(Address, Step)> {
+        match self.0.split_last() {
+            Some((Typed::Step(step), around)) => Some((Address(around.to_vec()), step.clone())),
+            _ => None,
+        }
+    }
+
     /// Every entry of the map or the list at this address.
     pub fn with_every_entry(&self) -> Address {
         Address([self.0.as_slice(), &[Typed::Every]].concat())

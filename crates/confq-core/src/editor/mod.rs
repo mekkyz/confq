@@ -248,6 +248,11 @@ impl<'t> Editor<'t> {
         change: impl FnOnce(&Places) -> InDocument<Done>,
     ) -> InDocument<&mut Self> {
         self.refuse_other_languages().map_err(|problem| (0, problem))?;
+        self.step_in_any_language(change).map(|()| self)
+    }
+
+    /// For a change that knows all languages.
+    pub(crate) fn step_in_any_language(&mut self, change: impl FnOnce(&Places) -> InDocument<Done>) -> InDocument<()> {
         let tree = self.tree();
         let done = change(&Places::new(&tree).with_moves(&self.moves));
         let mut done = done.map_err(|(document, problem)| (document, self.moves.true_problem(problem)))?;
@@ -255,7 +260,7 @@ impl<'t> Editor<'t> {
         self.changes.extend(done.changes);
         self.notes.extend(done.notes);
         self.sets = None;
-        Ok(self)
+        Ok(())
     }
 
     pub(crate) fn quoted_keys(&self) -> QuotedKeys {
