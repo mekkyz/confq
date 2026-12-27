@@ -423,6 +423,7 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
 - `set --tag` and `paths --depth` work as for YAML, and so does `--format json`. `get` and `paths` give the data in JSON then. A date is a
   text there, and so are `inf` and `nan`.
 - [In your editor](editors.md#what-you-see), `confq lsp` shows the findings of `lint` and renames keys, if you turn it on for TOML.
+- [`validate`](commands/confq-validate.md#toml-and-other-formats) compares `Cargo.toml` and `pyproject.toml` with the keys that Cargo, Ruff, uv and others know.
 - `lint` finds mistakes, versions that lose their last zero, such as `rust-version = 1.80`, very long numbers and invisible characters.
 
 Before a file is written, the new text is read twice, by confq and by
@@ -430,7 +431,7 @@ Before a file is written, the new text is read twice, by confq and by
 
 ## What does not work yet
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know TOML, and `lsp` in part. All other commands, such as
+- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `validate`, `diff` and `log` know TOML, and `lsp` in part. All other commands, such as
   `split` and `edit`, and the interactive view say so and change nothing. But `combine` takes the whole file as a text, and `merge` with
   three files joins its lines as git does, and says that it could not check them.
 - Standard input (`-`) has no name, so say what it is with [`--language toml`](formats.md#standard-input). Without it, it is read as YAML,

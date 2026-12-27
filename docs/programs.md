@@ -359,7 +359,9 @@ $ confq lint compose.yml --format json 2> /dev/null
 ]
 ```
 
-`validate` has the same fields. These need an explanation:
+`validate` has the same fields, and `not_compared` counts what was left out in all files together: `objects` and `files` without a schema,
+and `schema_parts` that a `$ref` leads to and that are not there. An empty list has no place for it, so use `--strict` to get the exit code
+1 then. These need an explanation:
 
 | Field | What it is |
 |---|---|

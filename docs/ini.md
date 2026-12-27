@@ -251,7 +251,7 @@ error: app.ini: programs do not agree how the new value of server.port is writte
 
 ## What does not work
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know INI. All other commands say so and change nothing, but
+- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `validate`, `diff` and `log` know INI. All other commands say so and change nothing, but
   `combine` takes the whole file as a text, and `merge` with three files joins its lines as git does.
 - `diff` and `log` compare a name that is there twice line by line. If a key and a section have the same name, `log` calls
   the key `home (key number 1)`.
