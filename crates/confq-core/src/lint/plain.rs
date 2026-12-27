@@ -1,7 +1,7 @@
 //! Unquoted words that are read as something else.
 
 use super::{Rule, shorten};
-use crate::reader::{Form, Meaning, Reading, number_in_ruby};
+use crate::reader::{Calendar, Form, Meaning, Reading, calendar, number_in_ruby};
 
 /// `key` is the closest key above the word.
 pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> Option<(Rule, String, String)> {
@@ -53,6 +53,26 @@ pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> O
                 format!("{in_quotes} if it is a version or a name."),
             ))
         }
+        Form::Date if calendar(word) != Some(Calendar::Everywhere) => {
+            let message = format!("There is no date {shown}, so PyYAML stops here, and others read a text.");
+            Some((
+                Rule::RefusedValue,
+                message,
+                format!("Correct it, or write \"{shown}\" in quotes if it is a text."),
+            ))
+        }
+        // as a key, PyYAML reads it as text
+        Form::Default if !is_key => {
+            let message = "PyYAML stops at = without quotes, others read it as text.".into();
+            Some((Rule::RefusedValue, message, format!("{in_quotes}.")))
+        }
+        Form::SignedPoint => {
+            let message = "PyYAML reads this as text because of its sign, others read a number.".into();
+            let fix = format!(
+                "{own_in_quotes} if it is a text, or with a zero in front of the point, such as -0.5, if it is a number."
+            );
+            Some((Rule::NumberOrText, message, fix))
+        }
         Form::Integer => {
             rounded(reading.yaml12)?;
             let message = "JavaScript and other programs that round large numbers read another number here.";
@@ -94,6 +114,7 @@ pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> O
 pub(super) fn has_only_quotes(rule: Rule, reading: &Reading) -> bool {
     match rule {
         Rule::LostZero | Rule::Base60 | Rule::RoundedNumber => true,
+        Rule::RefusedValue => reading.form == Form::Default,
         Rule::NumberOrText => match as_number(reading).1 {
             Meaning::Float(number) => reading.form == Form::Exponent && number.is_infinite(),
             meaning => !matches!(meaning, Meaning::Integer(Some(_))),

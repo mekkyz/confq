@@ -49,6 +49,15 @@ fn block_column(tree: &Tree, id: NodeId) -> Option<usize> {
     Some(tree.node(block).indent as usize)
 }
 
+impl Tree<'_> {
+    /// True for a word of YAML with a tab in it, also in front of its next line. PyYAML stops there, libyaml does not.
+    pub(crate) fn has_tab_in_word(&self, id: NodeId) -> bool {
+        let node = self.node(id);
+        let is_yaml = !self.is_json() && self.dialect().is_none() && !self.is_settings();
+        is_yaml && node.style == Style::Plain && !node.has_action && self.raw(node.span).contains('\t')
+    }
+}
+
 impl Places<'_> {
     /// Writes spaces for the tabs in front of the lines of a new value. They have no meaning in brackets.
     pub(crate) fn without_tabs<'v>(&self, brackets: NodeId, value: &'v str) -> Cow<'v, str> {

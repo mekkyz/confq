@@ -330,9 +330,12 @@ fn for_value(tree: &Tree, finding: &Finding) -> Vec<Offer> {
     }
     let offers = match finding.rule {
         Rule::BooleanWord => vec![in_quotes(tree, finding), as_switch(tree, finding)],
-        Rule::LostZero | Rule::LeadingZero | Rule::Base60 | Rule::NumberOrText | Rule::RoundedNumber => {
-            vec![in_quotes(tree, finding)]
-        }
+        Rule::LostZero
+        | Rule::LeadingZero
+        | Rule::Base60
+        | Rule::NumberOrText
+        | Rule::RoundedNumber
+        | Rule::RefusedValue => vec![in_quotes(tree, finding)],
         Rule::TemplateBraces => vec![braces_in_quotes(tree, finding)],
         Rule::LostColor => vec![color_in_quotes(tree, finding)],
         Rule::UnknownAlias => vec![star_in_quotes(tree, finding)],

@@ -50,6 +50,51 @@ fn each_group_of_programs_says_what_it_reads() {
             ],
         ),
         (
+            "-.5",
+            vec![
+                "some programs with YAML 1.1: the text \"-.5\"",
+                "all others: the number -0.5",
+            ],
+        ),
+        (".5", vec!["every program: the number 0.5"]),
+        (
+            "=",
+            vec![
+                "some programs with YAML 1.1: an error, because = is a special mark there",
+                "all others: the text \"=\"",
+            ],
+        ),
+        (
+            "2026-13-01",
+            vec![
+                "PyYAML and Ansible: an error, because there is no such date",
+                "Ruby: the text \"2026-13-01\"",
+                "YAML 1.2 (npm yaml): the text \"2026-13-01\"",
+            ],
+        ),
+        (
+            "2026-01-01 23:59:60",
+            vec![
+                "PyYAML and Ansible: an error, because there is no such date",
+                "Ruby: a date",
+                "YAML 1.2 (npm yaml): the text \"2026-01-01 23:59:60\"",
+            ],
+        ),
+        (
+            "x\ty",
+            vec![
+                "PyYAML without libyaml: an error, because it takes no tab outside of quotes",
+                "all others: the text \"x\\ty\"",
+            ],
+        ),
+        (
+            "&loc: x",
+            vec![
+                "YAML 1.1 (PyYAML, Ansible, Ruby): an error or another value, because the name of an anchor has no colon there",
+                "YAML 1.2 (npm yaml): the text \"x\"",
+            ],
+        ),
+        (
             "2001-12-14",
             vec![
                 "YAML 1.1 (PyYAML, Ansible, Ruby): a date",

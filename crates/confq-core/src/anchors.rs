@@ -3,7 +3,7 @@
 use crate::parser::MOST_REMARKS;
 use crate::path::Path;
 use crate::problem::{Problem, Result};
-use crate::text::{Span, shown_alias};
+use crate::text::{Span, excerpt, shown_alias};
 use crate::tree::{Kind, NodeId, Tree, Visit};
 use std::collections::HashMap;
 
@@ -199,6 +199,16 @@ impl<'text> Tree<'text> {
     pub(crate) fn anchor_names(&self) -> impl Iterator<Item = &'text str> + '_ {
         let nodes = self.roots().flat_map(|root| self.below(root));
         nodes.filter_map(|id| self.anchor(id))
+    }
+
+    /// The first letter in the name of an anchor that only YAML 1.2 allows there, in words for a message.
+    pub(crate) fn odd_letter_in_anchor(&self, id: NodeId) -> Option<String> {
+        let is_odd = |letter: &char| !letter.is_ascii_alphanumeric() && !matches!(letter, '-' | '_');
+        self.anchor(id)?.chars().find(is_odd).map(|letter| match letter {
+            ':' => "colon".into(),
+            '.' => "point".into(),
+            letter => excerpt(&letter.to_string()),
+        })
     }
 
     /// The anchor name of a node, without the `&`.

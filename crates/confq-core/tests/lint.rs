@@ -204,6 +204,43 @@ fn what_is_fine_gives_no_alarm() {
     }
 }
 
+/// Tried with PyYAML 6.0.3, Psych 5.1.2 and yaml 2.9.1 of npm.
+#[test]
+fn what_only_some_programs_can_read_is_found() {
+    expect(&[
+        ("- &loc:\n", &["1:3 refused-value"]),
+        ("- &loc: a\n", &["1:3 refused-value"]),
+        ("a: &loc: b\nb: *loc:\n", &["1:4 refused-value"]),
+        ("&a: b: 1\n", &["1:1 refused-value"]),
+        ("a: &a.b\n  c: 1\n", &["1:4 refused-value"]),
+        ("- &ä b\n- &b/c d\n", &["1:3 refused-value", "2:3 refused-value"]),
+        ("- &a-b_C1 c\n- *a-b_C1\n", &[]),
+        ("a: x\ty\n", &["1:4 refused-value"]),
+        ("a\tb: 1\n", &["1:1 refused-value"]),
+        ("a: x\n  \ty\n", &["1:4 refused-value"]),
+        ("- [a\tb]\n", &["1:4 refused-value"]),
+        ("a: \"x\ty\"\nb: 'x\ty'\nc: |\n  x\ty\nd: e # x\ty\n", &[]),
+        ("a: =\nb: [=]\n", &["1:4 refused-value", "2:5 refused-value"]),
+        ("=: a\nb: \"=\"\nc: ==\nd: !!str =\n", &[]),
+        ("a: 2026-13-01\n", &["1:4 refused-value"]),
+        ("2026-02-30: a\n", &["1:1 refused-value"]),
+        ("a: 2026-01-01 25:00:00\n", &["1:4 refused-value"]),
+        (
+            "a: 2026-02-28\nb: 2024-02-29\nc: 2026-01-01T10:00:00Z\nd: \"2026-13-01\"\n",
+            &[],
+        ),
+        ("a: -.5\nb: +.5\n", &["1:4 number-or-text", "2:4 number-or-text"]),
+        ("a: .5\nb: -0.5\nc: \"-.5\"\n", &[]),
+    ]);
+    let found = findings("a: &loc: b\n");
+    assert_eq!(
+        found[0].message,
+        "Programs with YAML 1.1 allow no colon in &loc:, so they stop here or read other data."
+    );
+    let in_json = lint_as(b"{\"a\": \"2026-13-01\", \"b\": [\t1\t]}", Json::Plain, &[]).unwrap();
+    assert!(in_json.findings.is_empty());
+}
+
 #[test]
 fn hidden_characters_are_found_where_they_do_harm() {
     expect(&[
@@ -1152,6 +1189,7 @@ fn every_rule_has_a_name_and_finds_something() {
     rules.extend(findings("a: {{ b }}\n").iter().map(|finding| finding.rule));
     let in_json = lint_as(b"[1,] // c", Json::Plain, &[]).unwrap().findings;
     rules.extend(in_json.iter().map(|finding| finding.rule));
+    rules.extend(findings("a: =\n").iter().map(|finding| finding.rule));
     rules.extend(findings("- a\n  - b\n").iter().map(|finding| finding.rule));
     for rule in Rule::ALL {
         assert!(rules.contains(&rule), "{rule} was not found");
@@ -1350,8 +1388,8 @@ fn an_item_in_the_text_of_the_one_above_is_found() {
         ("- a\n   -", &["2:4 list-in-text"]),
         ("- a\n   - # c\n", &["2:4 list-in-text"]),
         ("- a\n   -\n  b\n", &["2:4 list-in-text"]),
-        ("- a\n   -\tb\n", &["2:4 list-in-text"]),
-        ("- a\n \t- b\n", &["2:3 list-in-text"]),
+        ("- a\n   -\tb\n", &["1:3 refused-value", "2:4 list-in-text"]),
+        ("- a\n \t- b\n", &["1:3 refused-value", "2:3 list-in-text"]),
         ("- a\r\n   -\r\n  b\r\n", &["2:4 list-in-text"]),
         ("- !!str a\n   - b\n", &["2:4 list-in-text"]),
         ("- &x a\n   - b\n", &["2:4 list-in-text"]),

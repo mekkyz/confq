@@ -4,7 +4,7 @@ use crate::find::{Found, plural};
 use crate::lint::{Rule, show_float, trap_in_word};
 use crate::path::{Path, Step};
 use crate::problem::Result;
-use crate::reader::{Meaning, Reading, number_in_ruby};
+use crate::reader::{Calendar, Meaning, Reading, calendar, number_in_ruby};
 use crate::text::{Lines, Place, Span, excerpt, visible};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::collections::{HashMap, HashSet};
@@ -75,6 +75,8 @@ const EVERY_PROGRAM: &str = "every program";
 const YAML_11: &str = "YAML 1.1 (PyYAML, Ansible, Ruby)";
 const YAML_11_WITHOUT_RUBY: &str = "YAML 1.1 (PyYAML, Ansible)";
 const RUBY: &str = "Ruby";
+const PYYAML: &str = "PyYAML and Ansible";
+const PYYAML_ALONE: &str = "PyYAML without libyaml";
 const YAML_12: &str = "YAML 1.2 (npm yaml)";
 const SOME_YAML_11: &str = "some programs with YAML 1.1";
 const OTHERS: &str = "all others";
@@ -329,11 +331,36 @@ fn reads(meaning: Meaning, text: &str) -> String {
         Meaning::Float(number) => format!("the number {}", show_float(number)),
         Meaning::Date => "a date".into(),
         Meaning::Merge => "the mark that takes over the keys of another map".into(),
-        Meaning::Default => "a special mark".into(),
+        Meaning::Default => "an error, because = is a special mark there".into(),
     }
 }
 
 fn readers(tree: &Tree, id: NodeId) -> Vec<Reader> {
+    let mut readers = readers_of_value(tree, id);
+    if let Some(letter) = tree.odd_letter_in_anchor(id) {
+        let reads = format!("an error or another value, because the name of an anchor has no {letter} there");
+        let modern = readers.pop().map(|reader| reader.reads).unwrap_or_default();
+        return [(YAML_11, reads), (YAML_12, modern)]
+            .map(|(programs, reads)| Reader { programs, reads })
+            .into();
+    }
+    if tree.has_tab_in_word(id) {
+        for reader in readers.iter_mut().filter(|reader| reader.programs == EVERY_PROGRAM) {
+            reader.programs = OTHERS;
+        }
+        let reads = "an error, because it takes no tab outside of quotes".into();
+        readers.insert(
+            0,
+            Reader {
+                programs: PYYAML_ALONE,
+                reads,
+            },
+        );
+    }
+    readers
+}
+
+fn readers_of_value(tree: &Tree, id: NodeId) -> Vec<Reader> {
     let node = tree.node(id);
     let same = |reads: String| {
         vec![Reader {
@@ -383,6 +410,18 @@ fn readers(tree: &Tree, id: NodeId) -> Vec<Reader> {
         programs,
         reads: reads(meaning, &text),
     };
+    let known = calendar(&text).filter(|_| reading.yaml11 == Meaning::Date && !reading.is_rare);
+    if let Some(known) = known.filter(|known| *known != Calendar::Everywhere) {
+        let in_ruby = match known {
+            Calendar::Nowhere => Meaning::Text,
+            _ => Meaning::Date,
+        };
+        let error = Reader {
+            programs: PYYAML,
+            reads: "an error, because there is no such date".into(),
+        };
+        return vec![error, reader(RUBY, in_ruby), reader(YAML_12, reading.yaml12)];
+    }
     let ruby = number_in_ruby(&text).filter(|ruby| !ruby.is_same(reading.yaml11));
     let Some(ruby) = ruby else {
         return vec![reader(one, reading.yaml11), reader(two, reading.yaml12)];

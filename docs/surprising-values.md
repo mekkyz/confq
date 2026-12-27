@@ -43,6 +43,8 @@ python-version: 3.10
 | `1_000` | 1000 | a text |
 | `0o17` | a text | 15 |
 | `2026-12-22` | a date | a text |
+| `2026-13-01` | an error, in Ruby a text | a text |
+| `-.5` | a text, in Ruby -0.5 | -0.5 |
 | `y` | true for some programs, a text for others | a text |
 
 PyYAML, Ansible and Ruby read YAML 1.1. The package `yaml` of npm reads YAML 1.2, which is from 2009. Other programs mix the two:

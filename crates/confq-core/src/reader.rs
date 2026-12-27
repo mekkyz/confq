@@ -83,6 +83,8 @@ pub enum Form {
     Base60Fraction,
     /// `1.10`
     Fraction,
+    /// `-.5`, which PyYAML reads as text because of its sign.
+    SignedPoint,
     /// `1_000.5`
     FractionUnderscores,
     /// `1e3`
@@ -157,7 +159,8 @@ pub const TABLE: &[Row] = &[
     row(Form::Base60,              &["12:30:00", "-1:30", "22:22"],  Type::Integer, Type::Text,    is_base60),
     rare(Form::Base60LeadingZero,  &["01:30", "00:30"],              Type::Integer, Type::Text,    is_base60_leading_zero),
     row(Form::Base60Fraction,      &["190:20:30.15", "0:30.5"],      Type::Float,   Type::Text,    is_base60_fraction),
-    row(Form::Fraction,            &["1.10", "-.5", "1.5e+3"],       Type::Float,   Type::Float,   is_fraction),
+    rare(Form::SignedPoint,        &["-.5", "+.5", "-.5e+3"],       Type::Text,    Type::Float,   is_signed_point),
+    row(Form::Fraction,            &["1.10", ".5", "1.5e+3"],        Type::Float,   Type::Float,   is_fraction),
     row(Form::FractionUnderscores, &["1_000.5", "1._5"],             Type::Float,   Type::Text,    is_fraction_underscores),
     row(Form::Exponent,            &["1e3", "1.5E3", "12e-4"],       Type::Text,    Type::Float,   is_exponent),
     row(Form::Infinity,            &[".inf", "-.INF"],               Type::Float,   Type::Float,   is_infinity),
@@ -441,8 +444,12 @@ fn is_fraction(word: &str) -> bool {
     is_old_fraction(word, is_digit)
 }
 
+fn is_signed_point(word: &str) -> bool {
+    unsigned(word).len() < word.len() && unsigned(word).starts_with('.') && is_fraction(word)
+}
+
 fn is_fraction_underscores(word: &str) -> bool {
-    is_old_fraction(word, is_digit_or_underscore)
+    is_old_fraction(word, is_digit_or_underscore) && (starts_with_digit(unsigned(word)) || word.starts_with('.'))
 }
 
 fn is_exponent(word: &str) -> bool {
@@ -564,7 +571,65 @@ fn is_short_date(word: &str) -> bool {
         zone.and_then(|zone| take_digits(zone, 4, 4)) == Some("")
     };
     let rest = after_date_and_time(word, 1);
-    after_date(word, 1) == Some("") || rest.is_some_and(|rest| is_time_zone(rest) || is_short_zone(rest))
+    let is_match =
+        after_date(word, 1) == Some("") || rest.is_some_and(|rest| is_time_zone(rest) || is_short_zone(rest));
+    is_match && calendar(word) != Some(Calendar::Nowhere)
+}
+
+/// Which programs know the day and the time of a word in the form of a date.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Calendar {
+    Everywhere,
+    /// Such as the year 0 and the second 60, where PyYAML stops.
+    InRuby,
+    /// Such as `2026-02-30`. PyYAML stops, and all others read a text.
+    Nowhere,
+}
+
+/// `None` for a word in another form.
+pub(crate) fn calendar(word: &str) -> Option<Calendar> {
+    let numbers = |text: &str, sign: char| -> Option<[u32; 3]> {
+        let mut parts = text.splitn(3, sign).map(|part| {
+            let digits = part.bytes().take_while(u8::is_ascii_digit).count();
+            part.get(..digits)?.parse().ok()
+        });
+        Some([parts.next()??, parts.next()??, parts.next()??])
+    };
+    let rest = after_date(word, 1)?;
+    let [year, month, day] = numbers(word, '-')?;
+    let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        2 if is_leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    let time = before_time(rest).filter(|time| !time.is_empty());
+    let [hour, minute, second] = time.map_or(Some([0; 3]), |time| numbers(time, ':'))?;
+    let zone = time.and_then(|time| time.split_once(['-', '+'])).map(|(_, zone)| zone);
+    let is_far = zone.and_then(zone_in_minutes).is_some_and(|minutes| minutes >= 24 * 60);
+    // with a time, Ruby makes the first of May of the 31st of April
+    let last = if time.is_some() && days > 0 { 31 } else { days };
+    let is_midnight = (hour, minute, second) == (24, 0, 0);
+    if day == 0 || day > last || hour > 23 && !is_midnight || minute > 59 || second > 60 || is_far {
+        return Some(Calendar::Nowhere);
+    }
+    Some(if year == 0 || day > days || second == 60 || is_midnight {
+        Calendar::InRuby
+    } else {
+        Calendar::Everywhere
+    })
+}
+
+/// For `5`, `05:30` and `0530`.
+fn zone_in_minutes(zone: &str) -> Option<u32> {
+    let (hours, minutes) = match zone.split_once(':') {
+        Some(parts) => parts,
+        None if zone.len() == 4 => zone.split_at_checked(2)?,
+        None => (zone, "0"),
+    };
+    Some(hours.parse::<u32>().ok()? * 60 + minutes.parse::<u32>().ok()?)
 }
 
 fn digits_to_number(digits: &str, base: u32, is_negative: bool) -> Option<i128> {
@@ -664,7 +729,11 @@ mod tests {
             ("08:30", whole(510), Text),
             ("1:30.5", Float(90.5), Text),
             ("1.10", Float(1.1), Float(1.1)),
-            ("-.5", Float(-0.5), Float(-0.5)),
+            (".5", Float(0.5), Float(0.5)),
+            ("-.5", Text, Float(-0.5)),
+            ("+.5", Text, Float(0.5)),
+            ("-.5e+1", Text, Float(-5.0)),
+            ("-._5", Float(-0.5), Text),
             ("1.5e+3", Float(1500.0), Float(1500.0)),
             ("1.5e3", Text, Float(1500.0)),
             ("1e3", Text, Float(1000.0)),
@@ -737,12 +806,55 @@ mod tests {
         }
     }
 
+    /// Tried with PyYAML 6.0.3 and Psych 5.1.2.
+    #[test]
+    fn dates_are_checked_as_other_programs_check_them() {
+        use Calendar::{Everywhere, InRuby, Nowhere};
+        for (word, expected) in [
+            ("2026-12-31", Some(Everywhere)),
+            ("2024-02-29", Some(Everywhere)),
+            ("2000-02-29", Some(Everywhere)),
+            ("2026-01-01 23:59:59.9 +05:99", Some(Everywhere)),
+            ("2026-01-01T00:00:00-23:59", Some(Everywhere)),
+            ("2026-01-01T00:00:00Z", Some(Everywhere)),
+            ("0000-01-01", Some(InRuby)),
+            ("2026-01-01 23:59:60", Some(InRuby)),
+            ("2026-01-01 24:00:00", Some(InRuby)),
+            ("2026-04-31 10:00:00", Some(InRuby)),
+            ("2026-01-01 00:00:00-24:00", Some(Nowhere)),
+            ("2026-13-01", Some(Nowhere)),
+            ("2026-00-01", Some(Nowhere)),
+            ("2026-01-00", Some(Nowhere)),
+            ("2026-02-29", Some(Nowhere)),
+            ("1900-02-29", Some(Nowhere)),
+            ("2026-04-31", Some(Nowhere)),
+            ("2026-01-01 24:00:01", Some(Nowhere)),
+            ("2026-01-01 12:60:00", Some(Nowhere)),
+            ("2026-01-01 12:00:61", Some(Nowhere)),
+            ("v1", None),
+        ] {
+            assert_eq!(calendar(word), expected, "{word}");
+        }
+        assert_eq!(read("2026-2-30").form, Form::Text);
+    }
+
     #[test]
     fn programs_agree_or_not() {
         for word in ["12", "true", "1.5", ".nan", "null", "0x1F"] {
             assert!(!read(word).is_ambiguous(), "{word}");
         }
-        for word in ["010", "089", "no", "y", "1e3", "12:30", "0o7", "2001-12-14", "1,000"] {
+        for word in [
+            "-.5",
+            "010",
+            "089",
+            "no",
+            "y",
+            "1e3",
+            "12:30",
+            "0o7",
+            "2001-12-14",
+            "1,000",
+        ] {
             assert!(read(word).is_ambiguous(), "{word}");
         }
     }

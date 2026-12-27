@@ -2,8 +2,8 @@
 
 `confq lint` ends each finding with the name of a rule. Here you can look up what the rule means and how to correct the line.
 
-If the value is right as it is, [allow it with a comment](#exceptions). Dates, `y` and `n` are not reported. Some programs read them
-differently too, but they are nearly always written that way on purpose.
+If the value is right as it is, [allow it with a comment](#exceptions). `y`, `n` and dates that exist are not reported. Some programs read
+them differently too, but they are nearly always written that way on purpose.
 
 ## boolean-word
 
@@ -130,6 +130,8 @@ rows: 1000
 limit: 1000
 ```
 
+A number such as `-.5` without a zero is found too, because PyYAML reads it as a text. Write `-0.5`.
+
 ## rounded-number
 
 JavaScript and some other programs only keep about 15 digits of a whole number and round the rest.
@@ -153,6 +155,35 @@ account: "12345678901234567890"
 ```
 
 A number that looks the same after rounding is not reported.
+
+## refused-value
+
+Some programs stop at these values, and others read them without a word: a date that does not exist, a `=` alone, a tab in a text without
+quotes, and an anchor whose name has more in it than letters, digits, `-` and `_`.
+
+<!-- file: refused-value.yml -->
+```yaml
+until: 2026-02-30
+operator: =
+```
+
+```console
+$ confq lint refused-value.yml
+refused-value.yml:1:8: There is no date 2026-02-30, so PyYAML stops here, and others read a text. Correct it, or write "2026-02-30" in quotes if it is a text. (refused-value)
+refused-value.yml:2:11: PyYAML stops at = without quotes, others read it as text. Write "=" in quotes. (refused-value)
+2 findings in 1 file
+```
+
+Corrected:
+
+<!-- file: fixed/refused-value.yml -->
+```yaml
+until: 2026-02-28
+operator: "="
+```
+
+A colon belongs to the name in `&base:`, but programs with YAML 1.1 end the name in front of it. So `- &base:` is an item without a value
+in YAML 1.2, and a map with an empty key for PyYAML and Ruby.
 
 ## lost-color
 

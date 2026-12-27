@@ -101,6 +101,8 @@ pub enum Rule {
     NumberOrText,
     /// `12345678901234567890` is too large for some programs.
     RoundedNumber,
+    /// `2026-02-30`, `=`, a tab in a text or a colon in the name of an anchor.
+    RefusedValue,
     /// `color: #fff` has no value.
     LostColor,
     /// A map has the same key twice.
@@ -123,7 +125,7 @@ pub enum Rule {
 
 impl Rule {
     /// All rules.
-    pub const ALL: [Rule; 15] = [
+    pub const ALL: [Rule; 16] = [
         Rule::BooleanWord,
         Rule::LostZero,
         Rule::LeadingZero,
@@ -139,6 +141,7 @@ impl Rule {
         Rule::ExtraComma,
         Rule::CommentInJson,
         Rule::Syntax,
+        Rule::RefusedValue,
     ];
 
     /// The stable name used in exceptions.
@@ -150,6 +153,7 @@ impl Rule {
             Rule::Base60 => "base-60",
             Rule::NumberOrText => "number-or-text",
             Rule::RoundedNumber => "rounded-number",
+            Rule::RefusedValue => "refused-value",
             Rule::LostColor => "lost-color",
             Rule::DuplicateKey => "duplicate-key",
             Rule::UnknownAlias => "unknown-alias",
@@ -171,6 +175,7 @@ impl Rule {
             Rule::Base60 => "A number with colons",
             Rule::NumberOrText => "A number for some programs and a text for others",
             Rule::RoundedNumber => "A number with more digits than some programs can hold",
+            Rule::RefusedValue => "A value that some programs refuse",
             Rule::LostColor => "A color that is only a comment",
             Rule::DuplicateKey => "The same key twice in one map",
             Rule::UnknownAlias => "An alias without an anchor",
@@ -208,6 +213,11 @@ impl Rule {
             Rule::RoundedNumber => {
                 "JavaScript and some other programs round whole numbers with more than 15 digits. Write it in quotes if \
                  it is an id."
+            }
+            Rule::RefusedValue => {
+                "Programs with YAML 1.1 do not allow all that YAML 1.2 allows. PyYAML stops at a date such as 2026-02-30, \
+                 at = alone, and at a tab in a text without quotes. Write such a value in quotes, and only letters, \
+                 digits, - and _ in the name of an anchor."
             }
             Rule::LostColor => {
                 "A # after a space starts a comment, so the value is empty and the color is lost. Write the color in \
@@ -805,6 +815,9 @@ impl<'tree> Linter<'tree, '_> {
             };
             let node = tree.node(id);
             let is_sure = node.span.end as usize <= self.sure_end;
+            if is_sure {
+                self.check_anchor(id);
+            }
             if let Some(action) = tree.bare_action(id).filter(|_| is_sure) {
                 let shown = shown_action(action);
                 let shown = shorten(&shown);
@@ -851,6 +864,20 @@ impl<'tree> Linter<'tree, '_> {
         }
     }
 
+    /// Programs with YAML 1.1 end the name in front of such a character.
+    fn check_anchor(&mut self, id: NodeId) {
+        let Some((letter, anchor)) = self.tree.odd_letter_in_anchor(id).zip(self.tree.node(id).anchor) else {
+            return;
+        };
+        let shown = shorten(self.tree.raw(anchor));
+        self.add(
+            Rule::RefusedValue,
+            anchor,
+            format!("Programs with YAML 1.1 allow no {letter} in {shown}, so they stop here or read other data."),
+            "Give the anchor a name with only letters, digits, - and _.",
+        );
+    }
+
     fn check_plain(&mut self, id: NodeId, above: &str, is_key: bool, list: Option<(NodeId, &str)>) {
         let tree = self.tree;
         let node = tree.node(id);
@@ -879,6 +906,14 @@ impl<'tree> Linter<'tree, '_> {
             {
                 self.add(rule, node.span, message, fix);
                 self.mark_quotes(!is_key && plain::has_only_quotes(rule, &reading));
+            } else if tree.has_tab_in_word(id) {
+                self.add(
+                    Rule::RefusedValue,
+                    node.span,
+                    "There is a tab in this text without quotes, and PyYAML stops there.",
+                    "Write a space in its place, or the text in quotes.",
+                );
+                self.mark_quotes(!is_key);
             }
         }
     }
