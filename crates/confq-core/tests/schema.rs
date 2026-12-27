@@ -726,6 +726,96 @@ fn a_typing_mistake_comes_with_the_right_name() {
     assert_eq!(meant.collect::<Vec<_>>(), [Some("replicas"), None]);
 }
 
+const VERSIONS: &str = "kinds: {v1 Pod: a, apps/v1 Deployment: a, batch/v1 Job: a, networking.k8s.io/v1 Ingress: a, autoscaling/v1 \
+                        Scaler: a, autoscaling/v2 Scaler: a, v1 Event: a, events.k8s.io/v1 Event: a, new.k8s.io/v1beta2 New: a}
+definitions: {a: {type: object, properties: {apiVersion: {}, kind: {}, spec: {}}, additionalProperties: false}}
+";
+
+#[test]
+fn a_kind_under_a_wrong_version_is_a_finding_with_the_right_one() {
+    for (version, kind, right) in [
+        ("v1", "Deployment", Some("apps/v1")),
+        ("apps/v1", "Pod", Some("v1")),
+        ("batch/v1beta1", "Job", Some("batch/v1")),
+        ("extensions/v1beta1", "Ingress", Some("networking.k8s.io/v1")),
+        ("autoscaling/v2beta2", "Scaler", Some("autoscaling/v2")),
+        ("new.k8s.io/v1alpha3", "New", Some("new.k8s.io/v1beta2")),
+        // it can be newer than this program
+        ("autoscaling/v3", "Scaler", None),
+        ("autoscaling/v3alpha1", "Scaler", None),
+        ("new.k8s.io/v1", "New", None),
+        // of somebody else
+        ("example.com/v1", "Deployment", None),
+        ("networking.istio.io/v1", "Ingress", None),
+        ("autoscaling/main", "Scaler", None),
+        ("extensions/v1beta1", "PodSecurityPolicy", None),
+        // both groups have it
+        ("apps/v1", "Event", None),
+    ] {
+        let found = compared(&[VERSIONS], &format!("apiVersion: {version}\nkind: {kind}\n"));
+        let expected = right.map(|right| {
+            format!("1:13 There is no {kind} in {version}. The right apiVersion is {right}. (wrong-value)")
+        });
+        let lines: Vec<_> = found.findings.iter().map(line).collect();
+        assert_eq!(lines, Vec::from_iter(expected), "{version} {kind}");
+        assert_eq!(
+            found.without_schema.len(),
+            usize::from(right.is_none()),
+            "{version} {kind}"
+        );
+    }
+}
+
+#[test]
+fn another_version_is_only_a_cure_if_the_object_fits_it() {
+    let meant = |more: &str| {
+        let found = compared(
+            &[VERSIONS],
+            &format!("apiVersion: extensions/v1beta1\nkind: Ingress\n{more}"),
+        );
+        let first = found.findings.first().unwrap();
+        first.meant().map(|meant| meant.name.clone())
+    };
+    assert_eq!(meant("spec: {}\n").as_deref(), Some("networking.k8s.io/v1"));
+    assert_eq!(meant("old: {}\n"), None);
+}
+
+#[test]
+fn a_template_and_a_patch_can_have_an_old_version() {
+    let old = "apiVersion: batch/v1beta1\nkind: Job\n";
+    for text in [
+        format!("{{{{- if .old }}}}\n{old}{{{{- end }}}}\n"),
+        format!("{old}{{{{ if semverCompare \">1\" .version }}}}\nspec: {{}}\n{{{{ end }}}}\n"),
+    ] {
+        let found = compared(&[VERSIONS], &text);
+        assert_eq!((found.findings.len(), found.without_schema.len()), (0, 1), "{text}");
+    }
+    let plain = format!("{old}spec: {{{{ .x }}}}\n");
+    assert_eq!(compared(&[VERSIONS], &plain).findings.len(), 1);
+    let kinds = parse(VERSIONS);
+    let found = Kinds::new(&[&kinds]).unwrap().check(&parse(old), 0, Role::Patch);
+    assert_eq!(found.findings, []);
+}
+
+#[test]
+fn kubernetes_takes_an_empty_text_for_no_word() {
+    let kinds = "kinds: {v1 Pod: a}
+definitions: {a: {type: object, properties: {apiVersion: {}, kind: {}, policy: {type: string, x-only-words: [Always, IfNotPresent]}}}}
+";
+    for (word, expected) in [
+        ("Always", None),
+        ("''", None),
+        ("${POLICY}", None),
+        ("always", Some("Did you mean Always?")),
+        ("ifnotpresent", Some("Did you mean IfNotPresent?")),
+        ("other", Some("Allowed: Always, IfNotPresent.")),
+    ] {
+        let found = compared(&[kinds], &format!("apiVersion: v1\nkind: Pod\npolicy: {word}\n"));
+        let fixes: Vec<&str> = found.findings.iter().map(|finding| finding.fix.as_str()).collect();
+        assert_eq!(fixes, Vec::from_iter(expected), "{word}");
+    }
+}
+
 #[test]
 fn nobody_can_add_a_kind_to_a_stable_version_of_kubernetes() {
     let lines = |files: &[&str], text: &str| -> (Vec<String>, usize) {
@@ -750,7 +840,8 @@ fn nobody_can_add_a_kind_to_a_stable_version_of_kubernetes() {
     );
     // a kind of another version is spelled right
     let both = KINDS.replace("v1 Pod:", "v1 Pod: core.Pod, batch/v1 Pods:");
-    assert_eq!(lines(&[&both], "apiVersion: v1\nkind: Pods\n"), (vec![], 1));
+    let expected = "1:13 There is no Pods in v1. The right apiVersion is batch/v1. (wrong-value)".to_string();
+    assert_eq!(lines(&[&both], "apiVersion: v1\nkind: Pods\n"), (vec![expected], 0));
     let own = "kind: CustomResourceDefinition
 spec: {group: example.com, names: {kind: Shop}, versions: [{name: v1, schema: {openAPIV3Schema: {type: object}}}]}
 ";

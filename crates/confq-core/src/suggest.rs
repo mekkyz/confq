@@ -10,6 +10,32 @@ const MOST_SUGGESTIONS: usize = 3;
 
 /// The closest known name, `None` if none is close enough.
 pub fn closest<'name>(wrong: &str, known: impl IntoIterator<Item = &'name str>) -> Option<&'name str> {
+    let ranked = ranked(wrong, known);
+    ranked.into_iter().min_by_key(|(steps, _)| *steps).map(|(_, name)| name)
+}
+
+/// True if only one of the known names can be meant by the wrong one, so that nobody has to be asked.
+pub fn is_clear(wrong: &str, known: &[&str]) -> bool {
+    const MOST: usize = 2;
+    let mut close = ranked(wrong, known.iter().copied());
+    close.sort_unstable();
+    close.dedup();
+    let is_longer = |name: &str| name.to_lowercase().starts_with(&wrong.to_lowercase());
+    match close.as_slice() {
+        [] => slip(wrong, known).is_some_and(|first| {
+            let others: Vec<&str> = known.iter().copied().filter(|name| *name != first).collect();
+            slip(wrong, &others).is_none()
+        }),
+        [(steps, name), others @ ..] => {
+            // the start of a long name can be another word
+            let is_near = *steps <= MOST && (*steps < MOST || !is_longer(name));
+            is_near && others.first().is_none_or(|(next, _)| next > steps)
+        }
+    }
+}
+
+/// The names that are close enough, each with the number of letters to change.
+fn ranked<'name>(wrong: &str, known: impl IntoIterator<Item = &'name str>) -> Vec<(usize, &'name str)> {
     let letters = |text: &str| text.chars().flat_map(char::to_lowercase).collect::<Vec<_>>();
     let wrong = letters(wrong);
     let most = match wrong.len() {
@@ -26,8 +52,7 @@ pub fn closest<'name>(wrong: &str, known: impl IntoIterator<Item = &'name str>) 
             None => is_start.then_some((most + 1, name)),
         }
     };
-    let ranked = known.into_iter().filter_map(rank);
-    ranked.min_by_key(|(steps, _)| *steps).map(|(_, name)| name)
+    known.into_iter().filter_map(rank).collect()
 }
 
 /// The known name that a new one probably misspells, also with a colon, an equals sign or a blank behind it.
@@ -543,6 +568,25 @@ fn item(tree: &Tree, list: NodeId, rest: &[Step]) -> Option<Step> {
 mod tests {
     use super::*;
     use crate::parse;
+
+    #[test]
+    fn a_name_is_clear_if_no_other_one_is_as_close() {
+        for (wrong, known, expected) in [
+            ("imagee", vec!["image", "build"], true),
+            ("restrat", vec!["restart", "restart_policy"], true),
+            ("allways", vec!["always", "never"], true),
+            ("tcp", vec!["TCP", "UDP"], true),
+            ("port", vec!["ports", "expose"], true),
+            // two are one letter away
+            ("prt", vec!["part", "port"], false),
+            // the start of a long word is only a guess
+            ("app", vec!["application", "library"], false),
+            ("restraints", vec!["restart"], false),
+            ("other", vec!["image"], false),
+        ] {
+            assert_eq!(is_clear(wrong, &known), expected, "{wrong}");
+        }
+    }
 
     #[test]
     fn the_closest_name_is_found_and_nothing_far_away() {

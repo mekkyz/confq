@@ -4,12 +4,12 @@ use super::checker::{Checker, Counted, Found, Mistake};
 use super::kinds::Role;
 use super::rules::{Count, Type};
 use super::sources::At;
-use super::values::Single;
+use super::values::{Single, reading_of};
 use crate::lint::{AnyRule, Cure, Finding, Meant, MissingKey, rule_named};
 use crate::path::{Path, Step};
 use crate::problem::{Problem, Result};
 use crate::reader::read;
-use crate::suggest::{closest, slip};
+use crate::suggest::{closest, is_clear, slip};
 use crate::text::{excerpt, listed};
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::cell::RefCell;
@@ -41,6 +41,8 @@ pub enum Rule {
     Forbidden,
     /// A name that nothing in the file has, such as a job in `needs`.
     UnknownName,
+    /// Names that lead back to where they started, such as two jobs that need each other.
+    Circle,
 }
 
 /// What to do about a key whose name has signs that the schema does not allow. It is no typing mistake.
@@ -48,7 +50,7 @@ pub const WRONG_NAME: &str = "Its name needs another form.";
 
 impl Rule {
     /// All rules.
-    pub const ALL: [Rule; 10] = [
+    pub const ALL: [Rule; 11] = [
         Rule::UnknownKey,
         Rule::MissingKey,
         Rule::WrongType,
@@ -59,6 +61,7 @@ impl Rule {
         Rule::SameItem,
         Rule::Forbidden,
         Rule::UnknownName,
+        Rule::Circle,
     ];
 
     /// The stable name.
@@ -74,6 +77,7 @@ impl Rule {
             Rule::SameItem => "same-item",
             Rule::Forbidden => "forbidden",
             Rule::UnknownName => "unknown-name",
+            Rule::Circle => "circle",
         }
     }
 }
@@ -112,6 +116,7 @@ impl AnyRule for Rule {
             Rule::SameItem => "The same item twice in one list",
             Rule::Forbidden => "Something that must not be there",
             Rule::UnknownName => "A name that nothing in the file has",
+            Rule::Circle => "Names that lead back to where they started",
         }
     }
 
@@ -137,6 +142,10 @@ impl AnyRule for Rule {
             Rule::UnknownName => {
                 "The program looks for this name in another place of the same file, such as a job in needs or a volume, \
                  and refuses the file if it is not there."
+            }
+            Rule::Circle => {
+                "Each of these waits for the next one, and the last one waits for the first, so the program cannot start any \
+                 of them. Take one of the names out."
             }
         }
     }
@@ -173,25 +182,41 @@ pub(super) fn findings(checker: &Checker, found: Vec<Found>) -> Vec<Finding<Rule
     findings
 }
 
-pub(super) fn wrong_kind(tree: &Tree, kind: NodeId, version: &str, meant: &str) -> Finding<Rule> {
+pub(super) fn wrong_kind(tree: &Tree, kind: NodeId, version: &str, meant: &str, is_clear: bool) -> Finding<Rule> {
     let message = format!("There is no such kind in {version}.");
     Finding {
-        cure: Some(name_cure(meant)),
+        cure: Some(name_cure(meant, is_clear)),
         ..finding_at(tree, Rule::WrongValue, kind, message, format!("Did you mean {meant}?"))
+    }
+}
+
+/// `is_all` says that nothing else in the object is wrong in the right version.
+pub(super) fn wrong_version(tree: &Tree, place: NodeId, name: &str, right: &str, is_all: bool) -> Finding<Rule> {
+    let (version, kind) = name.split_once(' ').unwrap_or(("", name));
+    let message = format!("There is no {} in {version}.", shown(kind));
+    Finding {
+        cure: is_all.then(|| name_cure(right, true)),
+        ..finding_at(
+            tree,
+            Rule::WrongValue,
+            place,
+            message,
+            format!("The right apiVersion is {right}."),
+        )
     }
 }
 
 pub(super) fn misspelled(tree: &Tree, key: NodeId, meant: &str) -> Finding<Rule> {
     let message = format!("{} is no key of an object of Kubernetes.", shown(&tree.value(key)));
     Finding {
-        cure: Some(name_cure(meant)),
+        cure: Some(name_cure(meant, true)),
         ..finding_at(tree, Rule::UnknownKey, key, message, format!("Did you mean {meant}?"))
     }
 }
 
-pub(super) fn name_cure(name: &str) -> Cure {
+pub(super) fn name_cure(name: &str, is_clear: bool) -> Cure {
     let (name, text) = (name.to_string(), name.to_string());
-    Cure::Name(Meant { name, text })
+    Cure::Name(Meant { name, text, is_clear })
 }
 
 pub(super) fn finding_at(tree: &Tree, rule: Rule, node: NodeId, message: String, fix: String) -> Finding<Rule> {
@@ -245,12 +270,12 @@ impl Words<'_, '_, '_> {
                 }
                 let meant = self.meant(around, key, schemas);
                 cure = match &meant {
-                    Some(name) => Some(name_cure(name)),
+                    Some((name, is_clear)) => Some(name_cure(name, *is_clear)),
                     None => self.right_place(around, key).map(Cure::Around),
                 };
                 let message = format!("{} is no key of {}.", shown(key), self.place_name(around));
                 let fix = match &meant {
-                    Some(name) => format!("Did you mean {}?", shown(name)),
+                    Some((name, _)) => format!("Did you mean {}?", shown(name)),
                     None => self.fix_of_unknown(around, key, schemas),
                 };
                 (Rule::UnknownKey, node, message, fix)
@@ -284,9 +309,9 @@ impl Words<'_, '_, '_> {
             Mistake::WrongValue(allowed) => {
                 let message = format!("{} has a value that is not allowed.", name());
                 let meant = self.meant_value(node, allowed);
-                cure = meant.as_deref().map(name_cure);
+                cure = meant.as_ref().map(|(name, is_clear)| name_cure(name, *is_clear));
                 let fix = match &meant {
-                    Some(value) => format!("Did you mean {}?", in_words(value)),
+                    Some((value, _)) => format!("Did you mean {}?", in_words(value)),
                     None => fix_of_value(allowed),
                 };
                 (Rule::WrongValue, node, message, fix)
@@ -478,8 +503,8 @@ impl Words<'_, '_, '_> {
         })
     }
 
-    /// The free key of the map that is closest to this one.
-    fn meant(&self, map: NodeId, key: &str, schemas: &[At]) -> Option<String> {
+    /// The free key of the map that is closest to this one, and whether no other one can be meant.
+    fn meant(&self, map: NodeId, key: &str, schemas: &[At]) -> Option<(String, bool)> {
         let known = self.checker.names(schemas);
         let keys = || self.tree.entries(map).map(|(key, _)| self.tree.value(key).into_owned());
         let there = Rc::clone(
@@ -495,7 +520,9 @@ impl Words<'_, '_, '_> {
             .filter(|name| is_template || !there.contains(name.as_str()));
         let free: Vec<&str> = free.map(String::as_str).collect();
         let meant = closest(key, free.iter().copied()).or_else(|| slip(key, &free));
-        meant.map(String::from)
+        // it can also belong to another map
+        let is_only = || is_clear(key, &free) && self.checker.belongs_around(map, key).is_none();
+        meant.map(|meant| (meant.to_string(), is_only()))
     }
 
     /// For a key that is no typing mistake.
@@ -505,7 +532,12 @@ impl Words<'_, '_, '_> {
             return "It belongs to another form of this map.".into();
         }
         if let Some(around) = self.checker.belongs_around(map, key) {
-            return format!("It is a key of {}, so look at the indentation.", self.name(around));
+            let name = self.name(around);
+            return if self.is_yaml() {
+                format!("It is a key of {name}, so look at the indentation.")
+            } else {
+                format!("It is a key of {name}, so move it there.")
+            };
         }
         let known = self.checker.names(schemas);
         let names: Vec<String> = known.iter().map(|name| shown(name)).collect();
@@ -513,8 +545,14 @@ impl Words<'_, '_, '_> {
             0 => "No key is allowed there.".into(),
             1 => format!("The only key there is {}.", names.concat()),
             2..=MOST_SHOWN => format!("The keys there are {}.", listed(&names, MOST_SHOWN)),
+            _ if !self.is_yaml() => "Look for a typing mistake.".into(),
             _ => "Look for a typing mistake or a wrong indentation.".into(),
         }
+    }
+
+    /// False if blanks at the start of a line have no meaning.
+    fn is_yaml(&self) -> bool {
+        self.tree.dialect().is_none() && !self.tree.is_settings()
     }
 
     fn type_of(&self, node: NodeId) -> &'static str {
@@ -523,7 +561,7 @@ impl Words<'_, '_, '_> {
             Kind::List => "a list",
             Kind::Alias => "an alias",
             Kind::Scalar if self.tree.node(node).style == Style::Empty => "empty",
-            Kind::Scalar => match Single::of(self.tree, node, self.tree.reading(node).yaml12) {
+            Kind::Scalar => match Single::of(self.tree, node, reading_of(self.tree, node).yaml12) {
                 Single::Null => "null",
                 Single::Boolean(_) => "true or false",
                 Single::Number { .. } => "a number",
@@ -538,6 +576,7 @@ impl Words<'_, '_, '_> {
         let text = self.tree.value(node);
         let is_quoted = matches!(own.style, Style::Single | Style::Double);
         let without_quotes = || Single::of(self.tree, node, read(&text).yaml12);
+        let is_yaml = self.is_yaml();
         match own.kind {
             _ if self.is_above_its_entries(node, wanted) => {
                 "If the next line belongs to it, indent that line more. Otherwise add the value, or remove the key."
@@ -545,12 +584,17 @@ impl Words<'_, '_, '_> {
             _ if self.tree.is_tagged(node, "null") => "Add the value, or remove the key.",
             Kind::Scalar if own.style == Style::Plain && wants(Type::Text) => "Write it in quotes.",
             Kind::Scalar if is_quoted && wanted.iter().any(|one| one.is(&without_quotes())) => "Remove the quotes.",
+            Kind::Scalar if wants(Type::List) && !is_yaml => "Write it as a list, in brackets.",
             Kind::Scalar if wants(Type::List) => "Write it as an item, with a dash in front.",
             Kind::Map if wants(Type::List) && wants(Type::Text) && self.is_line_with_colon(node) => {
                 "If the colon belongs to the text, write the whole text in quotes."
             }
-            Kind::Map if wants(Type::List) => "Put a dash in front of each item.",
-            Kind::List if wants(Type::Map) => "Write keys with a colon, without the dashes.",
+            Kind::Map if wants(Type::List) && self.tree.is_toml() => {
+                "A list of tables has two brackets around its name, as in [[name]]."
+            }
+            Kind::Map if wants(Type::List) && is_yaml => "Put a dash in front of each item.",
+            Kind::List if wants(Type::Map) && is_yaml => "Write keys with a colon, without the dashes.",
+            _ if !is_yaml => "Look for a typing mistake.",
             _ => "Look for a wrong indentation or a typing mistake.",
         }
         .into()
@@ -569,12 +613,13 @@ impl Words<'_, '_, '_> {
         is_single && is_item && entries.next().is_none()
     }
 
-    /// The allowed value that is closest to this one.
-    fn meant_value(&self, node: NodeId, allowed: &[Option<String>]) -> Option<String> {
+    /// The allowed value that is closest to this one, and whether no other one can be meant.
+    fn meant_value(&self, node: NodeId, allowed: &[Option<String>]) -> Option<(String, bool)> {
         let is_single = self.tree.node(node).kind == Kind::Scalar;
-        let names = allowed.iter().flatten().map(String::as_str);
-        let meant = is_single.then(|| closest(&self.tree.value(node), names))?;
-        meant.map(String::from)
+        let value = self.tree.value(node);
+        let names: Vec<&str> = allowed.iter().flatten().map(String::as_str).collect();
+        let meant = is_single.then(|| closest(&value, names.iter().copied()).or_else(|| slip(&value, &names)))?;
+        meant.map(|meant| (meant.to_string(), is_clear(&value, &names)))
     }
 }
 

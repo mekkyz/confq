@@ -4,14 +4,16 @@ use super::Book;
 use super::checker::{Checker, Found, Mistake, Outcome, has_code};
 use super::names::unknown_in_object;
 use super::places::Places;
-use super::report::{Rule, findings, misspelled, wrong_kind};
+use super::report::{Rule, findings, misspelled, wrong_kind, wrong_version};
 use super::sources::{At, Draft, Sources};
+use super::values::Values;
 use crate::lint::Finding;
+use crate::parser::template::{branch_around, branches, version_checks};
 use crate::problem::{Note, Problem, Result};
-use crate::suggest::{slip, typing_mistake};
+use crate::suggest::{is_clear, slip, typing_mistake};
 use crate::text::Place;
 use crate::tree::{Kind, NodeId, Style, Tree};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// The schemas of many kinds.
@@ -22,8 +24,14 @@ pub struct Kinds<'t> {
     known: HashMap<String, At>,
     /// Stable versions of Kubernetes itself, such as `apps/v1`. Nobody else can add a kind there.
     closed: BTreeSet<String>,
+    /// The versions of each kind of Kubernetes itself, such as `apps/v1` for `Deployment`.
+    own: BTreeMap<String, Vec<String>>,
     /// For the `metadata` of a kind that somebody else has defined.
     metadata: Option<At>,
+    /// The file with the definition of a kind, if it was found beside the objects.
+    found: HashMap<String, String>,
+    /// The files with different definitions of one kind.
+    unclear: BTreeMap<String, Vec<String>>,
 }
 
 /// What came out for a document. It can have several objects, as in a `List`.
@@ -41,6 +49,8 @@ pub struct Compared {
     pub open: usize,
     /// The number of documents that are no object of Kubernetes.
     pub others: usize,
+    /// The files with the definitions that were found beside the objects and used here.
+    pub definitions: Vec<String>,
 }
 
 /// What an object is for.
@@ -75,9 +85,16 @@ impl<'t> Kinds<'t> {
     /// Each file has `kinds` and `definitions`, or it is a CustomResourceDefinition or a list of them. If two files have the same
     /// kind, the later one counts.
     pub fn new(files: &[&'t Tree<'t>]) -> Result<Kinds<'t>> {
+        Kinds::with_found(files, &[])
+    }
+
+    /// The same with the CustomResourceDefinitions in the files that are compared, each with its name. They count only for a kind that
+    /// `files` do not have, and a kind with two different definitions is left out.
+    pub fn with_found(files: &[&'t Tree<'t>], beside: &'t [(String, Tree<'t>)]) -> Result<Kinds<'t>> {
         let mut sources = Sources::default();
         let mut known = HashMap::new();
         let mut closed = BTreeSet::new();
+        let mut own: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut metadata = None;
         for tree in files {
             tree.check()?;
@@ -88,7 +105,8 @@ impl<'t> Kinds<'t> {
                 let definitions: HashMap<String, At> = sources.entries(definitions).into_iter().collect();
                 metadata = metadata.or(definitions.get("meta.v1.ObjectMeta").copied());
                 for (name, definition) in sources.entries(kinds) {
-                    let version = name.split(' ').next().unwrap_or_default();
+                    let (version, kind) = name.split_once(' ').unwrap_or_default();
+                    own.entry(kind.to_string()).or_default().push(version.to_string());
                     if !version.contains("alpha") && !version.contains("beta") {
                         closed.insert(version.to_string());
                     }
@@ -97,8 +115,17 @@ impl<'t> Kinds<'t> {
                 }
                 continue;
             }
-            for (name, node) in definitions_in(tree) {
+            for Defined { name, node, .. } in definitions_in(tree) {
                 known.insert(name, sources.add_structural(tree, node));
+            }
+        }
+        let (mut found, mut unclear) = (HashMap::new(), BTreeMap::new());
+        for (name, all) in definitions_beside(beside, &known) {
+            if let [(file, tree, node)] = all.as_slice() {
+                known.insert(name.clone(), sources.add_structural(tree, *node));
+                found.insert(name, file.to_string());
+            } else {
+                unclear.insert(name, all.into_iter().map(|(file, ..)| file.to_string()).collect());
             }
         }
         if known.is_empty() {
@@ -108,7 +135,10 @@ impl<'t> Kinds<'t> {
             book: Book::new(sources, true),
             known,
             closed,
+            own,
             metadata,
+            found,
+            unclear,
         })
     }
 
@@ -147,7 +177,7 @@ impl<'t> Kinds<'t> {
 
     /// The kind that was surely meant by one that cannot exist. A kind that is only unknown, such as one of a newer version, has no
     /// similar one.
-    fn meant(&self, version: &str, kind: &str) -> Option<&str> {
+    fn meant(&self, version: &str, kind: &str) -> Option<(&str, bool)> {
         let known = || self.known.keys().filter_map(|known| known.split_once(' '));
         if !self.closed.contains(version) || known().any(|(_, other)| other == kind) {
             return None;
@@ -156,7 +186,41 @@ impl<'t> Kinds<'t> {
             .filter(|(other, _)| *other == version)
             .map(|(_, kind)| kind)
             .collect();
-        slip(kind, &Vec::from_iter(of_version))
+        let of_version = Vec::from_iter(of_version);
+        slip(kind, &of_version).map(|meant| (meant, is_clear(kind, &of_version)))
+    }
+
+    /// The version that has this kind of Kubernetes, for one that was removed or never had it. `None` for a version that can be newer
+    /// than all known ones, and for one of somebody else.
+    fn right_version(&self, version: &str, kind: &str) -> Option<&str> {
+        // the first versions of many kinds were there
+        const REMOVED: &str = "extensions";
+        let (group, number) = parts_of(version);
+        let age = age_of(number)?;
+        let known = self.own.get(kind)?;
+        let of_group = |version: &&String| parts_of(version).0 == group;
+        let ages = |versions: &[&String]| -> Vec<Age> {
+            let ages = versions.iter().filter_map(|version| age_of(parts_of(version).1));
+            ages.collect()
+        };
+        // v3alpha1 is new after v2
+        let is_newer = |ages: &[Age]| ages.iter().all(|known| age > *known || age.1 > known.1);
+        let all: Vec<&String> = self.own.values().flatten().filter(of_group).collect();
+        if group != REMOVED && is_newer(&ages(&all)) {
+            return None;
+        }
+        let right: Vec<&String> = if known.iter().any(|version| of_group(&version)) {
+            known.iter().filter(of_group).collect()
+        } else {
+            let groups: BTreeSet<&str> = known.iter().map(|version| parts_of(version).0).collect();
+            known.iter().filter(|_| groups.len() == 1).collect()
+        };
+        // the kind itself can be newer in this group than all known ones
+        if right.iter().any(of_group) && is_newer(&ages(&right)) {
+            return None;
+        }
+        let newest = right.into_iter().max_by_key(|version| age_of(parts_of(version).1))?;
+        Some(newest.as_str())
     }
 
     /// The kind that was probably meant by one without a schema, such as `apps/v1 Deployment` for `apps/v1 Deploymnt`.
@@ -165,6 +229,11 @@ impl<'t> Kinds<'t> {
         let known = self.known.keys().filter_map(|known| known.split_once(' '));
         let of_version = known.filter(|(other, _)| *other == version).map(|(_, kind)| kind);
         typing_mistake(kind, of_version).map(|kind| format!("{version} {kind}"))
+    }
+
+    /// The files with different definitions of a kind, if it is left out because of them.
+    pub fn unclear(&self, name: &str) -> &[String] {
+        self.unclear.get(name).map(Vec::as_slice).unwrap_or_default()
     }
 
     /// What could not be checked so far, because a part of a schema cannot be read.
@@ -231,10 +300,17 @@ impl<'t> Kinds<'t> {
             let place = entries
                 .find(|(key, _)| tree.value(*key) == "kind")
                 .map(|(_, value)| value);
+            if let Some(finding) = self.wrong_version(tree, object, &name, around) {
+                compared.objects += 1;
+                compared.findings.push(finding);
+                return;
+            }
             match self.meant(&version, &kind).zip(place) {
-                Some((meant, place)) => {
+                Some(((meant, is_clear), place)) => {
                     compared.objects += 1;
-                    compared.findings.push(wrong_kind(tree, place, &version, meant));
+                    compared
+                        .findings
+                        .push(wrong_kind(tree, place, &version, meant, is_clear));
                 }
                 None => {
                     let start = tree.node(place.unwrap_or(object)).span.start;
@@ -249,6 +325,10 @@ impl<'t> Kinds<'t> {
         checker.object = Some((object, kind.clone()));
         let likely = role_of(tree, object, &name);
         checker.role = around.role.max(likely);
+        if self.found.contains_key(&name) {
+            // the program that brings the definition often adds keys in the cluster
+            checker.role = checker.role.max(Role::Completed);
+        }
         let mut outcome = checker.check(*schema, object);
         if self.book.sources.is_structural(*schema) {
             self.add_metadata(&mut checker, object, &mut outcome);
@@ -257,6 +337,7 @@ impl<'t> Kinds<'t> {
             outcome.found.extend(checker.lacks_name(object));
         }
         compared.objects += 1;
+        compared.definitions.extend(self.found.get(&name).cloned());
         let lacks_key = |found: &Found| matches!(found.mistake, Mistake::MissingKeys(_));
         if around.role < likely && outcome.found.iter().any(lacks_key) {
             compared.parts.push(name);
@@ -268,6 +349,28 @@ impl<'t> Kinds<'t> {
             found.sort_by_key(|finding| finding.place.offset);
         }
         compared.findings.extend(found);
+    }
+
+    /// `None` in a template that can choose between several versions, and in a patch, which needs only the right kind.
+    fn wrong_version(&self, tree: &Tree, object: NodeId, name: &str, around: &Around) -> Option<Finding<Rule>> {
+        let (version, kind) = name.split_once(' ')?;
+        let right = self
+            .right_version(version, kind)
+            .filter(|_| around.role != Role::Patch)?;
+        let (_, place) = tree.entries(object).find(|(key, _)| tree.value(*key) == "apiVersion")?;
+        let start = tree.node(place).span.start as usize;
+        let has_choice =
+            || branch_around(&branches(tree.text()), start).is_some() || !version_checks(tree.text()).is_empty();
+        // version_of has guessed it
+        if tree.is_template() && has_choice() || !matches!(word(tree, object, "apiVersion"), Word::Is(_)) {
+            return None;
+        }
+        let schema = self.known.get(&format!("{right} {kind}"))?;
+        let mut checker = self.book.checker(tree);
+        checker.is_open |= around.is_open;
+        checker.object = Some((object, kind.to_string()));
+        let is_all = checker.check(*schema, object).fits();
+        Some(wrong_version(tree, place, name, right, is_all))
     }
 
     /// Such as `apiVesion`. Without the right key, nobody would compare the object. True if there is one.
@@ -307,6 +410,25 @@ impl<'t> Kinds<'t> {
             outcome.found.extend(checker.check(schema, metadata).found);
         }
     }
+}
+
+/// The group and the version in an `apiVersion`, which has no group for the oldest kinds.
+fn parts_of(version: &str) -> (&str, &str) {
+    version.rsplit_once('/').unwrap_or(("", version))
+}
+
+/// How stable a version is, and its numbers.
+type Age = (u8, u32, u32);
+
+/// A larger one is newer: `v1alpha1`, `v1beta1`, `v1`, `v2`. As in Kubernetes, a stable one is newer than each beta.
+fn age_of(version: &str) -> Option<Age> {
+    let number = version.strip_prefix('v')?;
+    for (word, rank) in [("alpha", 0), ("beta", 1)] {
+        if let Some((major, minor)) = number.split_once(word) {
+            return Some((rank, major.parse().ok()?, minor.parse().ok()?));
+        }
+    }
+    Some((2, number.parse().ok()?, 0))
 }
 
 /// True if the file defines kinds with CustomResourceDefinitions.
@@ -363,8 +485,44 @@ fn word(tree: &Tree, map: NodeId, wanted: &str) -> Word {
     Word::Is(tree.value(value).into_owned())
 }
 
-/// The kinds in the CustomResourceDefinitions of a file, each with its schema.
-fn definitions_in(tree: &Tree) -> Vec<(String, NodeId)> {
+/// The name of a file, its text and the schema of a kind in it.
+type Beside<'t> = (&'t str, &'t Tree<'t>, NodeId);
+
+/// The different definitions of each kind that is not known yet.
+fn definitions_beside<'t>(
+    files: &'t [(String, Tree<'t>)],
+    known: &HashMap<String, At>,
+) -> BTreeMap<String, Vec<Beside<'t>>> {
+    let (mut values, mut seen) = (Values::default(), HashSet::new());
+    let mut all: BTreeMap<String, Vec<Beside>> = BTreeMap::new();
+    // a template can write more into a definition
+    let files = files
+        .iter()
+        .filter(|(_, tree)| !tree.is_template() && tree.problems().is_empty());
+    for (index, (file, tree)) in files.enumerate() {
+        let strict = definitions_in(tree).into_iter().filter(|kind| kind.is_strict);
+        for Defined { name, node, .. } in strict.filter(|kind| !known.contains_key(&kind.name)) {
+            // a copy of a definition has the same number
+            if seen.insert((name.clone(), values.number(tree, index, node))) {
+                all.entry(name).or_default().push((file, tree, node));
+            }
+        }
+    }
+    all
+}
+
+/// A kind in a CustomResourceDefinition.
+struct Defined {
+    /// Such as `example.com/v1 Shop`.
+    name: String,
+    /// The schema.
+    node: NodeId,
+    /// The API server refuses or drops other keys. In the first version of the definitions, it kept them.
+    is_strict: bool,
+}
+
+/// The kinds in the CustomResourceDefinitions of a file.
+fn definitions_in(tree: &Tree) -> Vec<Defined> {
     let mut found = Vec::new();
     let mut open: Vec<NodeId> = tree.roots().collect();
     open.reverse();
@@ -393,15 +551,16 @@ fn definitions_in(tree: &Tree) -> Vec<(String, NodeId)> {
                 let (Some(group), Some(kind)) = (text(spec, "group"), kind) else {
                     continue;
                 };
+                let is_strict = text(object, "apiVersion").is_some_and(|version| version == "apiextensions.k8s.io/v1");
                 let schema = |place, around| get(get(place, around)?, "openAPIV3Schema");
                 let shared = schema(spec, "validation");
                 for version in list(spec, "versions") {
                     let schema = schema(version, "schema").or(shared);
                     let name = text(version, "name").map(|version| format!("{group}/{version} {kind}"));
-                    found.extend(name.zip(schema));
+                    found.extend(name.zip(schema).map(|(name, node)| Defined { name, node, is_strict }));
                 }
                 let only = text(spec, "version").map(|version| format!("{group}/{version} {kind}"));
-                found.extend(only.zip(shared));
+                found.extend(only.zip(shared).map(|(name, node)| Defined { name, node, is_strict }));
             }
             _ => {}
         }

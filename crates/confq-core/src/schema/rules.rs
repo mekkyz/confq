@@ -198,6 +198,12 @@ impl Rules {
             "additionalProperties" => self.other_properties = schema(),
             "x-other-names" => self.other_names = Some(texts(value)),
             "x-words" => self.usual_words = texts(value),
+            "x-only-words" => {
+                let mut allowed = allowed(tree, &sources.items(value), values);
+                // the API server takes an empty text for a key that is not there
+                allowed.numbers.push(values.of_single(Single::Text("".into())));
+                self.allowed.push(allowed);
+            }
             "propertyNames" if draft >= Draft::Six => self.names = schema(),
             "required" => self.required = texts(value),
             "dependentRequired" if draft >= Draft::Of2019 => {

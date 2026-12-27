@@ -1,7 +1,7 @@
 //! Finds out if two values are the same data, however they are written.
 
 use super::number::Decimal;
-use crate::reader::Meaning;
+use crate::reader::{Meaning, Reading, read};
 use crate::tree::{Kind, NodeId, Tree};
 use std::borrow::Cow;
 use std::collections::{HashMap, hash_map::Entry};
@@ -42,6 +42,29 @@ impl<'a> Single<'a> {
             }
             Meaning::Text | Meaning::Date | Meaning::Merge | Meaning::Default => Single::Text(text),
         }
+    }
+}
+
+/// Every value of `.env` and INI is a text, so the second reading is what a program makes of it.
+pub(super) fn reading_of(tree: &Tree, node: NodeId) -> Reading {
+    let both = |meaning| Reading {
+        yaml11: meaning,
+        yaml12: meaning,
+        ..Reading::TEXT
+    };
+    if tree.is_settings() {
+        return Reading {
+            yaml11: read(&tree.value(node)).yaml12,
+            ..Reading::TEXT
+        };
+    }
+    if let Some(meaning) = tree.meaning_in_toml(node) {
+        return both(meaning);
+    }
+    match tree.type_in_hcl(node) {
+        Some("expression" | "tag:yaml.org,2002:str") => Reading::TEXT,
+        Some(_) => both(read(&tree.value(node)).yaml12),
+        None => tree.reading(node),
     }
 }
 
@@ -114,7 +137,7 @@ impl Values {
     fn of_node(&mut self, tree: &Tree, node: NodeId, parts: Vec<Number>) -> Number {
         let number = match tree.node(node).kind {
             Kind::Alias => self.of_shape(Shape::Unknown),
-            Kind::Scalar => self.of_single(Single::of(tree, node, tree.reading(node).yaml12)),
+            Kind::Scalar => self.of_single(Single::of(tree, node, reading_of(tree, node).yaml12)),
             Kind::List => self.of_shape(Shape::List(parts)),
             Kind::Map => {
                 let names = tree.entries(node).map(|(key, _)| tree.value(key).into_owned());

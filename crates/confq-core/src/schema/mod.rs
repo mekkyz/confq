@@ -2,6 +2,8 @@
 
 mod branches;
 mod checker;
+mod circles;
+mod compose;
 mod kinds;
 mod names;
 mod number;
@@ -13,9 +15,10 @@ mod sources;
 mod uri;
 mod values;
 mod wanted;
+mod workflow;
 
 pub use kinds::{Compared, Kinds, Role, defines_kinds};
-pub use names::{Program, names_at, unknown_names};
+pub use names::{Program, names_at, other_mistakes, unknown_names};
 pub use report::{Rule, WRONG_NAME};
 pub use sources::Draft;
 pub use wanted::{Wanted, WantedKey, can_have_more};
@@ -29,7 +32,7 @@ use crate::tree::{Kind, NodeId, Style, Tree};
 use checker::{Checker, Outcome, has_code};
 use rules::Rules;
 use sources::{At, Sources};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use values::Values;
@@ -53,8 +56,10 @@ struct Book<'t> {
     is_null_nothing: bool,
     /// For a `values.yaml` of Helm. More values can come from somewhere else.
     is_for_values: bool,
-    /// All keys of a schema that gets new ones at any time. A key that nobody knows is no mistake there.
-    all_keys: Option<HashSet<String>>,
+    /// The files of a schema that gets new keys at any time. A key that nobody knows is no mistake there.
+    growing: Vec<&'t Tree<'t>>,
+    /// All keys of these files, read when the first unknown one is found.
+    all_keys: OnceCell<HashSet<String>>,
     /// With the offset of each.
     new_keys: RefCell<BTreeSet<(String, u32)>>,
     rules: RefCell<HashMap<At, Rc<Rules>>>,
@@ -69,7 +74,8 @@ impl<'t> Book<'t> {
             is_for_go: false,
             is_null_nothing: is_kubernetes,
             is_for_values: false,
-            all_keys: None,
+            growing: Vec::new(),
+            all_keys: OnceCell::new(),
             new_keys: RefCell::default(),
             rules: RefCell::default(),
             values: RefCell::default(),
@@ -87,7 +93,8 @@ impl<'t> Book<'t> {
 
     /// True for a key that may have come after this version. Such a key is named in a note.
     fn is_new(&self, key: &str) -> bool {
-        self.all_keys.as_ref().is_some_and(|known| !known.contains(key))
+        let read = || self.growing.iter().flat_map(|tree| keys_in(tree)).collect();
+        !self.growing.is_empty() && !self.all_keys.get_or_init(read).contains(key)
     }
 
     fn checker<'c>(&'c self, tree: &'c Tree<'c>) -> Checker<'c, 'c> {
@@ -95,11 +102,19 @@ impl<'t> Book<'t> {
         Checker::new(self, tree)
     }
 
-    /// What could not be checked so far, because a part of the schema cannot be read.
-    fn notes(&self) -> Vec<Note> {
+    /// What a `$ref` leads to and is not there.
+    fn missing(&self) -> BTreeSet<String> {
         let rules = self.rules.borrow();
         let missing = rules.values().filter_map(|rules| rules.missing());
-        let missing: BTreeSet<&str> = missing.map(|address| self.sources.missing_part(address)).collect();
+        missing
+            .map(|address| self.sources.missing_part(address).to_string())
+            .collect()
+    }
+
+    /// What could not be checked so far, because a part of the schema cannot be read.
+    fn notes(&self) -> Vec<Note> {
+        let missing = self.missing();
+        let rules = self.rules.borrow();
         let patterns: usize = rules.values().map(|rules| rules.unread_patterns()).sum();
         let missing = missing
             .into_iter()
@@ -151,7 +166,7 @@ impl<'t> Schema<'t> {
         }
         let mut book = Book::new(sources, false);
         if book.sources.get(root, "x-grows").is_some() {
-            book.all_keys = Some(files.iter().flat_map(|(_, tree)| keys_in(tree)).collect());
+            book.growing = files.iter().map(|(_, tree)| *tree).collect();
         }
         book.is_for_go = book.sources.get(root, "x-for-go").is_some();
         book.is_null_nothing = book.sources.get(root, "x-null-is-nothing").is_some();
@@ -172,6 +187,11 @@ impl<'t> Schema<'t> {
     /// What could not be checked so far, because a part of the schema cannot be read.
     pub fn notes(&self) -> Vec<Note> {
         self.book.notes()
+    }
+
+    /// The number of places that a `$ref` leads to and that are not there.
+    pub fn count_missing(&self) -> usize {
+        self.book.missing().len()
     }
 
     /// A note at each key of the files that may have come after the schema, if `tree` was the only file so far.

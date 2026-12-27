@@ -5,11 +5,11 @@ use super::kinds::Role;
 use super::places::Places;
 use super::rules::{Allowed, Count, Limit, Rules, Type};
 use super::sources::At;
-use super::values::Single;
+use super::values::{Single, reading_of};
 use super::{Book, DEEPEST, INSTANCE};
 use crate::parser::template::{branch_around, branches, definitions, version_checks};
 use crate::reader::Meaning;
-use crate::suggest::{closest, slip, typing_mistake};
+use crate::suggest::{closest, slip};
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, Tree};
 use std::borrow::Cow;
@@ -271,11 +271,16 @@ impl<'s, 't> Checker<'s, 't> {
     fn with_both_readings(&mut self, at: At, node: NodeId) -> Outcome {
         self.reading = Some(Reading::Yaml12);
         let mut outcome = self.compare(at, node);
-        let is_more_than_text = !matches!(self.tree.reading(node).yaml11, Meaning::Text);
-        if !outcome.fits() && is_more_than_text && self.tree.reading(node).is_ambiguous() {
+        let is_more_than_text = !matches!(reading_of(self.tree, node).yaml11, Meaning::Text);
+        if !outcome.fits() && is_more_than_text && reading_of(self.tree, node).is_ambiguous() {
             self.reading = Some(Reading::Yaml11);
             let other = self.compare(at, node);
-            if other.fits() {
+            // a number in .env that is too large is no text of a wrong type
+            let is_right_type = !other
+                .found
+                .iter()
+                .any(|found| matches!(found.mistake, Mistake::WrongType(_)));
+            if other.fits() || self.tree.is_settings() && is_right_type {
                 outcome = other;
             }
         }
@@ -284,7 +289,7 @@ impl<'s, 't> Checker<'s, 't> {
     }
 
     fn single(&self, node: NodeId) -> Single<'t> {
-        let reading = self.tree.reading(node);
+        let reading = reading_of(self.tree, node);
         let meaning = match self.reading {
             Some(Reading::Text) => Meaning::Text,
             Some(Reading::Yaml11) => reading.yaml11,
@@ -392,6 +397,7 @@ impl<'s, 't> Checker<'s, 't> {
         let has_variable = || own.kind == Kind::Scalar && has_variable(&self.tree.value(node));
         self.tree.has_own_tag(node)
             || own.has_action
+            || self.tree.type_in_hcl(node) == Some("expression")
             || self.tree.bare_action(node).is_some()
             || has_marks()
             || has_variable()
@@ -426,6 +432,9 @@ impl<'s, 't> Checker<'s, 't> {
 
     /// Unlike a value, a key such as `$ref` can really have this name.
     fn is_open_key(&self, entry: &Entry) -> bool {
+        if self.tree.is_hcl() {
+            return self.tree.is_expression_key(entry.key);
+        }
         let is_name = entry.name.strip_prefix('$').is_some_and(is_name);
         self.stands_for_something(entry.key) && !is_name || is_placeholder(&entry.name) && self.is_nothing(entry.value)
     }
@@ -517,8 +526,8 @@ impl<'s, 't> Checker<'s, 't> {
                 if !rules.letters.allows(text.chars().count()) {
                     add(Mistake::WrongCount(Counted::Letters, rules.letters));
                 }
-                let usual = || rules.usual_words.iter().map(String::as_str);
-                if typing_mistake(&text, usual()).is_some() && !usual().any(|word| word == text) {
+                let usual: Vec<&str> = rules.usual_words.iter().map(String::as_str).collect();
+                if !usual.contains(&&*text) && slip(&text, &usual).is_some() {
                     add(Mistake::WrongValue(
                         rules.usual_words.iter().cloned().map(Some).collect(),
                     ));
@@ -997,7 +1006,7 @@ pub(super) fn has_code(tree: &Tree, document: usize) -> bool {
 
 /// Such as `${PORT:-80}`, `$PORT` and `$[[ inputs.port ]]`, which Compose, Flux, envsubst or GitLab fill in.
 fn has_variable(text: &str) -> bool {
-    text.contains("${") || text.contains("$[[") || text.strip_prefix('$').is_some_and(is_name)
+    text.contains("${") || text.contains("%{") || text.contains("$[[") || text.strip_prefix('$').is_some_and(is_name)
 }
 
 /// Capital letters with `_` between them, such as `YOUR_KEY`, and words such as `<your key>`.
