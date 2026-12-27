@@ -439,9 +439,14 @@ fn refusal(name: &str, language: Language) -> Failure {
         Language::Settings(_) => " rename,",
         _ => "",
     };
+    let last = if matches!(language, Language::Hcl(_)) {
+        " and log"
+    } else {
+        ", log and merge"
+    };
     let language = language.word();
     let message =
-        format!("this is {language}, and only get, paths, set, delete,{only_there} lint, diff and log can read it");
+        format!("this is {language}, and only get, paths, set, delete,{only_there} lint, diff{last} can read it");
     Failure::new(message).in_file(shown_name(name))
 }
 

@@ -1,8 +1,8 @@
-# Solve a git conflict in a YAML or JSON file
+# Solve a git conflict in a YAML, JSON or TOML file
 
 git merges lines. If two people change lines next to each other, it has a conflict, also if the changes are in different entries.
-`confq merge` looks at the entries and takes both changes. The examples are in YAML, and [JSON files](#json-files) such as `package.json` work
-in the same way.
+`confq merge` looks at the entries and takes both changes. The examples are in YAML. [JSON files](#json-files) such as `package.json` work in
+the same way, and so do [TOML, `.env` and INI files](#toml-env-and-ini-files) such as `Cargo.toml`.
 
 ## In the middle of a conflict
 
@@ -52,6 +52,12 @@ nothing is open, `confq merge compose.yml` writes the file right away.
 
 A script or an AI agent gets the places [as JSON](programs.md#open-places-of-a-merge).
 
+**Several files:** `confq merge` without a name solves every file with a conflict that it can read, and lists what is open in the others.
+`confq merge --dry-run` only shows it. What it cannot solve stays as git left it, and the exit code is 1 until nothing is left.
+
+**Both sides added the file:** the entries that only one side has come into it, and only what is not the same needs a choice. At least one
+entry has to be there in both.
+
 ## Three versions of a file
 
 The first file is the version that the other two come from:
@@ -99,8 +105,9 @@ writes the result into your file.
 The base has to be the version before both changes, and not the newest one of a branch. With another file, a change can be lost, because
 confq takes it for one that somebody took back. For two branches, `git merge-base main cache` names the right commit.
 
-confq takes both changes only if it can prove that every line and every value of the result comes from one of the two files and stands
-at its own place. If one place in the file does not pass, you get what `git merge-file` gives, with its marks and the exit code 1:
+confq takes both changes only if it can prove that every value and every comment of the result comes from one of the two files and stands
+at its own place. A place that both sides changed gets the marks of git, and the exit code is 1. All other changes are in the text
+already:
 
 <!-- file: other.yml -->
 ```yaml
@@ -126,6 +133,95 @@ services:
     image: redis:7
 ```
 
+Both sides of the marks are proved: ours at all marks is the same file as with `--ours ''`, and theirs the one with `--theirs ''`. If that
+is not possible, you get what `git merge-file` gives.
+
+## Lists
+
+If each item has its own `name`, confq knows it by this name. Other items are compared too, if it is clear which ones belong together:
+
+- If both sides kept the number and the order of the items, each item is known by its place.
+- If one side added items or took some out, an item is known by its `id`, `uses` without the version, `run`, `name`, or another field that
+  names it, such as `repo` for pre-commit. Two items of a list may not have the same one.
+
+So two new versions in the steps of a workflow are no conflict, also if they stand below each other:
+
+<!-- file: ci.yml -->
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: actions/setup-node@v4
+  - run: npm test
+```
+
+<!-- file: ci-ours.yml -->
+```yaml
+steps:
+  - uses: actions/checkout@v5
+  - uses: actions/setup-node@v4
+  - run: npm test -- --all
+```
+
+<!-- file: ci-theirs.yml -->
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: actions/setup-node@v5
+  - run: npm run check
+```
+
+```console
+$ confq merge ci.yml ci-ours.yml ci-theirs.yml
+ci-ours.yml: a conflict is left: both sides changed steps[2] (line 4 of the base), all other changes are in the text
+  tip: take ours there: confq merge ci.yml ci-ours.yml ci-theirs.yml --ours 'steps[2]'
+steps:
+  - uses: actions/checkout@v5
+  - uses: actions/setup-node@v5
+<<<<<<< ci-ours.yml
+  - run: npm test -- --all
+=======
+  - run: npm run check
+>>>>>>> ci-theirs.yml
+```
+
+The number in `steps[2]` counts the items of the base from 0. If both sides added or took out items, the whole list is one open place. Then
+`--both` takes the new items of both, ours first, as long as nobody changed an old one:
+
+<!-- file: ports.yml -->
+```yaml
+ports:
+  - "80:80"
+```
+
+<!-- file: ports-ours.yml -->
+```yaml
+ports:
+  - "80:80"
+  - "443:443"
+```
+
+<!-- file: ports-theirs.yml -->
+```yaml
+ports:
+  - "80:80"
+  - "8080:8080"
+```
+
+```console
+$ confq merge ports.yml ports-ours.yml ports-theirs.yml --both ports
+ports-ours.yml: solved with your choice: ports (both)
+ports:
+  - "80:80"
+  - "443:443"
+  - "8080:8080"
+$ confq merge ports.yml ports-ours.yml ports-theirs.yml --ours ports
+ports-ours.yml: solved with your choice: ports (ours)
+note: with ours for the list ports, 1 item of theirs is not in the file: line 3
+ports:
+  - "80:80"
+  - "443:443"
+```
+
 ## In every merge
 
 <!-- not run: changes the settings of git -->
@@ -133,7 +229,8 @@ services:
 confq merge --install
 ```
 
-From then on, git calls confq for `*.yml` and `*.yaml` in this repository, also in a rebase, a cherry-pick or a stash:
+From then on, git calls confq for `*.yml` and `*.yaml` in this repository, also in a rebase, a cherry-pick or a stash. JSON and TOML
+need [a flag of their own](#json-files):
 
 <!-- run
 git switch -q -c shop
@@ -151,14 +248,13 @@ Merge made by the 'ort' strategy.
  1 file changed, 3 insertions(+), 1 deletion(-)
 ```
 
-If a conflict is left, the file has the usual marks. If you can solve it with a side for each place, a line names
-[the command for it](#in-the-middle-of-a-conflict).
+If a conflict is left, the file has marks around the open places, and a line names [the command for it](#in-the-middle-of-a-conflict).
 
 - `--global` does it for all of your repositories, and `--dry-run` only shows the lines that would change.
 - It has to be set up on each computer. Nothing changes for others who work in the same repository, and the merge button on a website such
   as GitHub does not use it.
 - `--uninstall` takes the settings out of this repository. The lines `*.yml merge=confq` and `*.yaml merge=confq`, and
-  those for JSON, stay in your own attributes file, mostly `~/.config/git/attributes`, because other repositories can need them. Without
+  those for JSON and TOML, stay in your own attributes file, mostly `~/.config/git/attributes`, because other repositories can need them. Without
   the settings they do nothing, except in a repository with its own `merge.default`. `--uninstall --global` takes them out too.
 - A rule about `merge` in the `.gitattributes` of a project counts more than these lines.
 - If confq is missing later, git merges these files alone and a line says so. A git before 2.44 then has a conflict in each file that both
@@ -260,11 +356,80 @@ confq merge --install --json
 ```
 
 - It is for `*.json` and `*.jsonc`, and for YAML too. Another repository that has only `--install` still leaves its JSON to git.
-- Each entry has to be on a line of its own, as npm and most editors write it, and both sides need the same indentation. Otherwise the marks
-  stay.
+- With `//` or `/* */` in the file, each entry has to be on a line of its own, as npm and most editors write it, and both sides need the same
+  indentation. Otherwise the marks stay.
+- Without comments, everything can also be on one line, or one side can have another indentation.
 - In JSON, the order of the keys means nothing. So a new key can also stand beside another entry than before, but not below a comment.
-- git still merges `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` alone, because npm and NuGet write them. If one of them
-  has a conflict, finish `package.json` first. Then `npm install` writes the other file again.
+- git still merges `package-lock.json`, `npm-shrinkwrap.json` and `packages.lock.json` alone, because npm and NuGet
+  [write them](#files-that-a-program-writes).
+
+## TOML, .env and INI files
+
+`Cargo.toml` and `pyproject.toml` are merged like YAML. confq knows the sections, the keys, the entries in `{ }` and `[ ]` and the tables of
+a list such as `[[bin]]` by their name. The comments stay:
+
+<!-- file: base.toml -->
+```toml
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+tokio = "1.40"
+```
+
+<!-- file: ours.toml -->
+```toml
+[dependencies]
+serde = { version = "1.0.210", features = ["derive"] }
+tokio = "1.40" # see issue 12
+```
+
+<!-- file: theirs.toml -->
+```toml
+[dependencies]
+serde = { version = "1.0", features = ["derive", "rc"] }
+tokio = "1.41"
+regex = "1"
+```
+
+```console
+$ confq merge base.toml ours.toml theirs.toml
+ours.toml: solved a conflict of git, all changes are in the file: dependencies.serde (both), dependencies.tokio (both), dependencies.regex (theirs)
+[dependencies]
+serde = { version = "1.0.210", features = ["derive", "rc"] }
+tokio = "1.41" # see issue 12
+regex = "1"
+```
+
+Files such as `.env`, `setup.cfg` and `.editorconfig` work too. git does it in every merge for `*.toml` with this:
+
+<!-- not run: changes the settings of git -->
+```sh
+confq merge --install --toml
+```
+
+- `--json` and `--toml` can stand together, and YAML is always a part of it.
+- A key or a heading with blanks in front of it, and tables such as `[[bin]]` without a `name`, `id`, `path`, `module`, `package` or `url`,
+  are left to git. The line says which one it is.
+- HCL, the language of Terraform, is always left to git. A block of HCL has no name that is sure to be its own, so nothing could be proved.
+
+## Files that a program writes
+
+A lock file has checksums and versions that belong together, and only its program knows if they fit. So confq says which command writes it
+again:
+
+| File | What confq does | Command |
+|---|---|---|
+| `package-lock.json`, `npm-shrinkwrap.json` | leaves it to git | `npm install` |
+| `packages.lock.json` | leaves it to git | `dotnet restore --force-evaluate` |
+| `Cargo.lock` | leaves it to git | `cargo update --workspace` |
+| `uv.lock` | leaves it to git | `uv lock` |
+| `poetry.lock` | leaves it to git | `poetry lock` |
+| `pnpm-lock.yaml` | merges the entries | `pnpm install` |
+| `composer.lock`, `Pipfile.lock`, `flake.lock`, `Podfile.lock`, `pubspec.lock`, `Chart.lock` | merges the entries | the one of their program |
+
+`pnpm-lock.yaml` is merged on purpose: its entries are sorted and have one place each, and pnpm joins them in the same way if it finds marks.
+The line still names `pnpm install`, because only pnpm can check the result. Finish the file that you write yourself first, such as
+`package.json`. npm and pnpm can read a file with marks. The others need a whole file, and the line has the call for it, such as
+`git checkout --ours Cargo.lock`.
 
 ## Files that git joined
 
@@ -328,20 +493,25 @@ Sometimes confq stops although the result can be right:
 
 ## When the marks stay
 
-- Both sides changed the same entry, or the same list whose items do not all have their own `name`, such as `ports`. In YAML,
-  everything in brackets counts as one value.
+- Both sides changed the same entry in different ways. What both did in the same way is no conflict, and neither is a list or a script of
+  one side with all changes of the other one.
+- Both sides changed the same item of a list, and one of them made another one out of it. Or two items are equal, so nobody can tell which
+  one was changed.
 - One side renamed an entry or moved it to another map, or sorted a list, and the other one changed something there.
 - One side replaced the entry beside a new one, or changed the comment above this part of the block.
 - Both sides wrote the same comment above different new entries.
-- Both sides added or took out items of one list, and git has a conflict anywhere in the file.
+- Both sides added or took out items of one list, and git has a conflict anywhere in the file. For new items, there is
+  [`--both`](#lists).
+- Both sides changed the layout, such as the indentation, in different ways.
 - A file has several documents and gets one more, or ends with a `---` that has nothing below it.
 - The file is one of those that confq does not check.
 
 ## confq or Mergiraf?
 
-[Mergiraf](https://mergiraf.org) merges more than 40 languages and formats in this way, also program code, TOML, HCL and INI, and it solves
-about twice as many conflicts in YAML as confq. confq merges only YAML and JSON, and leaves the marks more often: it writes a result only if
-it can prove that no change is lost.
+[Mergiraf](https://mergiraf.org) merges more than 40 languages and formats in this way, also program code and HCL. confq merges YAML, JSON,
+TOML, `.env` and INI, and leaves the marks more often: it writes a result only if it can prove that no change is lost.
+
+These numbers are from confq 1.7.1, which knew less: no items without a name, no entries in brackets, and no TOML.
 
 git, confq and Mergiraf got the same conflicts from real projects:
 
@@ -373,7 +543,7 @@ git, confq and Mergiraf got the same conflicts from real projects:
 
 - **Take Mergiraf** for program code and for all formats that confq does not merge. It is also good for YAML and JSON if you look at each
   file that it solved: `mergiraf review` shows what it did.
-- **Take confq** for YAML and JSON if nobody looks at a merge without marks, such as in a rebase with many commits. In `package.json` it
+- **Take confq** for YAML, JSON and TOML if nobody looks at a merge without marks, such as in a rebase with many commits. In `package.json` it
   also solves more than Mergiraf.
 
 With Mergiraf, look above all at the scripts in a workflow. Here, one side made `npm test -- --all` out of `npm test`, and the other one
@@ -391,16 +561,13 @@ confq leaves the marks there. Half of the wrong files have such a text over seve
 and the other one changed it, and the file has only one of the two. In most of the others, something is there twice, or the file cannot be
 read any more.
 
-confq leaves the marks in many files that Mergiraf solves well: if one side has all changes of the other one and some more, or if both sides
-added a map with the same name.
-
 ### Both together
 
-git can call confq for YAML and JSON, and Mergiraf for everything else:
+git can call confq for YAML, JSON and TOML, and Mergiraf for everything else:
 
 <!-- not run: changes the settings of git -->
 ```sh
-confq merge --install --global --json
+confq merge --install --global --json --toml
 git config --global merge.mergiraf.name mergiraf
 git config --global merge.mergiraf.driver 'mergiraf merge --git %O %A %B -s %S -x %X -y %Y -p %P -l %L'
 ```
@@ -413,6 +580,7 @@ it has to stand above those of confq:
 *.yml merge=confq
 *.yaml merge=confq
 *.json merge=confq-json
+*.toml merge=confq-toml
 ```
 
 ### How it was measured

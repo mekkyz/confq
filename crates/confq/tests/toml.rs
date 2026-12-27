@@ -133,8 +133,7 @@ fn other_commands_do_not_touch_toml() {
         vec!["validate", "--schema", "one/Cargo.toml", "two/a.yml"],
         vec!["combine", "--into", "one/Cargo.toml", "one"],
     ] {
-        let message =
-            "Cargo.toml: this is TOML, and only get, paths, set, delete, rename, sort, lint, diff and log can read it";
+        let message = "Cargo.toml: this is TOML, and only get, paths, set, delete, rename, sort, lint, diff, log and merge can read it";
         place.run(&command).says(2, &[message]);
     }
     assert_eq!(place.read("one/Cargo.toml"), ONE);

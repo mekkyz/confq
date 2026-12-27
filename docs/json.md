@@ -230,5 +230,5 @@ does it by itself.
 - `patch` does not move the comments around a value along with it. A note says how many are gone.
 - A template such as `a.json.j2` with `{{ }}` outside of quotes is still read as YAML, and there comments with `//` are part of a text. A change
   that would hit such a comment stops.
-- `confq merge` needs [each entry on a line of its own](merge.md#json-files). Otherwise the conflict of git stays.
+- In JSON with comments, `confq merge` needs [each entry on a line of its own](merge.md#json-files). Otherwise the conflict of git stays.
 - Half of a character, such as `"\ud83d"` without its second part, is refused.
