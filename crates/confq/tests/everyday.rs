@@ -260,6 +260,14 @@ fn if_exists_forgives_only_what_is_gone() {
         &["delete", "a", "--if-exists"],
         &["appears twice"],
     );
+    // a --without that leaves out nothing still stops
+    let text = "s:\n  a: {p: 1, q: 2}\n";
+    for file in ["a.yml", "."] {
+        let place = Workplace::new(&[("a.yml", text)]);
+        let delete = ["delete", file, "s[*].p", "--without", "s[*].other", "--if-exists"];
+        place.run(&delete).says(2, &["so --without leaves out nothing"]);
+        assert_eq!(place.read("a.yml"), text);
+    }
     let place = Workplace::new(&[("k/a.yml", "a: 1\nb: 2\n"), ("k/b.yml", "b: 1\n")]);
     place
         .run(&["delete", "k", "gone", "--if-exists"])
@@ -669,7 +677,7 @@ fn several_files_come_from_a_choice_or_a_list() {
         ("k/b/c.yml", "v: 1\n"),
         ("k/d.toml", "v = 1\n"),
         ("k/e.yml", "v: 1\n"),
-        ("list.txt", "k/b/c.yml\r\n\nk/a.yml\nk/a.yml\n"),
+        ("list.txt", "k/b/c.yml\r\n\nk/a.yml\nk/b/../a.yml\n./k/a.yml\n"),
         ("wrong.txt", "k/a.yml\nk/gone.yml\n"),
         ("broken.txt", "k/a.yml\nlist.yml\n"),
         ("list.yml", "a: [1\n"),
@@ -780,6 +788,9 @@ fn standard_input_can_be_yaml() {
     place.write("a.yml", "a: x\nb: 1\n");
     set(&[]).says(0, &["could also be a map or a list, --yaml reads it as one"]);
     assert_eq!(place.read("a.yml"), "a: |-\n  c: 1\n  d: [2]\nb: 1\n");
+    place.write(".env", "A=1\n");
+    let env = place.run_with("c: 1\n", &["set", ".env", "A", "--stdin"]);
+    assert!(!env.messages.contains("--yaml"), "{}", env.messages);
     let quiet = place.run_with("hunter: 2", &["set", "a.yml", "b", "--stdin", "--text"]);
     assert!(!quiet.messages.contains("--yaml reads"), "{}", quiet.messages);
 }

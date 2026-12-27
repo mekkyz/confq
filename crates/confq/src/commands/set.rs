@@ -10,6 +10,7 @@ use crate::file_list::list_in;
 use crate::input::{STANDARD_INPUT, read};
 use crate::output::say_note;
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
+use crate::search::settings_for;
 use clap::{Arg, Command};
 use confq_core::program::PROGRAM;
 use confq_core::suggest::from_other_tools;
@@ -216,7 +217,8 @@ fn value_from_input(call: &Call, named: &Named, count: usize) -> Result<String> 
         let failure = Failure::new("standard input is empty, so there is no value");
         return Err(failure.tip("'' as VALUE and without --stdin writes an empty text"));
     }
-    if !call.has("yaml") && !call.has("text") && is_collection(text) {
+    let has_only_texts = settings_for(&named.file).is_some();
+    if !has_only_texts && !call.has("yaml") && !call.has("text") && is_collection(text) {
         say_note("the text from standard input could also be a map or a list, --yaml reads it as one");
     }
     Ok(text.to_string())

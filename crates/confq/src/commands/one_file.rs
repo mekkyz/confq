@@ -199,6 +199,11 @@ impl Count {
         })
     }
 
+    /// True if a `--without` leaves out nothing, so that a deletion would take more than somebody thinks.
+    pub(super) fn has_idle(&self, request: &Request) -> bool {
+        self.idle(request).next().is_some()
+    }
+
     pub(super) fn say_idle(&self, request: &Request, place: &str) {
         for message in self.idle(request).map(|(message, _)| message).chain(self.empty.notes()) {
             say_note(format!("{place}: {message}"));
@@ -364,8 +369,10 @@ fn asks_for_new_item(request: &Request, condition: &Condition) -> bool {
             return false;
         };
         let list = wanted.address().and_then(Address::list_of_new_item);
-        let items = list.map(|list| list.with_every_entry());
-        condition.has_value_in(value) && items.is_some_and(|items| condition.address.is_in(&items))
+        list.map(|list| list.with_every_entry()).is_some_and(|items| {
+            let is_item = condition.address == items;
+            condition.address.is_in(&items) && condition.has_value_in(value, is_item)
+        })
     };
     condition.is_without && request.steps.iter().any(gets_it)
 }

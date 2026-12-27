@@ -75,7 +75,9 @@ fn read(list: &str) -> Result<Vec<String>> {
     let ends: &[char] = if text.contains('\0') { &['\0'] } else { &['\n'] };
     let names = text.split(ends).map(|name| name.strip_suffix('\r').unwrap_or(name));
     let mut known = HashSet::new();
-    let names = names.filter(|name| !name.trim().is_empty() && known.insert(name.to_string()));
+    // ./a.yml and a.yml are the same file
+    let real = |name: &str| real_place(name).unwrap_or_else(|_| PathBuf::from(name));
+    let names = names.filter(|name| !name.trim().is_empty() && known.insert(real(name)));
     let names: Vec<String> = names.map(str::to_string).collect();
     if names.is_empty() {
         return Err(wrong("is empty".into()));
