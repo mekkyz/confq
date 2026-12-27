@@ -534,5 +534,6 @@ fn changed_value(before: &Tree, after: &Tree, document: usize, step: &Difference
         new: step.after.as_ref().map(|path| text_of(after, document, path)),
         name: None,
         to: None,
+        comment: None,
     }
 }
