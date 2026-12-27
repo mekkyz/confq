@@ -1883,6 +1883,18 @@ fn only_one_document_is_deleted_at_a_time() {
 }
 
 #[test]
+fn a_flag_that_counts_only_once_says_so() {
+    let place = Workplace::new(&[("f.yml", "a: {b: 1}\nc: 2\n")]);
+    let note = "--depth is there more than once, and only the last one counts";
+    let ran = place.run(&["paths", "f.yml", "--depth", "2", "--depth=1"]);
+    ran.expect(0, "a\t{1 key}\nc\t2\n", &[note]);
+    for flags in [["--depth=1", "--depth=1"], ["--format=json", "--format=text"]] {
+        let ran = place.run(&[&["paths", "f.yml"], &flags[..]].concat());
+        assert_eq!((ran.code, ran.messages.as_str()), (0, ""), "{flags:?}");
+    }
+}
+
+#[test]
 fn a_note_says_how_the_printed_text_differs_from_the_file() {
     let text = "# the log\nx: &log {size: 1}\nweb:\n  log: *log\ndb:\n  <<: *log\n  tty: true\n  # the end\n";
     let place = Workplace::new(&[("a.yml", text), ("plain.yml", "a:\n  # one\n  b: 1\n")]);

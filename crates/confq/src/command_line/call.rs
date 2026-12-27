@@ -59,10 +59,9 @@ impl Call {
         self.matches.value_source(flag) == Some(ValueSource::CommandLine)
     }
 
+    /// The last one if there are several.
     pub(crate) fn value(&self, flag: &str) -> Option<String> {
-        self.matches
-            .get_one::<String>(flag)
-            .map(|value| super::numbers::restore(value))
+        self.values(flag).pop()
     }
 
     /// The file that a path of this command is about.

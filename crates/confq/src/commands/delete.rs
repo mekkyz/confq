@@ -9,7 +9,7 @@ use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, settle};
 use crate::places::{Choice, Named, Wanted, document_name, kind_and_name, refuse_files_as_paths};
-use clap::{Arg, ArgAction, Command};
+use clap::{Arg, Command};
 use confq_core::program::PROGRAM;
 use confq_core::{Editor, Note, Problem, SetOptions, Settings};
 
@@ -64,11 +64,7 @@ fn define(command: Command) -> Command {
         )
         .arg(switch("whole", "Remove the whole document of --document"))
         .arg(dry_run("Show the changed lines, write nothing"));
-    let command = Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()));
-    command.mut_args(|flag| match flag.get_id().as_str() {
-        "document" => flag.action(ArgAction::Append),
-        _ => flag,
-    })
+    Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()))
 }
 
 fn run(call: &Call) -> Result<Answer> {

@@ -797,6 +797,49 @@ spec:
 }
 
 #[test]
+fn several_files_with_definitions_go_together() {
+    let definition = |kind: &str| {
+        format!(
+            "kind: CustomResourceDefinition\nspec:\n  group: example.com\n  names: {{kind: {kind}}}\n  versions:\n    \
+             - name: v1\n      schema: {{openAPIV3Schema: {{properties: {{spec: {{type: object, properties: {{size: \
+             {{type: integer}}}}}}}}}}}}\n"
+        )
+    };
+    let object = |kind: &str| format!("apiVersion: example.com/v1\nkind: {kind}\nspec: {{sizes: 1}}\n");
+    let place = Workplace::new(&[
+        ("shop.yml", &definition("Shop")),
+        ("crds/bar.yml", &definition("Bar")),
+        ("k8s.yml", &[object("Shop"), object("Bar")].join("---\n")),
+        ("plain.json", r#"{"type": "object"}"#),
+    ]);
+    let found = "k8s.yml:3:8: sizes is no key of spec in a Shop. Did you mean size? (unknown-key)\n\
+                 k8s.yml:7:8: sizes is no key of spec in a Bar. Did you mean size? (unknown-key)\n";
+    for [first, second] in [["shop.yml", "crds"], ["crds", "shop.yml"]] {
+        let ran = place.run(&["validate", "k8s.yml", "--schema", first, "--schema", second]);
+        let last = "2 findings in 1 file, compared with Kubernetes 1.31 to 1.38, crds, shop.yml";
+        ran.expect(1, found, &[last]);
+    }
+    // nothing says which of the two belongs to the file
+    for [first, second] in [["shop.yml", "plain.json"], ["plain.json", "shop.yml"]] {
+        let ran = place.run(&["validate", "k8s.yml", "--schema", first, "--schema", second]);
+        ran.expect(
+            2,
+            "",
+            &["plain.json is a JSON Schema", "use one call for each JSON Schema"],
+        );
+    }
+    let ran = place.run(&[
+        "validate",
+        "k8s.yml",
+        "--schema",
+        "plain.json",
+        "--schema",
+        "plain.json",
+    ]);
+    ran.expect(0, "", &["no findings in 1 file, compared with plain.json"]);
+}
+
+#[test]
 fn a_file_can_name_its_own_schema() {
     let with = |comment: &str, rest: &str| format!("# hello\n{comment}\n{rest}");
     let place = Workplace::new(&[

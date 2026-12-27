@@ -12,9 +12,9 @@ pub(crate) use call::{Call, HIDDEN_VALUE, command_in, corrected, example, shell_
 use crate::commands::{self, ALL, Entry, library, look, tool};
 use crate::failure::{Answer, Failure, Result};
 use crate::language;
-use crate::output::{has_printed, print_bytes};
+use crate::output::{has_printed, print_bytes, say_note};
 use crate::view::Options;
-use clap::{ArgAction, Command};
+use clap::{Arg, ArgAction, Command};
 use confq_core::program::PROGRAM;
 use std::process::ExitCode;
 
@@ -72,9 +72,40 @@ fn start(arguments: Vec<String>) -> Result<Answer> {
 
 pub(crate) fn run_entry(entry: &Entry, arguments: Vec<String>) -> Result<Answer> {
     match read_call(entry, arguments)? {
-        Some(call) => (entry.run)(&call),
+        Some(call) => {
+            say_repeated(entry, &call);
+            (entry.run)(&call)
+        }
         None => help::show(&[entry.name.to_string()]),
     }
+}
+
+/// Names a flag that takes one value and got two different ones, because the first one does nothing.
+fn say_repeated(entry: &Entry, call: &Call) {
+    let command = (entry.define)(Command::new(entry.name));
+    if entry.name == "delete" && call.has("whole") {
+        // two documents are an error there
+        return;
+    }
+    // the output already shows which format counts
+    let names = command
+        .get_arguments()
+        .filter(|flag| takes_one_value(flag) && flag.get_long() != Some("format"));
+    for name in names {
+        let values = call.values(name.get_id().as_str());
+        if values.iter().any(|value| Some(value) != values.last()) {
+            let name = name.get_long().unwrap_or_default();
+            say_note(format!(
+                "--{name} is there more than once, and only the last one counts"
+            ));
+        }
+    }
+}
+
+/// True for a flag such as `--output FILE`.
+fn takes_one_value(flag: &Arg) -> bool {
+    let is_single = flag.get_num_args().is_none_or(|count| count.max_values() == 1);
+    flag.get_long().is_some() && is_single && matches!(flag.get_action(), ArgAction::Set)
 }
 
 /// The call with its flags and words, `None` if it asks for the help.
@@ -119,15 +150,23 @@ fn definition(entry: &Entry) -> Command {
         .disable_help_flag(true)
         .after_help(format!("Examples:\n{}", entry.examples.trim_matches('\n')))
         .arg(
-            clap::Arg::new("help")
+            Arg::new("help")
                 .long("help")
                 .short('h')
                 .action(ArgAction::HelpShort)
                 .help("Show this help"),
         );
     command
-        // the command itself can say more about a missing word
-        .mut_args(|argument| argument.required(false))
+        .mut_args(|argument| {
+            // the command itself can say more about a missing word
+            let argument = argument.required(false);
+            if takes_one_value(&argument) {
+                // the last one counts, but all of them are known
+                argument.action(ArgAction::Append)
+            } else {
+                argument
+            }
+        })
         .hide(entry.group.is_none())
 }
 

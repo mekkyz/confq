@@ -4,7 +4,7 @@ use super::built_in::BuiltIn;
 use super::findings::{findings_arguments, format, ignored, names, say_summary, with_excerpts, wrong_comment};
 use super::judges::{File, Judges, Remarks};
 use super::kustomize::Patches;
-use super::schema_files::{SchemaFile, from_disk, read_definitions, read_schema, schema_of};
+use super::schema_files::{SchemaFile, from_disk, read_schemas, schema_of};
 use super::{Entry, Group, option, repairs};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
@@ -12,12 +12,11 @@ use crate::input::{STANDARD_INPUT, Source, needs_whole, shown_name};
 use crate::language::is_markdown_name;
 use crate::output::{is_person_reading, plural, print_bytes, say, say_note, say_notes, some_of};
 use crate::search::is_markdown_pattern;
-use clap::{Command, ValueHint};
+use clap::{ArgAction, Command, ValueHint};
 use confq_core::lint::{Checked, Format, without_exceptions};
 use confq_core::schema::{Rule, defines_kinds};
 use confq_core::text::on_one_line;
 use confq_core::{Tree, parse};
-use std::path::Path;
 
 pub(super) const ENTRY: Entry = Entry {
     name: "validate",
@@ -43,7 +42,8 @@ one is only a note.
 
 For other files, --schema names a JSON Schema, in JSON or YAML and in the drafts 4
 to 2020-12. For your own kinds of Kubernetes, it names a CustomResourceDefinition
-or a folder with some. A file can also name its schema in a comment at its top:
+or a folder with some, and it can be there several times. A file can also name its
+schema in a comment at its top:
 
   # yaml-language-server: $schema=schema.json
 
@@ -72,7 +72,7 @@ compared. What an action writes is not known, so nothing is called missing. A
 variable such as ${PORT} and a placeholder such as YOUR_KEY or <key> can be any
 value. confq does not look at 'format' in a schema, and not at the rules in the
 language CEL.",
-    usage: "FILE... [--schema FILE] [OPTIONS]",
+    usage: "FILE... [--schema FILE]... [OPTIONS]",
     examples: "
   confq validate k8s
   confq validate .gitlab-ci.yml
@@ -84,8 +84,9 @@ language CEL.",
 };
 
 fn define(command: Command) -> Command {
-    let schema =
-        option("schema", "FILE", "A JSON Schema, or CustomResourceDefinitions").value_hint(ValueHint::FilePath);
+    let schema = option("schema", "FILE", "A JSON Schema, or CustomResourceDefinitions")
+        .value_hint(ValueHint::FilePath)
+        .action(ArgAction::Append);
     findings_arguments(command.arg(schema))
 }
 
@@ -94,22 +95,23 @@ fn run(call: &Call) -> Result<Answer> {
     if words.is_empty() {
         return Err(Failure::wrong_use("FILE is missing").tip("a . compares all files in this folder"));
     }
-    let schema = call.value("schema");
-    if schema.as_deref() == Some(STANDARD_INPUT) && words.iter().any(|word| word == STANDARD_INPUT) {
+    let mut schemas: Vec<String> = Vec::new();
+    for place in call.values("schema") {
+        if !schemas.contains(&place) {
+            schemas.push(place);
+        }
+    }
+    let is_input = |word: &String| word == STANDARD_INPUT;
+    if schemas.iter().any(is_input) && words.iter().any(is_input) {
         return Err(Failure::wrong_use("FILE and --schema cannot both be standard input"));
     }
     let format = format(call)?;
     let ignored = ignored::<Rule>(call)?;
-    let is_folder = schema.as_deref().is_some_and(|place| Path::new(place).is_dir());
-    let files = match &schema {
-        Some(place) if is_folder => read_definitions(call, place)?,
-        Some(place) => read_schema(call, place)?,
-        None => Vec::new(),
-    };
+    let files = read_schemas(call, &schemas)?;
     let trees: Vec<Tree> = files.iter().map(SchemaFile::tree).collect::<Result<_>>()?;
     let built_in = BuiltIn::ALL.map(|schema| (schema, parse(schema.text())));
-    let judges = match &schema {
-        Some(place) if !trees.iter().any(defines_kinds) => {
+    let judges = match schemas.as_slice() {
+        [place] if !trees.iter().any(defines_kinds) => {
             Judges::Own(schema_of(place, &files, &trees)?, shown_name(place).to_string())
         }
         _ => Judges::built_in(&built_in, &trees)?,
@@ -187,10 +189,13 @@ fn run(call: &Call) -> Result<Answer> {
     say_templates(&templates, "only the keys and values that stand there are compared");
     say_templates(&left_out, "not compared, because it is no YAML before it has run");
     remarks.say(&judges);
-    say_notes(
-        schema.as_deref().map_or("the built-in schema", shown_name),
-        &judges.notes(),
-    );
+    let shown: Vec<&str> = schemas.iter().map(|place| shown_name(place)).collect();
+    let shown = if shown.is_empty() {
+        "the built-in schema".into()
+    } else {
+        shown.join(" and ")
+    };
+    say_notes(&shown, &judges.notes());
     let is_without_schema = checked.is_empty() && remarks.has_only_other_files();
     let mut result = Failure::all(failures);
     if result.is_ok() && is_without_schema {
@@ -212,8 +217,8 @@ fn run(call: &Call) -> Result<Answer> {
         return Ok(Answer::Fine);
     }
     // the kinds of a folder are added to the built-in ones
-    if let (Some(place), Judges::BuiltIn { .. }) = (&schema, &judges) {
-        remarks.add_used(shown_name(place));
+    if let Judges::BuiltIn { .. } = judges {
+        schemas.iter().for_each(|place| remarks.add_used(shown_name(place)));
     }
     let used = remarks.used();
     let how = format!(", compared with {used}");

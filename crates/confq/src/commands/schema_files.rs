@@ -58,8 +58,30 @@ impl SchemaFile {
     }
 }
 
+/// The files behind `--schema`. Only definitions of kinds go together, because nothing says which file belongs to which JSON Schema.
+pub(super) fn read_schemas(call: &Call, places: &[String]) -> Result<Vec<SchemaFile>> {
+    let mut all = Vec::new();
+    for place in places {
+        let files = if Path::new(place).is_dir() {
+            read_definitions(call, place)?
+        } else {
+            read_schema(call, place)?
+        };
+        let trees: Vec<Tree> = files.iter().map(SchemaFile::tree).collect::<Result<_>>()?;
+        if places.len() > 1 && !trees.iter().any(defines_kinds) {
+            let name = shown_name(place);
+            let message = format!("{name} is a JSON Schema, and it cannot be together with another --schema");
+            let tip = "use one call for each JSON Schema, only files with CustomResourceDefinitions go together";
+            return Err(Failure::new(message).tip(tip));
+        }
+        drop(trees);
+        all.extend(files);
+    }
+    Ok(all)
+}
+
 /// The schema, and the files next to it that it needs.
-pub(super) fn read_schema(call: &Call, place: &str) -> Result<Vec<SchemaFile>> {
+fn read_schema(call: &Call, place: &str) -> Result<Vec<SchemaFile>> {
     let file = without_scheme(place);
     let place = file.as_deref().unwrap_or(place);
     if place.contains("://") {
@@ -132,7 +154,7 @@ pub(super) fn schema_of<'t>(place: &str, files: &'t [SchemaFile], trees: &'t [Tr
 }
 
 /// All files of a folder that define kinds of Kubernetes with CustomResourceDefinitions.
-pub(super) fn read_definitions(call: &Call, folder: &str) -> Result<Vec<SchemaFile>> {
+fn read_definitions(call: &Call, folder: &str) -> Result<Vec<SchemaFile>> {
     let (mut files, mut failures) = (Vec::new(), Vec::new());
     let found = find_most_yaml(call, folder, &[], false, &mut failures);
     Failure::all(failures)?;
