@@ -10,7 +10,7 @@ pub(super) fn protect(command: &str, arguments: &[String]) -> Vec<String> {
         .position(|argument| argument == "--")
         .unwrap_or(arguments.len());
     let mark = |(place, argument): (usize, &String)| {
-        let is_marked = is_line_of_input(argument) || command == "set" && is_value(argument);
+        let is_marked = is_line_of_input(argument) || is_word_of(command, argument);
         if place < end && is_marked {
             format!("{MARK}{argument}")
         } else {
@@ -25,6 +25,15 @@ fn is_line_of_input(argument: &str) -> bool {
     argument
         .strip_prefix("-:")
         .is_some_and(|rest| rest.starts_with(|letter: char| letter.is_ascii_digit()))
+}
+
+/// True for a word with a minus that this command takes: a value of `set`, or an expression such as `-.a` and `-(1 + 2)`.
+pub(super) fn is_word_of(command: &str, argument: &str) -> bool {
+    match command {
+        "set" => is_value(argument),
+        "query" | "update" => is_value(argument) || argument.starts_with("-.") || argument.starts_with("-("),
+        _ => false,
+    }
 }
 
 /// True for `-5`, `-.5`, `-.inf` and a list such as `- a`.
@@ -55,6 +64,8 @@ mod tests {
             ("set a.yml b -x -n", vec![]),
             ("set - b -- -5", vec![]),
             ("get a.yml -5", vec![]),
+            ("query a.yml -.a -n", vec!["-.a"]),
+            ("update a.yml -(.a) -5", vec!["-(.a)", "-5"]),
             ("get -:5 --document 1", vec!["-:5"]),
         ] {
             let typed = words(typed);

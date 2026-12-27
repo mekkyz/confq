@@ -8,7 +8,9 @@ mod combine;
 mod completion;
 mod delete;
 mod diff;
+mod differences;
 mod docs;
+mod documents;
 mod edit;
 mod findings;
 mod generated;
@@ -37,6 +39,7 @@ mod patch;
 mod patched;
 mod paths;
 mod put_back;
+mod query;
 mod questions;
 mod rename;
 mod repairs;
@@ -46,10 +49,12 @@ mod sort;
 mod split;
 mod targets;
 pub(crate) mod tool;
+mod update;
 mod validate;
 mod version;
 pub(crate) mod wanted;
 mod why;
+mod write_data;
 
 use crate::command_line::Call;
 use crate::failure::{Answer, Result};
@@ -116,6 +121,8 @@ pub(crate) const ALL: &[Entry] = &[
     sort::ENTRY,
     edit::ENTRY,
     patch::ENTRY,
+    query::ENTRY,
+    update::ENTRY,
     paths::ENTRY,
     why::ENTRY,
     log::ENTRY,

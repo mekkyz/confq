@@ -1,5 +1,6 @@
 //! What changed as JSON, for all commands that change values.
 
+use super::differences::Difference;
 use super::json_values::{self, without_pointer};
 use super::new_keys::UnknownKey;
 use super::one_file::{FileChange, is_same};
@@ -93,6 +94,45 @@ impl Report {
                 fields.extend(tree.and_then(|tree| own_comments::field_of_change(tree, document, path)));
                 self.changes.push(object(&fields));
             }
+        }
+    }
+
+    /// What an expression has changed. An item can have another number after the change.
+    pub(super) fn add_differences(&mut self, change: &FileChange, differences: &[(usize, Difference)], is_trial: bool) {
+        let (before, after) = change.yaml();
+        let before = parse_named(&change.place, before);
+        let after = before.read_again(after);
+        let names = document_names(&before);
+        for (document, step) in differences {
+            let document = *document;
+            let find = |tree: &Tree, path: &Path| {
+                let found = tree.find(document, path).ok()?;
+                Some((text_in(tree, document, path, found.value), tree.line_number(&found)))
+            };
+            let old = if step.is_new() {
+                None
+            } else {
+                find(&before, &step.place)
+            };
+            let new = step.after.as_ref().and_then(|path| find(&after, path));
+            let Some(what) = what_changed(&old, &new) else {
+                continue;
+            };
+            let shown = step.after.as_ref().unwrap_or(&step.place).to_string();
+            let mut fields = fields(&change.place, &names, document, &shown, what);
+            let is_old = old.is_some();
+            for (name, found) in [("old", old), ("new", new)] {
+                let Some((text, line)) = found else { continue };
+                if is_trial && !change.hides_values {
+                    fields.push(format!("\"{name}\": {}", json::string(&text)));
+                }
+                fields.push(format!("\"{name}_line\": {line}"));
+            }
+            fields.extend(object_name(&before, document).as_deref().map(object_field));
+            if is_old && !change.hides_values {
+                fields.extend(own_comments::field_of_change(&before, document, &step.place));
+            }
+            self.changes.push(object(&fields));
         }
     }
 

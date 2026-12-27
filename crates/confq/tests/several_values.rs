@@ -305,13 +305,13 @@ fn operators_of_other_programs_are_no_conditions() {
             "--where",
             "services[*].cpus>=2",
             ">=",
-            "https://github.com/mikefarah/yq can do this",
+            "an expression can do this, see 'confq query --help', and 'confq update --help' to change a file with one",
         ),
         (
             "--where",
             "services[*].cpus<2",
             "<",
-            "https://github.com/mikefarah/yq can do this",
+            "an expression can do this, see 'confq query --help', and 'confq update --help' to change a file with one",
         ),
     ] {
         let message = format!("{flag} compares with = and knows no {operator}\n");
@@ -668,9 +668,9 @@ fn a_path_for_yq_gets_the_one_for_confq() {
             2,
             "",
             &[
-                "error: confq has paths, but no language like the one of yq\n",
+                "error: a path cannot calculate, compare or choose\n",
                 "tip: for entries that have a key or a value, or do not, see --where and --without in 'confq get --help'\n",
-                "tip: https://github.com/mikefarah/yq can do this\n",
+                "tip: an expression can do this, see 'confq query --help', and 'confq update --help' to change a file with one\n",
             ],
         );
     }
