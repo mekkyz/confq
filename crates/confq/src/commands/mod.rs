@@ -192,9 +192,16 @@ fn dry_run(help: &'static str) -> Arg {
     switch("dry-run", help).short('n')
 }
 
+/// See [`file_list`](crate::file_list).
+fn files_from() -> Arg {
+    option("files-from", "LIST", "Read the names of the files here, - is a pipe")
+        .value_hint(ValueHint::FilePath)
+        .allow_hyphen_values(true)
+}
+
 /// For a build server, with the exit code of a difference.
 fn check() -> Arg {
-    switch("check", "Write nothing, exit code 1 if something would change")
+    switch("check", "Write nothing, exit code 1 for a change")
 }
 
 fn force(help: &'static str) -> Arg {

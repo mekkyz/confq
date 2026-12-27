@@ -339,7 +339,8 @@ fn read_item(text: &str) -> Option<(Typed, &str)> {
     };
     let step = match sign {
         Comparison::Same => Typed::Item { key, value },
-        sign => Some(compared(name, sign, &value)).filter(|_| sign.takes(&value) && !value.is_empty())?,
+        sign if value.is_empty() || !sign.takes(&value) => return None,
+        sign => compared(name, sign, &value),
     };
     Some((step, after))
 }

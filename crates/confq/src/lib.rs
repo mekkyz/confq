@@ -9,6 +9,7 @@ mod conditions;
 mod editor;
 mod failure;
 mod fence;
+mod file_list;
 pub mod files;
 pub mod history;
 mod input;

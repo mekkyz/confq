@@ -13,6 +13,7 @@ use super::schema_files::from_disk;
 use super::targets::needs_create;
 use crate::command_line::{Call, example, shell_word};
 use crate::failure::{Answer, Failure, Result};
+use crate::file_list::{folder_around, list_in, names as names_in_list, real_place};
 use crate::files::{Options, Planned};
 use crate::input::{STANDARD_INPUT, Source, settle, settle_folder, shown_name, yaml_of};
 use crate::language::{is_toml_name, parse_named};
@@ -33,7 +34,7 @@ const MOST_SHOWN: usize = 5;
 /// True if the word means several files.
 pub(super) fn is_several(word: &str) -> bool {
     let place = Folder::new(word);
-    word != STANDARD_INPUT && place.is_dir() || is_pattern(word) && !place.exists()
+    list_in(word).is_some() || word != STANDARD_INPUT && place.is_dir() || is_pattern(word) && !place.exists()
 }
 
 /// Changes all YAML files of a folder or a pattern.
@@ -56,7 +57,15 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         let message = "a line leads to a value of one file only, so name a path";
         return Err(Failure::wrong_use(message));
     }
-    let folder = if Folder::new(word).is_dir() {
+    let folder = if let Some(list) = list_in(word) {
+        let names = names_in_list(list)?;
+        for name in names.iter().filter(|name| !Folder::new(name).exists()) {
+            // before anything else looks for its folder
+            Source::read(call, name)?;
+        }
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        folder_around(&names)?.to_string_lossy().into_owned()
+    } else if Folder::new(word).is_dir() {
         word.to_string()
     } else {
         fixed_folder(word)
@@ -153,7 +162,7 @@ pub(super) fn change_files(call: &Call, word: &str, request: &Request) -> Result
         say_lacking(&count.lacking, request);
     }
     if !request.is_trial && !changes.is_empty() {
-        write(&folder, &changes)?;
+        write(&folder, &changes, list_in(word).is_some())?;
     }
     let (mut new_keys, read) = (NewKeys::default(), from_disk(call));
     let look = |change: &FileChange| {
@@ -486,15 +495,21 @@ fn settle_all(files: &[FoundFile]) -> Result<bool> {
         .try_fold(false, |is_settled, file| Ok(settle(&file.place)? || is_settled))
 }
 
-fn write(folder: &str, changes: &[FileChange]) -> Result<()> {
+fn write(folder: &str, changes: &[FileChange], is_list: bool) -> Result<()> {
     // "k8s//a" and "k8s/a" are the same
-    let name = |place: &str| {
-        let place = Folder::new(place);
-        stored_name(&place.strip_prefix(folder).unwrap_or(place).to_string_lossy())
+    let name = |place: &str| -> Result<String> {
+        // the names in a list can lead out of the folder and back
+        let real = if is_list { Some(real_place(place)?) } else { None };
+        let place = real.as_deref().unwrap_or(Folder::new(place));
+        Ok(stored_name(
+            &place.strip_prefix(folder).unwrap_or(place).to_string_lossy(),
+        ))
     };
-    let planned = changes
-        .iter()
-        .map(|change| Planned::file(name(&change.place), change.after.text.as_str()).made_from(change.before.as_str()));
-    write_all(Folder::new(folder), planned.collect(), &Options::default())?;
+    let planned = changes.iter().map(|change| {
+        let file = Planned::file(name(&change.place)?, change.after.text.as_str());
+        Ok(file.made_from(change.before.as_str()))
+    });
+    let planned = planned.collect::<Result<Vec<_>>>()?;
+    write_all(Folder::new(folder), planned, &Options::default())?;
     Ok(())
 }

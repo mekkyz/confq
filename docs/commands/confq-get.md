@@ -3,17 +3,17 @@
 Print values.
 
 ```text
-confq get FILE PATH [OPTIONS]
+confq get FILE PATH... [OPTIONS]
 confq get FILE:LINE[:COLUMN] [OPTIONS]
 ```
 
 A single value is printed without its quotes, a map or a list as it is in the file, but with the values of its aliases. `''` is the whole file without the comments around it. Merge keys (`<<`) are followed. TOML, `.env` and INI work too.
 
-Keys are separated by dots, and items of a list are counted from `[0]`: `ports[0]` or `ports.0`, or `containers[name=web]` for the item with this name. Keys with dots need double quotes. A path that starts with `/` is a JSON Pointer.
+Keys are separated by dots, and items of a list are counted from `[0]`: `ports[0]` or `ports.0`, `[-1]` is the last one, and `containers[name=web]` the one with this name. Keys with dots need double quotes. Several paths print one line each, all or none. A path that starts with `/` is a JSON Pointer.
 
-`[*]` is every entry of a map or a list, and `[**]` is any depth. Then, and for a folder or a pattern in quotes as `FILE`, each value is one line, from all documents. Maps and lists between them are left out, and a note says so. If a star finds nothing, a note says that, and the exit code is 0. It is 2 if the keys in front of it are missing or a key is most likely a typo. A text over several lines is an error there, `confq paths` and `--format json` can show it.
+`[*]` is every entry of a map or a list, and `[**]` is any depth. Then, and for a folder or a pattern in quotes as `FILE`, each value is one line. Maps and lists between them are left out with a note, only `--format` data prints them too, as JSON on one line. If a star finds nothing, the exit code is 0. It is 2 if the keys in front of it are missing or a key is most likely a typo.
 
-`--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries: with the path `services[*].image`, `--without` `services[*].restart` leaves the services that have no restart.
+`--where` and `--without` choose documents, with `=` `!=` `<` `>` `<=` `>=`, or `~=` for a text with a `*` in it. If they start with the same `[*]` as `PATH`, they choose entries.
 
 `FILE:LINE` is the value on this line, and `--path` prints the path that leads there. If several documents (`---`) have the path, `--document` chooses one. In a template with lines such as `{{- if }}`, no value with an action is printed.
 
@@ -42,6 +42,16 @@ $ confq get compose.yml 'services.web.ports[0]'
 80:80
 $ confq get --path compose.yml:7
 services.db.image
+```
+
+Several paths print one line each, all of them or none. `--default` is for a value that is missing or `null`:
+
+```console
+$ confq get compose.yml services.web.image 'services.web.ports[-1]'
+nginx:1.27
+80:80
+$ confq get compose.yml services.web.tty --default false
+false
 ```
 
 In a file with several documents, a number or a name chooses one:
@@ -143,6 +153,13 @@ $ confq get compose.yml 'services[*].image' --format json
 ]
 ```
 
+`--format data` prints only the value, on one line:
+
+```console
+$ confq get compose.yml services.web --format data
+{"image": "nginx:1.27", "ports": ["80:80"], "environment": {"DEBUG": "no"}}
+```
+
 In a Markdown file, the YAML between the two lines `---` at the top is read:
 
 <!-- file: post.md -->
@@ -173,6 +190,12 @@ All forms of a path are in [How to write a path](../path-syntax.md).
 
 ## Flags
 
+### `--default`
+
+`--default <VALUE>`
+
+Print this if nothing is there, or null.
+
 ### `--path`
 
 Print the path and not the value.
@@ -183,7 +206,7 @@ Print the comments at a value too, in front of it.
 
 ### `--format`
 
-`--format <text|json>`
+`--format <text|json|data>`
 
 How to show the values.
 
@@ -193,17 +216,29 @@ How to show the values.
 
 What standard input is, such as toml or env.
 
+### `--files-from`
+
+`--files-from <LIST>`
+
+Read the names of the files here, `-` is a pipe.
+
 ### `--document`
 
 `--document <NUMBER|NAME>`
 
-One of several documents: a number, or a name such as `Deployment/web`.
+One of several documents, 2 or `Deployment/web`.
 
 ### `--where`
 
 `--where <PATH[=VALUE]>`
 
-Only where this key or value is, such as `kind=Deployment`. Several must all be true.
+Only where this is, such as `kind=Deployment`.
+
+### `--or`
+
+`--or <PATH[=VALUE]>`
+
+Or where this is, for the `--where` before it.
 
 ### `--without`
 

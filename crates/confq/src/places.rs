@@ -3,6 +3,7 @@
 use crate::command_line::{Call, completion, example, shell_word};
 use crate::conditions::{Condition, Conditions, Fit};
 use crate::failure::{Cause, Failure, Result};
+use crate::file_list::list_in;
 use crate::files::read_content;
 use crate::input::{STANDARD_INPUT, Source, is_same_file, shown_name};
 use crate::language::{is_toml_name, telling_name};
@@ -42,7 +43,8 @@ impl Named {
             file: file.to_string(),
             line: Some(line),
         };
-        let Some((before, last)) = split_number(text).filter(|_| !exists(text)) else {
+        let is_file = |text: &str| exists(text) || list_in(text).is_some();
+        let Some((before, last)) = split_number(text).filter(|_| !is_file(text)) else {
             return whole;
         };
         match split_number(before).filter(|_| !exists(before)) {
@@ -409,7 +411,7 @@ impl Choice {
                 .value_name("NUMBER|NAME")
                 .allow_hyphen_values(true)
                 .add(completion::document_completer())
-                .help("One of several documents: a number, or a\nname such as Deployment/web"),
+                .help("One of several documents, 2 or Deployment/web"),
         )
     }
 

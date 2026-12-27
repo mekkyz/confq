@@ -11,6 +11,7 @@ pub(crate) use call::{Call, HIDDEN_VALUE, command_in, corrected, example, shell_
 
 use crate::commands::{self, ALL, Entry, library, look, tool};
 use crate::failure::{Answer, Failure, Result};
+use crate::file_list;
 use crate::language;
 use crate::output::{has_printed, print_bytes};
 use crate::view::Options;
@@ -79,7 +80,17 @@ pub(crate) fn run_entry(entry: &Entry, arguments: Vec<String>) -> Result<Answer>
 
 /// The call with its flags and words, `None` if it asks for the help.
 pub(crate) fn read_call(entry: &Entry, arguments: Vec<String>) -> Result<Option<Call>> {
-    let protected = numbers::protect(entry.name, &arguments);
+    let with_list = file_list::as_file(&arguments).filter(|_| takes_list(entry));
+    let protected = match &with_list {
+        Some((words, place)) => {
+            let mut words = numbers::protect(entry.name, words);
+            if let Some(word) = words.get_mut(*place) {
+                *word = numbers::marked(word);
+            }
+            words
+        }
+        None => numbers::protect(entry.name, &arguments),
+    };
     let words = std::iter::once("confq").chain(protected.iter().map(String::as_str));
     let matches = match command().try_get_matches_from(words) {
         Ok(matches) => matches,
@@ -90,8 +101,20 @@ pub(crate) fn read_call(entry: &Entry, arguments: Vec<String>) -> Result<Option<
         return Err(Failure::wrong_use("the command is missing"));
     };
     let call = Call::new(entry.name, arguments, matches.clone());
+    if with_list.is_some() && call.is_given("files-from") {
+        return Err(Failure::wrong_use(
+            "--files-from is there twice, and there is only one list",
+        ));
+    }
     language::check(&call, call.language().as_deref(), &call.files())?;
     Ok(Some(call))
+}
+
+fn takes_list(entry: &Entry) -> bool {
+    let command = (entry.define)(Command::new(entry.name));
+    command
+        .get_arguments()
+        .any(|argument| argument.get_long() == Some("files-from"))
 }
 
 /// A call without any words, for functions that need one for their tips.

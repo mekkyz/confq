@@ -7,15 +7,15 @@ confq sort FILE PATH... [OPTIONS]
 confq sort FILE:LINE [OPTIONS]
 ```
 
-Each entry moves with its lines and its comments, and not one character in them changes. Only the map or the list at `PATH` is sorted, not the ones inside of it. `''` is the whole file, and `services[*]` is every service. `FILE` can be a folder or a pattern in quotes, then all files change or none.
+Each entry moves with its lines and its comments, and not one character in them changes. Only the map or the list at `PATH` is sorted, and with `--deep` all maps inside of it too. `''` is the whole file, `services[*]` is every service. `FILE` can be a folder or a pattern in quotes, then all files change or none.
 
 The order is the one of the characters, as in yamllint: capital letters come first, and web10 comes before web2. Numbers have the order of numbers.
 
-A list of maps needs `--by`, the key that decides, such as name. A list of single values is only sorted with `--values`, because its order can have a meaning, as in `command: [serve, --port, "80"]`. `[**].labels` leaves out lists without a flag.
+A list of maps needs `--by`, the key that decides. A list of single values needs `--values`, because its order can have a meaning, as in `command: [serve, -v]`.
 
 Some lines stay where they are, and a note says so: a comment that stands alone, a comment above several entries, which is their heading, the comment at the top or at the end, and a merge key (`<<`). Nothing goes past them. An entry with an anchor stays above the ones that use it. In TOML, a blank line is a border too.
 
-`--where` and `--without` choose documents. If they start with the same `[*]` as `PATH`, they choose entries. `FILE:LINE` is the map or the list that starts on this line.
+`--where` and `--without` choose documents or entries. `FILE:LINE` is the map or the list that starts on this line.
 
 ## Examples
 
@@ -75,6 +75,15 @@ services:
       TZ: UTC
     image: nginx:1.27   # the page
     ports: ["8443:443", "8080:80"]
+```
+
+`--deep` also sorts all maps inside, but no list. With `--check`, a build server can ask if a file is in order:
+
+```console
+$ confq sort compose.yml '' --deep --check || echo "exit code $?"
+$ confq sort compose.yml '' --deep
+compose.yml stays as it is, nothing is different
+$ confq sort compose.yml '' --deep --check
 ```
 
 A list of single values needs `--values`, and a list of maps the key that decides:
@@ -154,17 +163,31 @@ shop-types = { path = "types" }
 
 `--by <KEY>`
 
-Sort a list of maps by this key, such as name or `metadata.name`.
+Sort a list of maps by this key, such as name.
 
 ### `--values`
 
 Also sort a list of single values.
+
+### `--deep`
+
+Also sort the maps inside, at any depth.
 
 ### `--dry-run`
 
 `-n`, `--dry-run`
 
 Show the changed lines, write nothing.
+
+### `--check`
+
+Write nothing, exit code 1 for a change.
+
+### `--files-from`
+
+`--files-from <LIST>`
+
+Read the names of the files here, `-` is a pipe.
 
 ### `--format`
 
@@ -182,13 +205,19 @@ What standard input is, such as toml or env.
 
 `--document <NUMBER|NAME>`
 
-One of several documents: a number, or a name such as `Deployment/web`.
+One of several documents, 2 or `Deployment/web`.
 
 ### `--where`
 
 `--where <PATH[=VALUE]>`
 
-Only where this key or value is, such as `kind=Deployment`. Several must all be true.
+Only where this is, such as `kind=Deployment`.
+
+### `--or`
+
+`--or <PATH[=VALUE]>`
+
+Or where this is, for the `--where` before it.
 
 ### `--without`
 

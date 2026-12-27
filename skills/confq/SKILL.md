@@ -16,15 +16,18 @@ Edit the file as usual, without confq, for a new file, for the text of a comment
 confq paths compose.yml                              # every value with its path
 confq get compose.yml services.web.image
 confq get compose.yml services.web.image --comments  # with the comments above it and beside it, also for paths
+confq get compose.yml services.web.image services.web.tty --default false   # one line for each path, --format data prints JSON
 confq set compose.yml services.web.image nginx:1.29 services.web.tty true   # change or add
 confq set compose.yml services.cache.image redis:7 --create                 # with the map around it
-confq set compose.yml 'services.web.ports[+]' 8443:443                      # a new item at the end
+confq set compose.yml 'services.web.ports[+]' 8443:443 --if-missing         # a new item at the end, if no equal one is there
+confq set compose.yml 'services.web.ports[+]' 81:81 --first                 # in front of all, or --before 'services.web.ports[1]', --after
 confq set compose.yml 'services.web.environment[PORT=]' PORT=8000           # the item - PORT=80
-echo '[{op: add, path: /services/web/ports/0, value: "81:81"}]' | confq patch compose.yml -   # in front of item 0, /1 is after it
 confq set ci.yml 'jobs.test.steps[0].run' --stdin < test.sh                 # a script with all its lines
 confq delete compose.yml services.cache              # a note names other places to change
 confq delete compose.yml 'services.web.depends_on[*]' --where 'services.web.depends_on[*]=db'   # an item by its value
+confq delete compose.yml services.web.depends_on services.web.tty --if-exists   # exit code 0 also if one is gone
 confq rename compose.yml services.db data            # with the same note
+confq sort compose.yml '' --deep                     # the keys of all maps
 confq set .env DB_PASSWORD --stdin < password.txt    # a password that no output shows
 confq diff old.yml new.yml                           # only what is different in meaning
 confq log compose.yml services.web.image             # who changed it, when and why, from git
@@ -33,13 +36,18 @@ confq validate compose.yml                           # what Compose, Kubernetes,
 
 # all .yml and .yaml files in a folder, for others a pattern such as 'packages/**/package.json'
 confq set k8s spec.replicas 3 --where kind=Deployment --without metadata.name=worker
+confq set k8s spec.replicas 3 --where 'spec.replicas<3' --where kind=Deployment --or kind=StatefulSet
 confq set k8s '[**].containers[*].tty' true --without '[**].containers[*].tty' --create   # only where it is missing
 confq set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag                    # a new tag for many images
 confq delete k8s/shop.yml --document Service/web --whole                 # one of several objects
 ```
 
-- `[*]` is every entry, as in `'services[*].image'`, `[**]` any depth, `containers[name=web]` the item with this name. Such paths need single
-  quotes. You can copy what `paths` prints. The value of a new key can be `'[a, b]'` or `'{a: 1}'`.
+- `[*]` is every entry, as in `'services[*].image'`, `[**]` any depth, `[-1]` the last item, `containers[name=web]` the item with this name,
+  which `--create` adds if it is missing. Such paths need single quotes. You can copy what `paths` prints. The value of a new key can be
+  `'[a, b]'` or `'{a: 1}'`.
+- Conditions know `=`, `!=`, `<`, `<=`, `>`, `>=` and `~=` for a text with a `*`, such as `--where 'image~=nginx:*'`.
+- If a value comes from `<<: *base`, `set` stops. Change it at the anchor for all, or with `--override` only in this map.
+- For several files, `'k8s/{web,db}.yml'` in quotes or `--files-from LIST` works too, `-` for a pipe. All of them change or none.
 - For a text over several lines, use `--stdin` or `--text`. Without them, `echo: x` in it can make it a map.
 - `confq set --dry-run FILE PATH VALUE` only shows the change. Put `--dry-run` first, as rules for permissions often read only the start.
 - `lint --repair` writes the first repair that `lint` shows, `--repair=2` the second. Look first, their data is different.
@@ -50,6 +58,7 @@ confq delete k8s/shop.yml --document Service/web --whole                 # one o
 - A folder means hidden folders such as `.github` too, a pattern with `**` does not.
 - `-` is standard input. If it is not YAML or JSON, say what it is: `confq get - package.version --language toml < Cargo.toml`.
 - `patch`, `move` and `validate` are only for YAML and JSON, and `rename` is not for HCL.
-- Exit code 0: done, or right already. 1: a finding or a difference. 2: an error, nothing was written. There is no backup file.
+- Exit code 0: done, or right already. 1: a finding or a difference. With `--check`, `set` and the others
+  write nothing and give 1 if something would change. 2: an error, nothing was written. There is no backup file.
 
 `confq COMMAND --help` says more.

@@ -12,12 +12,16 @@ pub(super) fn protect(command: &str, arguments: &[String]) -> Vec<String> {
     let mark = |(place, argument): (usize, &String)| {
         let is_marked = is_line_of_input(argument) || command == "set" && is_value(argument);
         if place < end && is_marked {
-            format!("{MARK}{argument}")
+            marked(argument)
         } else {
             argument.clone()
         }
     };
     arguments.iter().enumerate().map(mark).collect()
+}
+
+pub(super) fn marked(argument: &str) -> String {
+    format!("{MARK}{argument}")
 }
 
 /// True for `-:14`, a line of standard input.

@@ -36,16 +36,20 @@ All commands take the same forms. Only `why`, `edit`, `log` and the `--at` of `s
 | `web.image` | a key inside of `web` |
 | `web.ports[0]` | the first item of a list, here `8080:80` |
 | `web.ports.0` | the same, and the shell leaves it alone |
+| `web.ports[-1]` | the last item, and `[-2]` is the one before it |
 | `containers[name=log]` | the item with this `name` |
+| `containers[port>80]` | the only item for which this is true, [with the signs of a condition](#conditions) |
 | `web.env[PORT=]` | the item that starts with `PORT=`, here `PORT=80` |
 | `services[*].image` | the image of every service, [several values at once](#several-values-at-once) |
 | `[**].image` | every image, however deep |
 | `services[**].image` | every image below `services`, however deep |
-| `containers[+]` | a new item at the end, only for `set` |
+| `containers[+]` | a new item, only for `set`. It goes to the end, or [to another place](changing-values.md#put-it-somewhere-else) |
 | `''` | the whole document |
 
 You can use any key in front of the `=`, but only one item may have this value. If two have it, confq stops and names the position of the
-first one.
+first one. `set --create` adds the item [if none has this name](changing-values.md#an-item-with-a-new-name).
+
+Messages and lists always have the number from the start, so `web.ports[-1]` is `web.ports[1]` there.
 
 Put a path with brackets in single quotes, because shells such as zsh give `[ ]` a meaning of their own. In `cmd.exe`, use double quotes.
 
@@ -77,12 +81,41 @@ $ confq get --path shop.yml 'containers[*]' --without 'containers[*].image=nginx
 containers[1]
 ```
 
+### Conditions
+
+Between a path and a value, there can be one of these signs:
+
+| Sign | What is true | Example |
+|---|---|---|
+| `=` | the value is this text. `=80` finds `80` and `"80"`, not `8080` | `kind=Deployment` |
+| `!=` | it is another one, or the key is missing. This is the opposite of `=`, so `--where 'a!=1'` is the same as `--without a=1` | `kind!=Job` |
+| `<` `<=` `>` `>=` | it is a number, also one in quotes, that is smaller or larger | `spec.replicas>=3` |
+| `~=` | it is a text like this one, in which `*` stands for any letters | `image~=nginx:*` |
+
+```console
+$ confq get shop.yml 'containers[*].name' --where 'containers[*].image~=nginx:*'
+web
+$ confq get shop.yml 'containers[*].name' --where 'containers[*].image!=nginx:1.27'
+log
+$ confq get shop.yml 'containers[*].name' --where 'containers[*].name=web' --or 'containers[*].image~=*:3.*'
+web
+log
+```
+
+Put a condition with `<`, `>`, `!` or `*` in single quotes, because these letters mean something in a shell.
+
+Several `--where` must all be true. `--or` gives the `--where` before it another way to be true, and several `--without` leave out more and
+more. A `*` behind `=` is a star like any other letter.
+
 With no value after it, `--where 'containers[*].image'` finds the containers that have an `image`, and `--without 'containers[*].image'`
 those that have none. A key with `null` or nothing behind it is there too, and a note says how many of these a `--without` leaves out.
 `get` and `paths` also note how many entries fit, but do not have the path that you ask for.
 
-`=` is the only comparison, so take `--without` in place of `!=`. If the value after a `--without` is nowhere, it would leave out nothing.
-Then `set` and `delete` stop, and `get` and `paths` say so in a note. `delete` also stops if the key is nowhere.
+If the value after a `--without`, or after a `!=`, is nowhere, it would leave out nothing. Then `set` and `delete` stop, and `get` and `paths`
+say so in a note. `delete` also stops if the key is nowhere. Only `set FILE 'ports[+]' 80 --without 'ports[*]=80'` goes on, because it adds
+this value. `--if-missing` is shorter.
+
+A key that ends with `!`, `~`, `<` or `>` needs double quotes in a condition, such as `'"a>"=3'`.
 
 What a condition is about depends on how it starts:
 
@@ -91,7 +124,7 @@ What a condition is about depends on how it starts:
   no `restart` next to it.
 - With anything else, it is about the whole document, and one place that fits is enough: `'[**].image' --where kind=Deployment`.
 
-If you give several conditions, all of them must be true. If the key of a condition with `[**]` is only deeper in the file, `get` and
+If the key of a condition with `[**]` is only deeper in the file, `get` and
 `paths` name the whole path to it in a note. `set` stops then, and `delete` stops if the condition is a `--without`.
 
 `get` prints one line for each single value. Maps and lists between them are left out, and a note says how many. In a folder with Helm
@@ -182,7 +215,15 @@ tab key completes the keys of the file while you type.
 | In yq | In confq |
 |---|---|
 | `.spec.replicas` | `spec.replicas` |
-| `.ports[0]` | `ports[0]` |
+| `.ports[0]`, `.ports[-1]` | `ports[0]`, `ports[-1]` |
+| `.a, .b` | `get FILE a b` |
+| `.a // "none"` | `get FILE a --default none` |
+| `select(.replicas > 3)` | `--where 'replicas>3'` |
+| `select(.kind == "A" or .kind == "B")` | `--where kind=A --or kind=B` |
+| `-o json -I 0 '.a'` | `get FILE a --format data` |
+| `.ports += 80`, but only once | `set FILE 'ports[+]' 80 --if-missing` |
+| `.ports = [80] + .ports` | `set FILE 'ports[+]' 80 --first` |
+| `sort_keys(..)` | `sort FILE '' --deep` |
 | `.containers[] \| select(.name == "web") \| .image` | `containers[name=web].image` |
 | `.ports[].name` | `ports[*].name` |
 | `.. \| select(has("image")) \| .image` | `[**].image` |
@@ -190,8 +231,7 @@ tab key completes the keys of the file while you type.
 | `.["database.yml"].production` | `'"database.yml".production'` or `/database.yml/production` |
 | `strenv(TAG)` | `"$TAG"`, the shell puts the value in |
 
-confq has paths and conditions, and no language. A second `--where` means "and". For "or", larger and smaller, parts of a text, a new value
-made from the old one, or two values side by side, use [yq](https://github.com/mikefarah/yq). `[-1]` for the last item does not exist
-either.
+These flags are about paths and conditions, and no language. For a new value made from the old one, use
+[yq](https://github.com/mikefarah/yq).
 
-Conditions compare texts, so `privileged=true` does not find `yes`. `confq lint` finds [such words](lint.md#boolean-word).
+`=` compares texts, so `privileged=true` does not find `yes`. `confq lint` finds [such words](lint.md#boolean-word).

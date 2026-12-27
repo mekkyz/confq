@@ -49,4 +49,4 @@ What standard input is, such as toml or env.
 
 `--document <NUMBER|NAME>`
 
-One of several documents: a number, or a name such as `Deployment/web`.
+One of several documents, 2 or `Deployment/web`.

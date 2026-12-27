@@ -44,6 +44,23 @@ exit code 2
 
 A list or a map is printed as YAML. If you want to go through a list or choose by a condition, [take yq](#if-another-tool-fits-better).
 
+Several paths print one line each, in the order of the paths, and `--default` is for a value that is missing or `null`. A missing or broken
+file is still an error:
+
+```console
+$ confq get compose.yml services.web.image services.db.image services.web.tty --default false
+python:3.12
+postgres:18
+false
+```
+
+`--format data` prints JSON without the places, one line for each value, also for a map, a list or a text over several lines:
+
+```console
+$ confq get compose.yml services.web --format data
+{"image": "python:3.12", "ports": [80], "environment": {"VERSION": "3.9", "WORKERS": 4}}
+```
+
 ## A text stays a text
 
 Without quotes, YAML reads `3.10` as the number 3.1. So if the old value is a text (a string), `set` writes a text again, with quotes where
@@ -219,11 +236,13 @@ note: compose.yml: services.db.user is a new key
 changed compose.yml (2 lines added, 10 stay exactly as they are)
 ```
 
-To put an item in the middle, give `confq patch` the operation `add`. The number at the end of its path is the place of the new item, and
-the first place is `0`:
+### Put it somewhere else
+
+`--first` puts a new item or a new key in front of all others. `--before` and `--after` take the path of an entry beside it, and also know
+`[-1]` and `[name=web]`:
 
 ```console
-$ echo '[{op: add, path: /services/web/ports/1, value: 9090}]' | confq patch compose.yml - --dry-run
+$ confq set compose.yml 'services.web.ports[+]' 9090 --before 'services.web.ports[1]' --dry-run
 --- compose.yml
 +++ compose.yml (changed)
 @@ -4,6 +4,7 @@
@@ -236,6 +255,103 @@ $ echo '[{op: add, path: /services/web/ports/1, value: 9090}]' | confq patch com
      environment: {VERSION: "3.10", WORKERS: 8, PYTHON: "3.10"}
 dry run, nothing was written (1 line added, 12 stay exactly as they are)
 ```
+
+```console
+$ confq set compose.yml services.cache.image redis:7 --create --before services.db --dry-run
+note: compose.yml: services.cache is a new key
+--- compose.yml
++++ compose.yml (changed)
+@@ -7,6 +7,8 @@
+       # - 443
+       - 8080
+     environment: {VERSION: "3.10", WORKERS: 8, PYTHON: "3.10"}
++  cache:
++    image: redis:7
+   db:
+     image: postgres:18
+     user: shop
+dry run, nothing was written (2 lines added, 12 stay exactly as they are)
+```
+
+This works in every format that has lists or keys. Comments directly above the other entry stay with it. In TOML, a key cannot go behind a
+table, so confq stops there. An operation `add` of [`confq patch`](commands/confq-patch.md) puts an item in front of another one too.
+
+### Only if it is missing
+
+With `--if-missing`, `set` adds an item only if no equal one is in the list, and a key only if the map does not have it, also not through
+`<<`. What is there stays as it is, so a script can run it again and again:
+
+```console
+$ confq set compose.yml 'services.web.ports[+]' 8080 --if-missing
+note: compose.yml: services.web.ports has this item already
+compose.yml stays as it is, nothing is different
+```
+
+`delete --if-exists` is the opposite: a path that is not there is a note and no error. A key that is most likely a typing mistake still stops
+both.
+
+### An item with a new name
+
+If no item has the name in the brackets, `--create` adds one with this name at the end of the list, and puts the rest of the path into it:
+
+<!-- file: pod.yml -->
+```yaml
+containers:
+  - name: web
+    image: nginx:1.29
+```
+
+```console
+$ confq set pod.yml 'containers[name=log].image' fluent-bit:3.1
+error: pod.yml: there is nothing at containers[name=log]: the items have the name "web" (line 2)
+
+  tip: confq set pod.yml 'containers[name=log].image' fluent-bit:3.1 --create adds it
+$ confq set pod.yml 'containers[name=log].image' fluent-bit:3.1 --create
+note: pod.yml: containers[1].image is a new key
+changed pod.yml (2 lines added, 3 stay exactly as they are)
+$ confq get pod.yml containers
+- name: web
+  image: nginx:1.29
+- name: log
+  image: fluent-bit:3.1
+```
+
+### A value of its own in place of one from `<<`
+
+If a map takes in another one with a merge key, a change at the anchor counts for all of them, so confq stops. `--override` writes the key
+into this one map:
+
+<!-- file: merge.yml -->
+```yaml
+x-base: &base
+  restart: always
+services:
+  web:
+    <<: *base
+    image: nginx:1.29
+```
+
+```console
+$ confq set merge.yml services.web.restart unless-stopped
+error: merge.yml: services.web.restart comes from the alias on line 5, change it at the anchor &base on line 1
+
+  tip: a change there counts for every place with this alias
+  tip: confq set merge.yml services.web.restart unless-stopped --override writes it into the map itself, the other one stays
+  tip: confq edit merge.yml services.web opens services.web, for a value only there
+$ confq set merge.yml services.web.restart unless-stopped --override
+note: merge.yml: services.web.restart is a new key
+changed merge.yml (1 line added, 6 stay exactly as they are)
+$ confq get merge.yml services.web
+note: merge.yml: line 5: the alias *base is written out in full here, but not in the file
+<<:
+  restart: always
+image: nginx:1.29
+restart: unless-stopped
+```
+
+A map that is only an alias, such as `web: *base`, has no place for a key of its own. confq stops there in any case.
+
+### With a key like another one
 
 If there is a key beside it with one letter more or less at its end, such as `replicas` for a new `replica`, the new one is still added, and
 a note names the other one. `--where` with the same path [changes only what is there](image-versions.md#what-can-go-wrong). If more than the
@@ -393,7 +509,17 @@ repair this file, or name a folder below or a pattern that leaves it out, such a
 `{{- if }}` are only left out and named, so [change those one by one](templates.md).
 
 A pattern such as `'k8s/*.yml'` takes only the `.yml` files in `k8s` itself, and `'k8s/**/*.yml'` goes deeper. Write it in quotes, so that
-your shell leaves it alone.
+your shell leaves it alone. `'k8s/{web,cart/all}.y*ml'` takes one name after the other, as in a shell, and each name without a `*` has to be
+there.
+
+If you have a list of names, `--files-from` reads it from a file or, with `-`, from a pipe, with one name on each line. `git ls-files -z` and
+`find -print0` work too. All of these files change or none:
+
+```console
+$ find k8s -name '*.yml' | confq set --files-from - spec.replicas 4 --dry-run
+k8s/web.yml:4  spec.replicas  3 -> 4
+1 value in 1 file would change. Nothing was written.
+```
 
 A file without this path stays as it is. If you want to add a key everywhere, `--create` needs a `--where` or a `[*]` that says which
 objects or entries get it.
@@ -612,8 +738,8 @@ not move either.
 
 ## If another tool fits better
 
-[yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, for questions with "or" or "larger than",
-and for XML. It writes the whole file again, so [blank lines and spaces can change](yq-blank-lines.md). For [TOML files](toml.md) such as
+[yq](https://github.com/mikefarah/yq) is the better choice for a value that has to be computed, and for XML. It writes the whole file
+again, so [blank lines and spaces can change](yq-blank-lines.md). For [TOML files](toml.md) such as
 `Cargo.toml`, for [`.env` files](env.md), for [INI files](ini.md) and for [Terraform](terraform.md), confq has pages of their own. `sed`
 changes only what you tell it to, but it does not know which `image:` belongs to which service.
 

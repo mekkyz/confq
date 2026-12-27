@@ -4,7 +4,7 @@ use super::changes::{After, ChangedValue, Request, Rules, Work, change, finish};
 use super::json_changes::{Report, wants_json_of_changes};
 use super::many::is_several;
 use super::one_file::FileChange;
-use super::{Entry, Group, check, dry_run, json_format, language, switch, yaml_file};
+use super::{Entry, Group, check, dry_run, files_from, json_format, language, switch, yaml_file};
 use crate::command_line::{Call, completion, shell_word};
 use crate::failure::{Answer, Failure, Result};
 use crate::input::{Source, settle};
@@ -19,8 +19,7 @@ pub(super) const ENTRY: Entry = Entry {
     line: "remove entries",
     summary: "Remove keys or items, every other line stays the same",
     text: "
-All entries are removed or none. If nothing is left in a map or a list, it
-becomes {} or []. A .toml file is read and written as TOML, .env and .ini work too.
+All entries are removed or none. An empty map or list becomes {} or [].
 
 Comments above, beside and directly below an entry go with it, and a note names
 the ones below. If the next entry follows them without a blank line, the ones in
@@ -30,12 +29,11 @@ blank line at the end of a text behind |+ or >+ is a part of the text.
 A merge key (<<) can bring the same key from another map, then a note says so.
 
 All paths refer to the file as it is now, so 'a[0]' 'a[1]' are the first two
-items, and 'a[*]' is every item. FILE can be a folder or a pattern in quotes,
-then the entries are removed in all files that have them, or in none.
+items, 'a[-1]' is the last one, and 'a[*]' every item. FILE can be a folder or a
+pattern in quotes, then all files that have the entries change, or none.
 
---where and --without choose documents. If they start with the same [*] as PATH,
-they choose entries: with the path 'services[*].ports', --without
-'services[*].restart' is about the services that have no restart.
+--where and --without choose documents, or entries if they start with the same
+[*] as PATH.
 
 --whole removes the document of --document with its comments. FILE:LINE is the
 value on this line, also one of two equal keys. - as FILE prints the text.",
@@ -65,7 +63,8 @@ fn define(command: Command) -> Command {
         .arg(switch("if-exists", "Exit code 0 for a path that is not there"))
         .arg(switch("whole", "Remove the whole document of --document"))
         .arg(dry_run("Show the changed lines, write nothing"))
-        .arg(check());
+        .arg(check())
+        .arg(files_from());
     let command = Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()));
     command.mut_args(|flag| match flag.get_id().as_str() {
         "document" => flag.action(ArgAction::Append),

@@ -1,6 +1,7 @@
 //! One use of a command: its flags and its words.
 
 use crate::failure::{Failure, Result};
+use crate::file_list;
 use crate::places::Named;
 use crate::search::hides_values;
 use clap::ArgMatches;
@@ -294,7 +295,17 @@ impl Call {
 
 /// The words without the values of `set` and of conditions, `None` for a file that shows its values.
 pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<String>> {
-    const FLAGS_WITH_WORD: [&str; 6] = ["--where", "--or", "--without", "--document", "--format", "--language"];
+    const FLAGS_WITH_WORD: [&str; 9] = [
+        "--where",
+        "--or",
+        "--without",
+        "--document",
+        "--format",
+        "--language",
+        "--files-from",
+        "--before",
+        "--after",
+    ];
     let is_condition = |flag: &str| matches!(flag, "--where" | "--or" | "--without");
     let condition = |typed: &str| {
         let parts = Address::split_condition(typed);
@@ -307,7 +318,8 @@ pub(super) fn without_values(command: &str, arguments: &[String]) -> Option<Vec<
         path.map_or(typed.to_string(), |path| format!("{path}={HIDDEN_VALUE}"))
     };
     let mut hidden: Vec<String> = arguments.first().cloned().into_iter().collect();
-    let (mut file, mut count, mut has_flags, mut flag_before) = (None, 0, true, None);
+    let list = file_list::as_file(arguments).and_then(|(words, place)| words.get(place).cloned());
+    let (mut file, mut count, mut has_flags, mut flag_before) = (list.as_ref(), 0, true, None);
     for word in arguments.iter().skip(1) {
         if let Some(flag) = flag_before.take() {
             hidden.push(if is_condition(flag) {

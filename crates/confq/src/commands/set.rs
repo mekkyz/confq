@@ -3,9 +3,10 @@
 use super::changes::{Form, Request, Rules, WantedSlot, Work, change};
 use super::image_tag::NewTag;
 use super::json_changes::wants_json_of_changes;
-use super::{Entry, Group, check, dry_run, json_format, language, option, switch, yaml_file};
+use super::{Entry, Group, check, dry_run, files_from, json_format, language, option, switch, yaml_file};
 use crate::command_line::{Call, HIDDEN_VALUE, completion, example};
 use crate::failure::{Answer, Failure, Result};
+use crate::file_list::list_in;
 use crate::input::{STANDARD_INPUT, read};
 use crate::output::say_note;
 use crate::places::{Choice, Named, Wanted, refuse_files_as_paths};
@@ -29,21 +30,23 @@ number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
 
 If only the last key of PATH is missing, it is added at the end of its map. A
 new key that looks like a typo needs --create. [+] adds an item at the end of a
-list, [name=web] is the item with this name, [*] every entry of all documents.
+list, [-1] is the last one, [name=web] the item with this name, which --create
+adds, and [*] every entry of all documents. --first, --before and --after are for
+something new, and --if-missing adds an item only if no equal one is there.
 
 FILE can be a folder or a pattern in quotes. Then all values at PATH are changed
 in all files, or none, and a list shows them. A new key needs --create then,
 with --where or a [*]. Templates such as '{{- if }}' are left out and named.
 
---where and --without choose documents. If they start with the same [*] as PATH,
-they choose entries, such as single services. =80 finds 80 and \"80\", not 8080.
+--where and --without choose documents, or entries if they start with the same
+[*] as PATH. =80 finds 80 and \"80\", not 8080. != < > <= >= and ~=TEXT* work too.
 With - as FILE, the changed text is printed. FILE:LINE is the value there.",
     usage: "FILE PATH VALUE [PATH VALUE]... [OPTIONS]\nFILE:LINE VALUE [OPTIONS]",
     examples: "
   confq set compose.yml services.web.image nginx:1.29
-  confq set k8s.yml spec.replicas 3 --where spec.replicas=1   # if it is still 1
-  confq set compose.yml 'services.web.ports[+]' 8443:443 --dry-run
-  confq set compose.yml services.web.deploy.replicas 2 --create
+  confq set k8s.yml spec.replicas 3 --where 'spec.replicas<3'
+  confq set compose.yml 'services.web.ports[+]' 8443:443 --if-missing --dry-run
+  confq set compose.yml services.cache.image redis --create --before services.db
   confq set k8s spec.replicas 3 --where kind=Deployment   # all files in k8s
   confq set k8s '[**].image' 'ghcr.io/shop/*:2.1' --tag   # all images of shop
   confq set - metadata.name test < service.yml | kubectl apply -f -",
@@ -63,16 +66,17 @@ fn define(command: Command) -> Command {
         )
         .arg(dry_run("Show the changed lines, write nothing"))
         .arg(check())
+        .arg(files_from())
         .arg(switch("text", "Write every VALUE as a text, exactly as given"))
-        .arg(switch("yaml", "Read every VALUE as YAML, or as it is in TOML and HCL"))
+        .arg(switch("yaml", "Read every VALUE as YAML, TOML or HCL"))
         .arg(switch("tag", "A new tag for images, VALUE is such as 'shop/*:2.1'"))
         .arg(switch("stdin", "Take the VALUE from standard input, as a text"))
         .arg(switch("create", "Add all that is missing, also a key like a typo"))
         .arg(switch("if-missing", "Only add what is not there yet"))
-        .arg(switch("override", "Write a key into the map that has it from <<"))
-        .arg(switch("first", "Put what is new in front of all others"))
-        .arg(beside("before", "In front of this entry of the same map or list"))
-        .arg(beside("after", "Behind this entry"));
+        .arg(switch("override", "Give a map its own value for a key from <<"))
+        .arg(switch("first", "Put a new entry in front of all others"))
+        .arg(beside("before", "Put it in front of this entry beside it"))
+        .arg(beside("after", "Put it behind this entry"));
     Choice::flags_for_changes(command.arg(json_format("How to show what changed")).arg(language()))
 }
 
@@ -179,7 +183,8 @@ fn run(call: &Call) -> Result<Answer> {
 /// The text from a pipe or a file, without its last line break. A message never repeats it.
 fn value_from_input(call: &Call, named: &Named, count: usize) -> Result<String> {
     call.only_one("stdin", "tag")?;
-    if named.file == STANDARD_INPUT {
+    let is_piped = |file: &str| file == STANDARD_INPUT || list_in(file) == Some(STANDARD_INPUT);
+    if is_piped(&named.file) {
         let message = "standard input can be the file or the value, not both";
         return Err(Failure::wrong_use(message));
     }
