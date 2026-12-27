@@ -373,7 +373,7 @@ fn show(call: &Call, depth: Option<usize>) -> Result<String> {
             "{rows} left out, because an answer has an end. Name one file and a longer path"
         ));
     }
-    Ok(if rows.text.is_empty() {
+    Ok(if rows.text.is_empty() && rows.left_out == 0 {
         "no values\n".into()
     } else {
         rows.text.clone()

@@ -13,8 +13,14 @@ use std::collections::{BTreeSet, HashSet};
 /// In the place of a value that can be a password.
 const HIDDEN: &str = "<hidden>";
 
-/// A longer text is cut, unless it is the only value.
+/// A longer value or comment is cut, unless it is the only one.
 const LONGEST_VALUE: usize = 1000;
+
+/// A longer path is cut, so that there is always space for its value.
+const LONGEST_PATH: usize = 4000;
+
+/// For the words about what is left out.
+const SPACE_FOR_REST: usize = 200;
 
 /// What all outlines of a file need to know.
 pub(super) struct Known {
@@ -39,6 +45,8 @@ pub(super) struct Rows {
     /// How many letters fit.
     most: usize,
     pub(super) text: String,
+    /// The letters of the text.
+    length: usize,
     pub(super) left_out: usize,
     has_hidden: bool,
     /// The file and the line of each comment that can have a password in it.
@@ -60,19 +68,21 @@ impl Rows {
             depth: self.depth,
             has_comments: !tree.is_settings() && !tree.hides_values(),
         };
-        let mut known = HashSet::new();
-        let (mut heading, mut last_document) = (format!("file: {}\n", visible(file.name)), None);
+        let mut seen = HashSet::new();
+        let (mut heading, mut name_line) = (format!("file: {}\n", visible(file.name)), String::new());
+        let mut last_document = None;
         for one in &file.found {
             if last_document != Some(one.document) {
                 last_document = Some(one.document);
                 let name = documents.get(one.document).filter(|_| documents.len() > 1);
-                heading.extend(name.map(|name| format!("document: {}\n", visible(name))));
+                let name_of = |name: &String| format!("document: {}\n", cut(&visible(name), LONGEST_VALUE));
+                name_line = name.map(name_of).unwrap_or_default();
             }
             let start = without_pointer(tree, one.document, &one.path);
             let value = tree.resolve(one.found.value).unwrap_or(one.found.value);
             let is_action = |id| tree.bare_action(id).is_some();
             each_place(tree, (one.document, value), &start, wants, is_action, |path, id| {
-                if !known.insert((one.document, path.clone(), id)) {
+                if !seen.insert((one.document, path.clone(), id)) {
                     return;
                 }
                 if self.left_out > 0 {
@@ -93,29 +103,38 @@ impl Rows {
                 // a map or a list starts below its key
                 let is_collection = tree.node(id).is_collection();
                 let found = is_collection.then(|| tree.find(one.document, path).ok()).flatten();
-                let row = [
-                    visible(&path.to_string()).into_owned(),
-                    tree.line_number(&found.unwrap_or_else(|| found_at(id))).to_string(),
-                    self.value(tree, secrets, id, is_asked),
-                ];
-                let mut row = row.join("\t");
-                if !comments.is_empty() {
+                let mut row = cut(&visible(&path.to_string()), LONGEST_PATH);
+                let line = tree.line_number(&found.unwrap_or_else(|| found_at(id)));
+                row.push_str(&format!("\t{line}\t"));
+                let comments = (!comments.is_empty()).then(|| {
                     let text = comments.join("\\n").replace('\n', "\\n").replace('\t', "\\t");
-                    row.push('\t');
-                    row.push_str(&visible(&text));
-                }
-                if self.text.len() + heading.len() + row.len() >= self.most {
+                    let most = if is_asked { self.most / 4 } else { LONGEST_VALUE };
+                    format!("\t{}", cut(&visible(&text), most))
+                });
+                let comments = comments.unwrap_or_default();
+                let headings = count(&heading) + count(&name_line);
+                let used = headings + count(&row) + count(&comments);
+                let most = match is_asked {
+                    true => self.most.saturating_sub(self.length + used + SPACE_FOR_REST),
+                    false => LONGEST_VALUE,
+                };
+                row.push_str(&self.value(tree, secrets, id, (is_asked, most)));
+                row.push_str(&comments);
+                let length = headings + count(&row) + 1;
+                if self.length + length > self.most {
                     self.left_out = 1;
                     return;
                 }
+                self.length += length;
                 self.text.push_str(&std::mem::take(&mut heading));
+                self.text.push_str(&std::mem::take(&mut name_line));
                 self.text.push_str(&row);
                 self.text.push('\n');
             });
         }
     }
 
-    fn value(&mut self, tree: &Tree, secrets: &Secrets, id: NodeId, is_asked: bool) -> String {
+    fn value(&mut self, tree: &Tree, secrets: &Secrets, id: NodeId, (is_asked, most): (bool, usize)) -> String {
         let real = tree.resolve(id).unwrap_or(id);
         if tree.node(real).is_collection() && tree.bare_action(real).is_none() {
             return shown_value(tree, id);
@@ -125,13 +144,7 @@ impl Rows {
             return HIDDEN.into();
         }
         let text = text_of(tree, real).unwrap_or_default();
-        let most = if is_asked { self.most / 2 } else { LONGEST_VALUE };
-        let count = text.chars().count();
-        if count > most {
-            let start: String = text.chars().take(most).collect();
-            return format!("{} and {}", json::string(&start), plural(count - most, "more letter"));
-        }
-        written(tree, real, &text)
+        written(tree, real, &text, most)
     }
 
     /// The notes about what is shown, not for an answer that is not used.
@@ -157,13 +170,43 @@ impl Rows {
     }
 }
 
-/// A text is in quotes as in JSON, and everything else as it is in the file, such as `1.10`.
-fn written(tree: &Tree, id: NodeId, text: &str) -> String {
+fn count(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// The first letters of a longer text, and how many are left out.
+fn cut(text: &str, most: usize) -> String {
+    match count(text).checked_sub(most) {
+        None | Some(0) => text.into(),
+        Some(rest) => {
+            let start: String = text.chars().take(most).collect();
+            format!("{start} and {}", plural(rest, "more letter"))
+        }
+    }
+}
+
+/// A text in quotes as in JSON. One that takes more letters there is cut.
+fn in_quotes(text: &str, most: usize) -> String {
+    let mut length = 0;
+    let too_long = |(_, letter): &(usize, char)| {
+        length += count(&json::string(letter.encode_utf8(&mut [0; 4]))) - 2;
+        length > most
+    };
+    let end = text.char_indices().find(too_long).map(|(end, _)| end);
+    let Some((start, rest)) = end.and_then(|end| text.split_at_checked(end)) else {
+        return json::string(text);
+    };
+    format!("{} and {}", json::string(start), plural(count(rest), "more letter"))
+}
+
+/// A text is in quotes, and everything else as it is in the file, such as `1.10`.
+fn written(tree: &Tree, id: NodeId, text: &str, most: usize) -> String {
     let kind = tree.type_name(id);
     match kind.as_str() {
         "null" => "null".into(),
-        "str" => json::string(text),
-        _ if kind.starts_with('!') => format!("{kind} {}", json::string(text)),
+        "str" => in_quotes(text, most),
+        _ if kind.starts_with('!') => format!("{} {}", cut(&visible(&kind), SPACE_FOR_REST / 2), in_quotes(text, most)),
+        _ if count(text) > most => in_quotes(text, most),
         _ => text.to_string(),
     }
 }

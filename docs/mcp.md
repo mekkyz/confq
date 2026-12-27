@@ -58,7 +58,9 @@ the agent sees that `"8080"` is not the number `8080`. If something is wrong, th
 `"document": "Deployment/web"`.
 
 An answer has at most 20,000 characters, because many apps cut longer ones. Of a larger file the agent gets an outline, such as
-`services.web {5 keys}`, and then asks for a part. With `depth` it can ask for an outline of any file.
+`services.web {5 keys}`, and then asks for a part. With `depth` it can ask for an outline of any file. A value or a comment with more than
+1,000 characters is cut, and the row says how much is missing. If the agent asks for exactly this value in one file, it gets up to 15,000 of
+them.
 
 ## What it cannot do
 

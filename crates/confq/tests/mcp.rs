@@ -1311,6 +1311,58 @@ fn an_answer_never_gets_too_large() {
 }
 
 #[test]
+fn nothing_is_lost_behind_a_long_row() {
+    let comment = "# a long explanation of this option, and more of it\n".repeat(400);
+    let quotes = "\"\\".repeat(5000);
+    let place = Workplace::new(&[
+        ("top.yml", &format!("{comment}a: 1\nb: 2\nc: 3\n")),
+        ("middle.yml", &format!("z: 1\n{comment}a: 1\nb: 2\n")),
+        ("text.yml", &format!("data: {{text: {}}}\n", "\u{914d}".repeat(8000))),
+        ("large.yml", &format!("a: {}\nb: 1\n", "\u{914d}".repeat(30_000))),
+        ("quotes.yml", &format!("a: '{quotes}'\nb: 1\n")),
+        ("name.yml", &format!("? {}\n: x\nb: 1\n", "k".repeat(30_000))),
+        ("tag.yml", &format!("a: !{} x\nb: 1\n", "t".repeat(30_000))),
+        (
+            "title.yml",
+            &format!("kind: A\nmetadata: {{name: {}}}\n---\nb: 1\n", "n".repeat(30_000)),
+        ),
+    ]);
+    let mut app = App::start(&place, &[]);
+    for (file, count) in [
+        ("top.yml", 3),
+        ("middle.yml", 3),
+        ("text.yml", 1),
+        ("large.yml", 2),
+        ("quotes.yml", 2),
+        ("name.yml", 2),
+        ("tag.yml", 2),
+        ("title.yml", 3),
+    ] {
+        let found = app.call("find", &format!(r#"{{"file":"{file}"}}"#));
+        assert_eq!((found.rows().len(), found.texts.len()), (count, 1), "{file}: {found:?}");
+        assert!(found.all().contains("more letters"), "{file}: {found:?}");
+    }
+    let top = app.call("find", r#"{"file":"top.yml"}"#);
+    assert!(top.texts[0].starts_with("file: top.yml\na\t401\t1\t# a long explanation"));
+    // a value that was asked for comes as a whole, or as much of it as there is space for
+    let text = app.call("find", r#"{"file":"text.yml","path":"data.text"}"#).rows();
+    assert_eq!(text[0].value, format!("\"{}\"", "\u{914d}".repeat(8000)));
+    for (file, path) in [
+        ("large.yml", "a"),
+        ("quotes.yml", "a"),
+        ("top.yml", "a"),
+        ("name.yml", "[*]"),
+    ] {
+        let found = app.call("find", &format!(r#"{{"file":"{file}","path":"{path}"}}"#));
+        let length = found.all().chars().count();
+        assert!(
+            !found.rows().is_empty() && (4000..20_000).contains(&length),
+            "{file}: {length}"
+        );
+    }
+}
+
+#[test]
 fn a_large_file_takes_no_longer_than_expected() {
     let entry = |kind: &str, value: &str| format!("kind: {kind}\ndata: {{a: {value}, b: {value}, c: {value}}}\n");
     let documents = |kind: &str, value: &str| vec![entry(kind, value); 8000].join("---\n");
