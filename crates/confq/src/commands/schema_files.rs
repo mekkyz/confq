@@ -156,13 +156,20 @@ pub(super) fn read_definitions(call: &Call, folder: &str) -> Result<Vec<SchemaFi
 /// The schema that a comment at the top of a file names, for editors with the YAML language server or from JetBrains, and where the
 /// comment is.
 pub(crate) fn named_in(tree: &Tree) -> Option<(Span, String)> {
-    let start = tree.documents().first()?.root.map(|root| tree.node(root).span.start)?;
+    let root = tree.documents().first()?.root?;
+    // a table of TOML starts with the file
+    let first = tree.entries(root).next().map(|(key, _)| key).filter(|_| tree.is_toml());
+    let start = tree.node(first.unwrap_or(root)).span.start;
     let comments = tree.comments().take_while(|comment| comment.span.start < start);
     let mut names = comments.filter_map(|comment| {
         let text = tree.raw(comment.span).trim_start_matches('#').trim_start();
         let name = match text.strip_prefix("yaml-language-server:") {
             Some(rest) => rest.split_once("$schema=")?.1,
-            None => text.strip_prefix("$schema:")?.trim_start(),
+            // the editors for TOML write #:schema
+            None => text
+                .strip_prefix("$schema:")
+                .or(text.strip_prefix(":schema "))?
+                .trim_start(),
         };
         let name = name.split_whitespace().next().filter(|name| !name.is_empty())?;
         Some((comment.span, name.to_string()))

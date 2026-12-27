@@ -128,15 +128,15 @@ fn other_commands_do_not_touch_toml() {
         vec!["move", "one/Cargo.toml", "package.name", "dependencies.name"],
         vec!["move", "*/Cargo.toml", "package.name", "dependencies.name"],
         vec!["split", "one/Cargo.toml", "--json"],
-        vec!["validate", "one/Cargo.toml"],
-        vec!["validate", "later/Cargo.toml"],
         vec!["validate", "--schema", "one/Cargo.toml", "two/a.yml"],
         vec!["combine", "--into", "one/Cargo.toml", "one"],
     ] {
-        let message =
-            "Cargo.toml: this is TOML, and only get, paths, set, delete, rename, sort, lint, diff and log can read it";
+        let message = "Cargo.toml: this is TOML, and only get, paths, set, delete, rename, sort, lint, validate, diff and log can read it";
         place.run(&command).says(2, &[message]);
     }
+    place
+        .run(&["validate", "later/Cargo.toml"])
+        .says(2, &["later/Cargo.toml: this is not valid TOML"]);
     assert_eq!(place.read("one/Cargo.toml"), ONE);
 }
 

@@ -355,7 +355,8 @@ fn the_rules_for_agents_allow_no_command_that_writes() {
         assert!(help.contains(&format!("confq {command} ")), "{help}");
         // a command that can write has this flag
         let can_write = help.contains("-n, --dry-run");
-        let still_asks = page.contains(&format!("\"Bash(confq {command} *--repair*)\""));
+        let asks = |flag| page.contains(&format!("\"Bash(confq {command} *{flag}*)\""));
+        let still_asks = asks("--repair") || asks("--fix");
         assert_eq!(can_write && !still_asks, first == "--dry-run", "{start}");
         let is_for_codex = page.lines().any(|line| {
             line.starts_with("prefix_rule(")

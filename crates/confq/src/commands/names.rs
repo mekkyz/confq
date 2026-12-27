@@ -2,8 +2,9 @@
 
 use super::built_in::BuiltIn;
 use crate::fence;
+use crate::output::plural;
 use confq_core::lint::Finding;
-use confq_core::schema::{Program, Rule, unknown_names};
+use confq_core::schema::{Program, Rule, other_mistakes, unknown_names};
 use confq_core::{Tree, is_yaml_name};
 use std::path::{Path, PathBuf};
 
@@ -14,25 +15,62 @@ pub(super) fn program_of(schema: BuiltIn) -> Option<Program> {
         BuiltIn::Compose => Some(Program::Compose),
         BuiltIn::GitLab => Some(Program::GitLab),
         BuiltIn::Kubernetes | BuiltIn::Kustomize | BuiltIn::Action | BuiltIn::Chart | BuiltIn::Dependabot => None,
+        BuiltIn::Cargo | BuiltIn::Pyproject => None,
     }
 }
 
-pub(super) fn add_unknown_names(schema: BuiltIn, file: &str, tree: &Tree, findings: &mut Vec<Finding<Rule>>) {
-    let Some(program) = program_of(schema) else { return };
-    // GitLab looks for this name by itself, and other files are parts
-    if program == Program::GitLab && Path::new(file).file_name().is_none_or(|name| name != ".gitlab-ci.yml") {
-        return;
+/// Names that are not in a file and no findings, because another file can have them.
+pub(super) struct LeftOut {
+    count: usize,
+    /// The other file, if one was found.
+    other: Option<String>,
+}
+
+impl LeftOut {
+    pub(super) fn note(&self, file: &str) -> String {
+        let count = plural(self.count, "mistake");
+        let other = self.other.as_deref().unwrap_or("another file");
+        let (are, them) = if self.count == 1 { ("is", "it") } else { ("are", "them") };
+        format!("{file}: {count} with names or images {are} left out, because {other} can repair {them}")
     }
-    let mut found = unknown_names(tree, program, true);
-    if program == Program::Compose && !found.is_empty() {
-        found = match others_around(file) {
-            Others::None => found,
-            Others::Beside => unknown_names(tree, program, false),
-            Others::Close => return,
-        };
+}
+
+/// `is_whole` says that no other file belongs to this one.
+pub(super) fn add_unknown_names(
+    schema: BuiltIn,
+    (file, is_whole): (&str, bool),
+    tree: &Tree,
+    findings: &mut Vec<Finding<Rule>>,
+) -> Option<LeftOut> {
+    let program = program_of(schema)?;
+    // GitLab looks for this name by itself, and other files are parts
+    let is_first = || Path::new(file).file_name().is_some_and(|name| name == ".gitlab-ci.yml");
+    if program == Program::GitLab && !is_whole && !is_first() {
+        return None;
+    }
+    let all = |whole| {
+        [
+            unknown_names(tree, program, whole),
+            other_mistakes(tree, program, whole),
+        ]
+        .concat()
+    };
+    let (mut found, mut left_out) = (all(true), None);
+    if program == Program::Compose && !is_whole && !found.is_empty() {
+        let count = found.len();
+        match others_around(file) {
+            Others::None => {}
+            Others::Beside => found = all(false),
+            Others::Close(other) => {
+                found = other_mistakes(tree, program, false);
+                let count = count.saturating_sub(found.len());
+                left_out = (count > 0).then_some(LeftOut { count, other });
+            }
+        }
     }
     findings.extend(found);
     findings.sort_by_key(|finding| finding.place.offset);
+    left_out
 }
 
 /// Other Compose files that can belong to the same project, because `docker compose -f` puts files together.
@@ -40,25 +78,31 @@ enum Others {
     None,
     /// In a folder next to the one of the file. Often they are other projects.
     Beside,
-    /// Such as `compose.prod.yml` in the same folder, or any one in the folder above.
-    Close,
+    /// Such as `compose.prod.yml` in the same folder, or any one in the folder above. With its name, if there is one.
+    Close(Option<String>),
 }
 
 fn others_around(file: &str) -> Others {
     let Ok(file) = std::path::absolute(file) else {
-        return Others::Close;
+        return Others::Close(None);
     };
     let (Some(folder), Some(name)) = (file.parent(), file.file_name().and_then(|name| name.to_str())) else {
-        return Others::Close;
+        return Others::Close(None);
     };
     let above = folder.parent().map(names_in).unwrap_or_default();
     // it can say which files belong together
     let is_named = || std::fs::read_to_string(folder.join(".env")).is_ok_and(|text| text.contains("COMPOSE_FILE"));
-    if !is_whole(name) || names_in(folder).iter().any(|other| is_part(other)) || is_named() {
-        return Others::Close;
+    let mut names = names_in(folder);
+    names.sort();
+    names.retain(|other| other != name && (is_part(other) || !is_whole(name) && is_whole(other)));
+    if !is_whole(name) || !names.is_empty() {
+        return Others::Close(names.into_iter().next());
     }
-    if above.iter().any(|other| is_whole(other) || is_part(other)) {
-        return Others::Close;
+    if is_named() {
+        return Others::Close(Some("a file that .env names".into()));
+    }
+    if let Some(other) = above.iter().find(|other| is_whole(other) || is_part(other)) {
+        return Others::Close(Some(format!("../{other}")));
     }
     let beside = above.iter().filter_map(|name| Some(folder.parent()?.join(name)));
     let mut beside = beside.filter(|other| other != folder && other.is_dir());

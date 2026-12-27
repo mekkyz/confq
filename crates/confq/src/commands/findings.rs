@@ -121,7 +121,8 @@ pub(super) fn with_excerpts<Rule: AnyRule>(name: &str, findings: &[Finding<Rule>
             finding.rule
         ));
         let content = lines.get(line - 1).copied().unwrap_or_default();
-        if content.chars().count() > LONGEST || visible(content) != content || content.contains('\t') {
+        if text.is_empty() || content.chars().count() > LONGEST || visible(content) != content || content.contains('\t')
+        {
             continue;
         }
         let length = if finding.end.line == line {

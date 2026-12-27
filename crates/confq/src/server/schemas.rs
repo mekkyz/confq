@@ -38,8 +38,10 @@ pub(super) struct Schemas {
 }
 
 fn built_in() -> &'static [(BuiltIn, Tree<'static>)] {
-    static TREES: OnceLock<[(BuiltIn, Tree<'static>); BuiltIn::ALL.len()]> = OnceLock::new();
-    TREES.get_or_init(|| BuiltIn::ALL.map(|schema| (schema, parse(schema.text()))))
+    static TREES: OnceLock<Vec<(BuiltIn, Tree<'static>)>> = OnceLock::new();
+    // editors send no TOML
+    let all = || BuiltIn::ALL.into_iter().filter(|schema| !schema.is_for_toml());
+    TREES.get_or_init(|| all().map(|schema| (schema, parse(schema.text()))).collect())
 }
 
 impl Schemas {

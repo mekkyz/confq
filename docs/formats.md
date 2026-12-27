@@ -10,11 +10,11 @@ The name of a file says what it is: `.json`, `.jsonc`, `.json5`, `.jsonl`, `.ndj
 |---|---|---|---|---|---|---|
 | `get`, `paths`, `set`, `delete` | yes | yes | yes | yes | yes | yes |
 | `set` with a whole map as JSON | yes | yes | yes | yes | no | no |
-| `diff`, `log`, `lint` | yes | yes | yes | yes | yes | yes |
+| `diff`, `log`, `lint`, `validate` | yes | yes | yes | yes | yes | yes |
 | `rename` | yes | yes | yes | no | yes | yes |
 | `sort` | yes | yes | yes | no | no | no |
 | `move`, `patch`, `edit`, `why` | yes | yes | no | no | no | no |
-| `validate`, `split`, `check` | yes | yes | no | no | no | no |
+| `split`, `check` | yes | yes | no | no | no | no |
 | `merge` with a conflict in one file | yes | yes | no | no | no | no |
 | `merge` with three files | yes | yes | only lines | only lines | only lines | only lines |
 | `combine` | yes | yes | yes | yes | yes | yes |

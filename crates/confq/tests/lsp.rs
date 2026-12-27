@@ -2018,7 +2018,7 @@ fn a_comment_can_allow_a_finding_of_validate() {
         place.run(&["lint", "compose.yml"]).expect(0, "", &["no findings"]);
     }
     // a finding of each kind on one line
-    let text = "services:\n  web: {zebra: no, tiger: 1}\n";
+    let text = "services:\n  web: {image: x, zebra: no, tiger: 1}\n";
     let titles: Vec<_> = offers_in(COMPOSE, text, 1).into_iter().map(|offer| offer.0).collect();
     let expected = [
         "Allow it on this line with # confq: ignore boolean-word",

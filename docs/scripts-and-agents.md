@@ -248,18 +248,19 @@ nothing is written, whatever follows. For Claude Code, in `.claude/settings.json
       "Bash(confq sort --dry-run *)",
       "Bash(confq patch --dry-run *)"
     ],
-    "ask": ["Bash(confq lint *--repair*)", "Bash(confq get *.env*)"]
+    "ask": ["Bash(confq lint *--repair*)", "Bash(confq validate *--fix*)", "Bash(confq get *.env*)"]
   }
 }
 ```
 
-The two at the end still ask: `lint --repair` writes, and `get` shows the passwords of a `.env` file.
+The three at the end still ask: `lint --repair` and `validate --fix` write, and `get` shows the passwords of a `.env` file. If you have
+taken these rules from confq 1.7 or older, add the one for `validate --fix`, which came with 1.8.
 
-Codex looks only at the start of a command, so `lint` needs `--dry-run` there too. In `~/.codex/rules/confq.rules`:
+Codex looks only at the start of a command, so `lint` and `validate` need `--dry-run` there too. In `~/.codex/rules/confq.rules`:
 
 ```text
-prefix_rule(pattern = ["confq", ["get", "paths", "why", "diff", "log", "validate", "check"]])
-prefix_rule(pattern = ["confq", ["set", "delete", "rename", "move", "sort", "patch", "lint"], "--dry-run"])
+prefix_rule(pattern = ["confq", ["get", "paths", "why", "diff", "log", "check"]])
+prefix_rule(pattern = ["confq", ["set", "delete", "rename", "move", "sort", "patch", "lint", "validate"], "--dry-run"])
 prefix_rule(pattern = ["confq", "get", ".env"], decision = "prompt")
 ```
 

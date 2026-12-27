@@ -137,6 +137,7 @@ fn repair<R: AnyRule>(
     match finding.cure.as_ref()? {
         // the rest of it is a value of the file
         Cure::Name(meant) if meant.text != meant.name => None,
+        Cure::Name(_) if place.is_key && tree.is_hcl() => None,
         Cure::Name(meant) if place.is_key => {
             let new = meant.name.as_str();
             let (around, _) = place.path.split_last()?;
@@ -186,12 +187,67 @@ fn repair<R: AnyRule>(
             })
         }
         // move refuses a map with an action
-        Cure::Around(target) if !tree.is_template() && tree.find(place.document, target).is_err() => Some(Repair {
+        Cure::Around(target) if can_move(tree) && tree.find(place.document, target).is_err() => Some(Repair {
             changes: vec![removed(), added(target, String::new())],
             command: command(&["move", name, &path, &target.to_string()]),
         }),
         Cure::Around(_) | Cure::Inside => None,
     }
+}
+
+/// The command does not know the other languages.
+fn can_move(tree: &Tree) -> bool {
+    !tree.is_template() && !tree.is_toml() && !tree.is_hcl() && !tree.is_settings()
+}
+
+/// What repairs a finding without a question.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(super) struct SureChange {
+    pub(super) document: usize,
+    pub(super) path: Path,
+    pub(super) is_key: bool,
+    /// The new name or value.
+    pub(super) new: String,
+}
+
+/// The changes for typing mistakes that can only mean one thing. The deepest are first, because another name of a map changes the
+/// paths in it.
+pub(super) fn sure_changes<R: AnyRule>(tree: &Tree, findings: &[Finding<R>]) -> Vec<SureChange> {
+    let mut places = Places::default();
+    let nodes = nodes_at(tree, findings);
+    let change = |(finding, node): (&Finding<R>, Option<NodeId>)| {
+        let meant = finding
+            .meant()
+            .filter(|meant| meant.is_clear && meant.text == meant.name)?;
+        let place = places.place(tree, node?).filter(|place| place.is_clear)?;
+        let is_free = || {
+            !place
+                .around
+                .as_ref()
+                .is_some_and(|around| around.count.contains_key(&meant.name))
+        };
+        let is_right = if place.is_key { is_free() } else { is_text(&meant.name) };
+        is_right.then(|| SureChange {
+            document: place.document,
+            path: place.path,
+            is_key: place.is_key,
+            new: meant.name.clone(),
+        })
+    };
+    let mut changes: Vec<SureChange> = findings.iter().zip(nodes).filter_map(change).collect();
+    // two keys cannot get the same name
+    let target = |change: &SureChange| {
+        let around = change.path.split_last().map(|(around, _)| around);
+        change.is_key.then(|| (change.document, around, change.new.clone()))
+    };
+    let mut count = HashMap::new();
+    changes
+        .iter()
+        .filter_map(target)
+        .for_each(|target| *count.entry(target).or_insert(0) += 1);
+    changes.retain(|change| target(change).is_none_or(|target| count.get(&target) == Some(&1)));
+    changes.sort_by_key(|change| std::cmp::Reverse(change.path.steps().len()));
+    changes
 }
 
 /// True if a program with YAML 1.2 reads the word as a text.
