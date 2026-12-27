@@ -30,7 +30,21 @@ pub(super) fn base_with_same(versions: [&Version; 3]) -> Option<String> {
         lines: Vec::new(),
     };
     let old = old.filter(|root| !is_nothing(*root));
-    let Some(ends) = writer.block([old, Some(our_root), Some(their_root)], [0; 3], 0) else {
+    // a new first entry comes below the `---`
+    let tops = versions.map(|version| {
+        let is_start = |line: &&str| **line == *"---" || line.starts_with("--- ");
+        let is_free = |line: &&&str| line.is_empty() || line.starts_with(['#', '%', '-']);
+        let start = version.lines.iter().take_while(is_free).position(is_start);
+        start.map_or(0, |line| line + 1)
+    });
+    let starts = [
+        base.lines.get(..tops[0])?,
+        ours.lines.get(..tops[1])?,
+        theirs.lines.get(..tops[2])?,
+    ];
+    let start = if starts[1] == starts[2] { starts[1] } else { starts[0] };
+    writer.lines.extend(start);
+    let Some(ends) = writer.block([old, Some(our_root), Some(their_root)], tops, 0) else {
         // a list without a key above it
         let old = old.map_or_else(|| Some(Chunks::default()), |old| whole(base, old))?;
         let side = side_with_all(&old, [&whole(ours, our_root)?, &whole(theirs, their_root)?])?;
@@ -363,11 +377,22 @@ fn side_with_all(old: &Chunks, [one, two]: [&Chunks; 2]) -> Option<usize> {
     if one.head != two.head {
         return None;
     }
-    let sides = [
-        has_all(&old.items, &two.items, &one.items),
-        has_all(&old.items, &one.items, &two.items),
-    ];
+    // with another indentation, the same item has other lines
+    let [old, one, two] = [&old.items, &one.items, &two.items].map(|items| without_indentation(items));
+    let sides = [has_all(&old, &two, &one), has_all(&old, &one, &two)];
     sides.iter().position(|has_all| *has_all)
+}
+
+fn without_indentation<'text>(items: &[Vec<&'text str>]) -> Vec<Vec<&'text str>> {
+    let blanks_of = |line: &str| line.len() - line.trim_start_matches(' ').len();
+    let items = items.iter().map(|item| {
+        let blanks = item.first().map_or(0, |line| blanks_of(line));
+        let lines = item
+            .iter()
+            .map(|line| line.get(blanks.min(blanks_of(line))..).unwrap_or(line));
+        lines.collect()
+    });
+    items.collect()
 }
 
 /// True if `other` has everything that `one` added, nothing that it took out, and the same order. `one` may not have

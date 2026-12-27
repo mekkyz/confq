@@ -9,6 +9,7 @@ use crate::text::BYTE_ORDER_MARK;
 use crate::tree::{Kind, NodeId, Style, Tree};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 /// The proof reads no more levels either.
 pub(super) const DEEPEST: usize = 100;
@@ -295,6 +296,14 @@ impl<'text> Version<'text> {
         lines
             .map(<[&str]>::to_vec)
             .ok_or_else(|| refuse("the entries are not clear"))
+    }
+
+    /// The place of these lines in the text of the tree, without the last line break.
+    pub(super) fn part(&self, lines: Range<usize>) -> Option<Range<usize>> {
+        let text = self.tree.text();
+        let start_of = |line: &str| (line.as_ptr() as usize).checked_sub(text.as_ptr() as usize);
+        let last = self.lines.get(lines.end.checked_sub(1)?)?;
+        Some(start_of(self.lines.get(lines.start)?)?..start_of(last)? + last.len())
     }
 
     /// The first line that an edit changes. A part in one piece can start above it.

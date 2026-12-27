@@ -752,7 +752,8 @@ limits: {cpu: 1, mem: 1}
 limits: {cpu: 2, mem: 1}
 -> theirs
 limits: {cpu: 1, mem: 2}
--> like git: both sides changed limits (line 1 of the base)
+-> merged
+limits: {cpu: 2, mem: 2}
 === both add to the same list on one line
 branches: [main]
 -> ours
@@ -2351,7 +2352,9 @@ l:
 -> theirs
 l:
   - k: "c"
--> like git: both sides changed l[0].k (line 2 of the base)
+-> merged
+l:
+- k: "c"
 === one side sorts the keys, the other one changes a value
 c: 1
 a: 1

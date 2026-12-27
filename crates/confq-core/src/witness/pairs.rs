@@ -93,6 +93,18 @@ enum About<'data> {
     Data(&'data Data),
 }
 
+/// True if the items of each group are about the same, all of them known by the same fields, such as the same action with another
+/// version.
+pub(super) fn are_same_items<const COUNT: usize>(groups: &[[&Data; COUNT]]) -> bool {
+    FIELDS.iter().any(|fields| {
+        groups.iter().all(|group| {
+            let mut known = group.iter().map(|item| item.about(fields));
+            let first = known.next().flatten();
+            first.is_some() && known.all(|about| about == first)
+        })
+    })
+}
+
 type Way = fn([&[Data]; 4], &[&'static str]) -> Option<[Vec<ItemName>; 4]>;
 
 fn about<'data>(item: &'data Data, fields: &[&'static str]) -> About<'data> {

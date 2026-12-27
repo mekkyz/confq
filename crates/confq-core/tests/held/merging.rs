@@ -98,14 +98,24 @@ fn is_kept(judges: &[Judge], texts: [&str; 4]) {
         let lines = text.trim_start_matches('\u{FEFF}').lines();
         lines.for_each(|line| counts.entry(line).or_default()[number] += 1);
     }
-    // a line with the value of one side and the comment of the other one, and the lines that it stands for
-    let is_new = |line: &&str| counts[*line][..3] == [0; 3] && is_put_together(line, texts);
-    let new: Vec<&str> = result.lines().filter(is_new).collect();
+    // a line can have the value of one side and the comment of the other one, and then the lines of both are gone
+    let key = |line: &str| {
+        halves(line)
+            .0
+            .split(": ")
+            .next()
+            .unwrap()
+            .trim_end_matches(':')
+            .to_string()
+    };
+    let with_key = |text: &str, line: &str| -> Vec<(String, String)> {
+        let lines = text.lines().filter(|other| key(other) == key(line)).map(halves);
+        lines.map(|(words, comment)| (words.into(), comment.into())).collect()
+    };
     let is_half = |line: &&str| {
-        let (words, comment) = halves(line);
-        let key = |words: &'_ str| words.split(": ").next().unwrap().trim_end_matches(':').to_string();
-        new.iter().map(|new| halves(new)).any(|(new_words, new_comment)| {
-            words == new_words || comment == new_comment && key(words) == key(new_words)
+        let sides = [with_key(texts[1], line), with_key(texts[2], line)].concat();
+        with_key(result, line).iter().any(|(words, comment)| {
+            sides.iter().any(|side| side.0 == *words) && sides.iter().any(|side| side.1 == *comment)
         })
     };
     let halved: BTreeSet<&str> = counts.keys().copied().filter(is_half).collect();
@@ -140,17 +150,6 @@ fn is_kept(judges: &[Judge], texts: [&str; 4]) {
             }
         }
     }
-}
-
-/// True if one side has the words of a line, and the other one the comment behind it.
-fn is_put_together(line: &str, [_, ours, theirs, _]: [&str; 4]) -> bool {
-    let (words, comment) = halves(line);
-    let has = |text: &str, half: for<'half> fn((&'half str, &'half str)) -> &'half str, wanted: &str| {
-        text.lines().any(|line| half(halves(line)) == wanted)
-    };
-    [(ours, theirs), (theirs, ours)]
-        .into_iter()
-        .any(|(one, two)| has(one, |halves| halves.0, words) && has(two, |halves| halves.1, comment))
 }
 
 /// The words of a line, and the comment behind them.
@@ -623,7 +622,9 @@ fn read_facts(text: &str) -> Option<(Facts, Vec<Vec<String>>)> {
 type Place = Vec<String>;
 
 /// The new entries of one side have the same surroundings in the result.
-fn stays_in_its_part(base: &Facts, side: &(Facts, Vec<Place>), result: &(Facts, Vec<Place>)) -> bool {
+///
+/// Returns the ones that do not.
+fn out_of_their_part(base: &Facts, side: &(Facts, Vec<Place>), result: &(Facts, Vec<Place>)) -> BTreeSet<Place> {
     let siblings = |order: &[Place], place: &Place| -> Vec<Place> {
         let around = place.split_last().map(|(_, around)| around);
         let order = order
@@ -655,7 +656,8 @@ fn stays_in_its_part(base: &Facts, side: &(Facts, Vec<Place>), result: &(Facts, 
         let at = order.iter().position(|other| other == place)?;
         at.checked_sub(1).map(|at| order[at].clone())
     };
-    side.1.iter().filter(|place| !base.contains_key(*place)).all(|place| {
+    let new = side.1.iter().filter(|place| !base.contains_key(*place));
+    let stays = |place: &Place| {
         let has_note = side.0[place].0.iter().any(|line| !line.is_empty());
         let note_stays = !has_note || {
             let before = above(&side.1, place);
@@ -682,7 +684,8 @@ fn stays_in_its_part(base: &Facts, side: &(Facts, Vec<Place>), result: &(Facts, 
         let (here, there) = (beside(side, place), beside(result, place));
         let stays = has_heading(&side.0, place) || !here.iter().zip(&there).any(is_replaced);
         note_stays && stays && part(side, place) == part(result, place)
-    })
+    };
+    new.filter(|place| !stays(place)).cloned().collect()
 }
 
 /// If at most one version is new, every other data in the result is a mistake.
@@ -835,14 +838,24 @@ pub fn known_changes(judges: &[Judge], input: &[u8]) -> Known {
         let (all, order) = &result;
         // if only one side has moved something, its order counts
         let has_moved = |side: &[Vec<String>]| shared(base_order, side) != shared(side, base_order);
-        let keeps = |side: &[Vec<String>], other: &[Vec<String>]| {
+        // what both sides added has the place of one of them
+        let is_one_sided =
+            |place: &&Place| b.contains_key(*place) || !o.contains_key(*place) || !t.contains_key(*place);
+        let without = |all: &[Place]| all.iter().filter(is_one_sided).cloned().collect::<Vec<_>>();
+        let follows = |order: &[Place], side: &[Place], other: &[Place]| {
             shared(order, side) == shared(side, order) || !has_moved(side) && has_moved(other)
         };
-        wanted.as_ref() == Some(all)
-            && keeps(our_order, their_order)
-            && keeps(their_order, our_order)
-            && stays_in_its_part(b, our_facts, &result)
-            && stays_in_its_part(b, their_facts, &result)
+        let keeps = |side: &[Place], other: &[Place]| follows(&without(order), &without(side), &without(other));
+        let keeps_one = follows(order, our_order, their_order) || follows(order, their_order, our_order);
+        wanted.as_ref() == Some(all) && keeps(our_order, their_order) && keeps(their_order, our_order) && {
+            // what both sides added can only be at one of the two places
+            let [ours, theirs] = [our_facts, their_facts].map(|side| out_of_their_part(b, side, &result));
+            ours.iter()
+                .all(|place| t.contains_key(place) && !theirs.contains(place))
+                && theirs
+                    .iter()
+                    .all(|place| o.contains_key(place) && !ours.contains(place))
+        }
     };
     let [base, ours, theirs] = &texts;
     let there = merge(base, ours, theirs);
