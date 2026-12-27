@@ -1,7 +1,7 @@
 //! Attempts for lines that are not YAML: placeholders, foreign comments, commands around a file.
 
 use super::attempt::{Attempt, Attempts, LINE};
-use super::page::{Line, closing_quote, is_quoted, is_word};
+use super::page::{Line, Page, closing_quote, is_quoted, is_word};
 use crate::invisible::{is_wide_space, name};
 use crate::lines::first_break;
 use crate::text::shown_line;
@@ -311,7 +311,26 @@ fn text_around(attempts: &mut Attempts, number: usize) {
     }
 }
 
-/// Keeps the first version of each conflict.
+/// The parts of a conflict.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    First,
+    /// What both versions come from, which git writes with the style `diff3`.
+    Before,
+    Second,
+}
+
+/// Takes out a line with its line break.
+fn without_line(attempt: Attempt, page: &Page, number: usize) -> Attempt {
+    let end = |line: &Line| line.start + line.text.len();
+    match (page.lines.get(number), page.lines.get(number + 1)) {
+        (Some(line), Some(next)) => attempt.replace(line.start, next.start, ""),
+        (Some(line), None) => attempt.replace(line.start, end(line), ""),
+        (None, _) => attempt,
+    }
+}
+
+/// Keeps the first version of each conflict, or the second one.
 fn merge_conflict(attempts: &mut Attempts, number: usize) {
     let page = attempts.page;
     let is_mark = |line: &Line, mark: &str| line.text.starts_with(mark);
@@ -333,21 +352,24 @@ fn merge_conflict(attempts: &mut Attempts, number: usize) {
             "this keeps the second version of each conflict and removes the other one"
         };
         let mut attempt = Attempt::new(first.start, "merge-conflict", cost, message, hint);
+        let own = if keeps_first { Side::First } else { Side::Second };
         let mut side = None;
-        for line in &page.lines {
-            let (is_start, is_end) = (is_mark(line, "<<<<<<<"), is_mark(line, ">>>>>>>"));
-            if is_start {
-                side = Some(true);
-            } else if is_mark(line, "|||||||") || is_mark(line, "=======") && side.is_some() {
-                side = Some(false);
-            }
-            let is_word = is_start || is_end || is_mark(line, "=======") || is_mark(line, "|||||||");
-            if is_word || side.is_some_and(|is_first| is_first != keeps_first) {
-                attempt = clear(attempt, line);
-            }
-            if is_end {
-                side = None;
-            }
+        for (number, line) in page.lines.iter().enumerate() {
+            let in_conflict = side.is_some();
+            let next = match () {
+                () if is_mark(line, "<<<<<<<") => Some(Side::First),
+                () if in_conflict && is_mark(line, "|||||||") => Some(Side::Before),
+                () if in_conflict && is_mark(line, "=======") => Some(Side::Second),
+                () if in_conflict && is_mark(line, ">>>>>>>") => None,
+                () => {
+                    if side.is_some_and(|side| side != own) {
+                        attempt = without_line(attempt, page, number);
+                    }
+                    continue;
+                }
+            };
+            attempt = without_line(attempt, page, number);
+            side = next;
         }
         attempts.add(attempt);
     }

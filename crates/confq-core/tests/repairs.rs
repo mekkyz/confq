@@ -144,3 +144,13 @@ fn a_template_gets_no_repair() {
     let playbook = parse("name: \"{{ user }}\"\nimage: \"nginx\nport: 80\n");
     assert!(!playbook.needs_to_run() && !playbook.repairs().is_empty());
 }
+
+#[test]
+fn a_side_of_a_conflict_stays_without_blank_lines_and_without_the_old_version() {
+    let text = "name: web\n<<<<<<< HEAD\nport: 80\n||||||| base\nport: 1\n=======\nport: 8080\n>>>>>>> other\nz: 1\n";
+    let repairs = parse(text).repairs();
+    let texts: Vec<&str> = repairs.iter().map(|repair| repair.text.as_str()).collect();
+    assert_eq!(texts, ["name: web\nport: 80\nz: 1\n", "name: web\nport: 8080\nz: 1\n"]);
+    let at_end = parse("<<<<<<< a\r\na: 1\r\n=======\r\na: 2\r\n>>>>>>> b").repairs();
+    assert_eq!(at_end[0].text, "a: 1\r\n");
+}

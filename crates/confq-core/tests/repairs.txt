@@ -856,10 +856,7 @@ port: 8080
    this keeps the second version of each conflict and removes the other one
 -> text
 name: web
-
 port: 80
-
-
 
 === three dashes with spaces before them
   ---
