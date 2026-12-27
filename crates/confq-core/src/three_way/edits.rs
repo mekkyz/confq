@@ -350,6 +350,16 @@ impl<'text> Version<'text> {
         self.tree.place(at).line.saturating_sub(1)
     }
 
+    /// An item can start below its dash.
+    pub(super) fn line_of_dash(&self, line: usize) -> usize {
+        let text = |line: usize| self.lines.get(line).map_or("", |line| line.trim_start());
+        let is_dash = |line: usize| text(line) == "-" || text(line).starts_with("- ");
+        let above = line
+            .checked_sub(1)
+            .filter(|above| !is_dash(line) && text(*above).trim_end() == "-");
+        above.unwrap_or(line)
+    }
+
     /// The line behind a value.
     fn end_of(&self, value: NodeId) -> usize {
         let is_open = |id: &NodeId| self.tree.node(*id).style == Style::Block && self.tree.node(*id).last.is_some();
@@ -393,9 +403,14 @@ impl<'text> Version<'text> {
             entries.collect()
         } else if let Some(names) = self.items.get(&value) {
             let items = self.tree.children(value).zip(names);
-            items
-                .map(|(item, name)| Some(entry(name.clone(), item, item)))
-                .collect()
+            let items = items.map(|(item, name)| {
+                let entry = entry(name.clone(), item, item);
+                Some(Entry {
+                    first: self.line_of_dash(entry.first),
+                    ..entry
+                })
+            });
+            items.collect()
         } else {
             let items = self
                 .tree

@@ -302,7 +302,7 @@ fn chunks<'text>(version: &Version<'text>, value: NodeId, lines: Range<usize>, f
     let read = |range: Range<usize>| version.lines.get(range).map(<[&str]>::to_vec);
     let mut starts: Vec<usize> = match (node.kind, node.style) {
         (Kind::List, Style::Block) => {
-            let first = |item: NodeId| version.line_of(version.tree.node(item).outer_start);
+            let first = |item: NodeId| version.line_of_dash(version.line_of(version.tree.node(item).outer_start));
             version.tree.children(value).map(first).collect()
         }
         (Kind::Scalar, Style::Literal) => (first..lines.end).collect(),

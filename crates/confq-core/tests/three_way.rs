@@ -1521,6 +1521,30 @@ fn the_new_items_of_both_sides_can_be_taken() {
     }
 }
 
+#[test]
+fn items_of_json_without_a_name_are_merged_too() {
+    let list = |items: &[&str]| {
+        let items: Vec<_> = items
+            .iter()
+            .map(|item| format!("    {{\n      {item}\n    }}"))
+            .collect();
+        format!("{{\n  \"l\": [\n{}\n  ]\n}}\n", items.join(",\n"))
+    };
+    let merged = |base: &[&str], ours: &[&str], theirs: &[&str]| {
+        let [base, ours, theirs] = [base, ours, theirs].map(list);
+        merge_with(&base, &ours, &theirs, Json::Expected, |_| Side::Both)
+            .unwrap()
+            .text
+    };
+    let (a, b) = ("\"path\": \"a\",\n      \"v\": 1", "\"path\": \"b\",\n      \"v\": 1");
+    let (new_a, new_b) = (a.replace('1', "2"), b.replace('1', "3"));
+    assert_eq!(merged(&[a, b], &[&new_a, b], &[a, &new_b]), list(&[&new_a, &new_b]));
+    let (one, two) = ("\"path\": \"c\"", "\"path\": \"d\"");
+    assert_eq!(merged(&[a], &[a, one], &[a, two]), list(&[a, one, two]));
+    // one side adds an item, and the other one changes an old one
+    assert_eq!(merged(&[a, b], &[one, a, b], &[a, &new_b]), list(&[one, a, &new_b]));
+}
+
 /// Each of these took minutes or stopped the program before it had a limit.
 #[test]
 fn long_lists_and_deep_brackets_end_in_a_moment() {
