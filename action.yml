@@ -60,7 +60,7 @@ runs:
           for rule in ${IGNORE//,/ }; do
             # each command only knows its own rules, and says which ones there are if a name is wrong
             case $rule in
-              unknown-key | missing-key | wrong-type | wrong-value | wrong-number | wrong-length | wrong-form | same-item | forbidden | unknown-name) owner=validate ;;
+              unknown-key | missing-key | wrong-type | wrong-value | wrong-number | wrong-length | wrong-form | same-item | forbidden | unknown-name | circle) owner=validate ;;
               *) owner=lint ;;
             esac
             if [ "$CHECK" != both ] || [ "$command" = "$owner" ]; then ignored=$ignored,$rule; fi
