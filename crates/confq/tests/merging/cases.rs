@@ -32,10 +32,31 @@ fn git(place: &Place, names: [&str; 3]) -> Joined {
     }
 }
 
-/// How many cases were solved, how many have the answer of git, and how many stopped.
-fn check(cases: &[Case]) -> [usize; 3] {
+/// One side at all marks is the same as this side with a flag.
+fn check_marks(place: &Place, names: [&str; 3], marked: &[u8], title: &str) {
+    let marked = std::str::from_utf8(marked).unwrap();
+    for (flag, side) in [("--ours", 0), ("--theirs", 1)] {
+        let mut taken = String::new();
+        let mut part = None;
+        for line in marked.split_inclusive('\n') {
+            match line.get(..7) {
+                Some("<<<<<<<") => part = Some(0),
+                Some("=======") => part = Some(1),
+                Some(">>>>>>>") => part = None,
+                _ if part.is_none_or(|part| part == side) => taken.push_str(line),
+                _ => {}
+            }
+        }
+        let arguments = [&["merge"], &names[..], &[flag, ""]].concat();
+        place.0.run(&arguments).expect(0, &taken, &["solved with your choice"]);
+        assert!(marked.contains("<<<<<<<") && !taken.is_empty(), "{title}");
+    }
+}
+
+/// How many cases were solved, how many have marks, how many stopped, and how many have fewer lines between marks than git leaves.
+fn check(cases: &[Case]) -> [usize; 4] {
     let place = Place::new(&[]);
-    let mut counts = [0; 3];
+    let mut counts = [0; 4];
     for case in cases {
         for (name, text) in [
             ("base.yml", &case.base),
@@ -78,7 +99,19 @@ fn check(cases: &[Case]) -> [usize; 3] {
                 _ if alone.code > 127 => (1, fs::read(place.0.path(ours)).unwrap()),
                 _ if alone.code > 0 => {
                     counts[1] += 1;
-                    (1, alone.content)
+                    let is_joined = output.stdout != alone.content;
+                    if is_joined {
+                        counts[3] += 1;
+                        check_marks(&place, ["base.yml", ours, theirs], &output.stdout, title);
+                    }
+                    (
+                        1,
+                        if is_joined {
+                            output.stdout.clone()
+                        } else {
+                            alone.content
+                        },
+                    )
                 }
                 _ => continue,
             };
@@ -102,6 +135,10 @@ fn each_case_ends_as_it_should_from_both_sides() {
         let parts: Vec<_> = parts.map(|part| scope.spawn(|| check(part))).collect();
         parts.into_iter().map(|part| part.join().unwrap()).collect()
     });
-    let [solved, like_git, stopped] = [0, 1, 2].map(|kind| counts.iter().map(|part| part[kind]).sum::<usize>());
-    assert!(solved > 100 && like_git > 150 && stopped > 50, "{counts:?}");
+    let [solved, with_marks, stopped, joined] =
+        [0, 1, 2, 3].map(|kind| counts.iter().map(|part| part[kind]).sum::<usize>());
+    assert!(
+        solved > 100 && with_marks > 150 && stopped > 50 && joined > 8,
+        "{counts:?}"
+    );
 }

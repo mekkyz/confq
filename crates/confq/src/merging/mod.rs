@@ -15,7 +15,7 @@ use crate::input::language_of;
 use crate::output::one_line;
 use confq_core::program::PROGRAM;
 use confq_core::text::decode;
-use confq_core::three_way::{Change, Finding, Side, judge_as, merge_as};
+use confq_core::three_way::{Change, Finding, Side, Style, judge_as, merge_as};
 use confq_core::{Json, Problem, Result};
 use git::Git;
 use old_git::{Joined, Marks};
@@ -226,11 +226,10 @@ fn join_lines(versions: &[Version; 3], size: Option<usize>) -> Result<Option<Lin
     let is_old = algorithm.is_some() && output.status.code() == Some(WRONG_USE);
     if is_old {
         output = run(&[])?;
-        let style = git.ask_list(&["config", "-z", "--get", "merge.conflictStyle"])?;
         let marks = Marks {
-            size: size.unwrap_or(7),
+            size: size.unwrap_or(USUAL_SIZE),
             labels: versions.each_ref().map(|version| version.label.as_str()),
-            with_base: style.first().is_some_and(|style| style.ends_with("diff3")),
+            with_base: style_of_marks()? != Style::Merge,
         };
         let contents = versions.each_ref().map(|version| version.content.as_slice());
         let joined = if is_binary {
@@ -266,6 +265,19 @@ fn join_lines(versions: &[Version; 3], size: Option<usize>) -> Result<Option<Lin
         _ if is_binary => Ok(None),
         _ => Err(git::explain(&output)),
     }
+}
+
+/// The length of the marks if nobody says another one.
+const USUAL_SIZE: usize = 7;
+
+/// The setting `merge.conflictStyle`.
+fn style_of_marks() -> Result<Style> {
+    let style = Git::new()?.ask_list(&["config", "-z", "--get", "merge.conflictStyle"])?;
+    Ok(match style.first().map(String::as_str) {
+        Some("diff3") => Style::Diff3,
+        Some("zdiff3") => Style::Zdiff3,
+        _ => Style::Merge,
+    })
 }
 
 /// How `git merge` compares the lines. `None` stands for the usual way of `git merge-file`.

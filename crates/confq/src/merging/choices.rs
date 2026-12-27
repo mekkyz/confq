@@ -1,8 +1,8 @@
 //! A side for each place that both sides changed.
 
-use super::{Change, Merged, Outcome, Reading, Version, merge_versions, read_texts};
+use super::{Change, Merged, Outcome, Reading, USUAL_SIZE, Version, merge_versions, read_texts, style_of_marks};
 use confq_core::program::PROGRAM;
-use confq_core::three_way::{OpenPlace, Side, merge_with, open_places};
+use confq_core::three_way::{Marks, OpenPlace, Side, merge_with, merge_with_marks, open_places};
 use confq_core::{Address, Problem, Result};
 
 /// What somebody chose, such as ours for `services.web`. It counts for all open places in it.
@@ -13,8 +13,14 @@ pub(crate) struct Solved {
     pub(crate) merged: Merged,
     /// The places that still need a side.
     pub(crate) open: Vec<OpenPlace>,
+    /// The other open places with their side.
+    pub(crate) chosen: Vec<(OpenPlace, Side)>,
+    /// The choices that nobody needed, because the changes of both sides are in the text.
+    pub(crate) not_needed: Vec<String>,
     /// Why a side for each of them is not enough.
     pub(crate) rest: Option<String>,
+    /// True if fewer lines are between marks than git alone leaves there, and all other changes are in the text.
+    pub(crate) is_joined: bool,
 }
 
 impl Choices {
@@ -43,7 +49,14 @@ impl Choices {
         nearest.map(|(_, side)| *side)
     }
 
-    fn check(&self, places: &[OpenPlace], outcome: &Outcome) -> Result<()> {
+    /// The choices for places that were joined. An error for one without any changes of both sides. `changes` are only asked for if
+    /// a choice has no open place.
+    fn check(
+        &self,
+        places: &[OpenPlace],
+        outcome: &Outcome,
+        changes: impl Fn() -> Option<Vec<Change>>,
+    ) -> Result<Vec<String>> {
         if let (Outcome::Conflict(reason) | Outcome::Mistake(reason), [], false) = (outcome, places, self.is_empty()) {
             return Err(Problem::new(
                 "nothing-open",
@@ -52,7 +65,18 @@ impl Choices {
             ));
         }
         let is_used = |address: &Address| places.iter().any(|open| open.place.is_in(address));
-        match self.0.iter().find(|(address, _)| !is_used(address)) {
+        let unused: Vec<_> = self.0.iter().filter(|(address, _)| !is_used(address)).collect();
+        let changes = if unused.is_empty() { None } else { changes() }.unwrap_or_default();
+        let is_joined = |address: &Address| {
+            let is_changed = |side: Side| {
+                changes.iter().any(|change| {
+                    let is_there = change.place.parse().is_ok_and(|place: Address| place.is_in(address));
+                    is_there && (change.by == side || change.by == Side::Both)
+                })
+            };
+            !address.is_empty() && is_changed(Side::Ours) && is_changed(Side::Theirs)
+        };
+        match unused.iter().find(|(address, _)| !is_joined(address)) {
             Some((address, _)) => {
                 let place = if address.is_empty() {
                     String::new()
@@ -65,7 +89,7 @@ impl Choices {
                 let tip = format!("without --ours and --theirs, {PROGRAM} merge names the open places");
                 Err(Problem::new("nothing-open", message, tip))
             }
-            None => Ok(()),
+            None => Ok(unused.iter().map(|(address, _)| address.to_string()).collect()),
         }
     }
 }
@@ -84,15 +108,26 @@ pub(crate) fn merge_with_choices(
         _ => None,
     };
     let Some(([base, ours, theirs, _], json)) = texts else {
-        choices.check(&[], &merged.outcome)?;
+        let not_needed = choices.check(&[], &merged.outcome, || match &merged.outcome {
+            Outcome::Entries(changes) => Some(changes.clone()),
+            _ => None,
+        })?;
         return Ok(Solved {
             merged,
             open: Vec::new(),
+            chosen: Vec::new(),
+            not_needed,
             rest: None,
+            is_joined: false,
         });
     };
     let places = open_places(base, ours, theirs, json).unwrap_or_default();
-    choices.check(&places, &merged.outcome)?;
+    let not_needed = choices.check(&places, &merged.outcome, || {
+        let merged = merge_with(base, ours, theirs, json, |place| {
+            choices.side_of(place).unwrap_or(Side::Ours)
+        });
+        merged.ok().map(|merged| merged.changes)
+    })?;
     let open: Vec<_> = places
         .iter()
         .filter(|open| choices.side_of(&open.place).is_none())
@@ -103,7 +138,20 @@ pub(crate) fn merge_with_choices(
         merge_with(base, ours, theirs, json, side_of).map_err(|problem| problem.message)
     };
     let mut rest = None;
-    if !open.is_empty() {
+    let marks = Marks {
+        size: size.unwrap_or(USUAL_SIZE),
+        labels: versions.each_ref().map(|version| version.label.as_str()),
+        style: style_of_marks()?,
+    };
+    let is_open = !open.is_empty();
+    let joined =
+        is_open.then(|| merge_with_marks(base, ours, theirs, json, |place| choices.side_of(place), &marks).ok());
+    let joined = joined.flatten();
+    let mut is_joined = false;
+    if let Some(text) = joined {
+        is_joined = text.as_bytes() != merged.content;
+        merged.content = text.into_bytes();
+    } else if is_open {
         // sometimes only one of the two sides fits
         rest = merge(Side::Ours).err().filter(|_| merge(Side::Theirs).is_err());
     } else if !places.is_empty() {
@@ -112,7 +160,18 @@ pub(crate) fn merge_with_choices(
             Err(reason) => merged.outcome = Outcome::Conflict(reason),
         }
     }
-    Ok(Solved { merged, open, rest })
+    let chosen = places.into_iter().filter_map(|open| {
+        let side = choices.side_of(&open.place)?;
+        Some((open, side))
+    });
+    Ok(Solved {
+        merged,
+        open,
+        chosen: chosen.collect(),
+        not_needed,
+        rest,
+        is_joined,
+    })
 }
 
 fn chosen(done: confq_core::three_way::Merged, places: &[OpenPlace], choices: &Choices) -> Merged {

@@ -160,7 +160,18 @@ fn run(call: &Call) -> Result<Answer> {
     let name = shown_name(output.as_ref().unwrap_or(&names[1]));
     let merged = &solved.merged;
     let tip = tip(&merged.outcome, &names).unwrap_or_default();
-    say(format!("{}: {}{tip}", one_line(name), told(&merged.outcome)));
+    let others = if solved.is_joined {
+        ", all other changes are in the text"
+    } else {
+        ""
+    };
+    say(format!("{}: {}{others}{tip}", one_line(name), told(&merged.outcome)));
+    let json = match reading_of(&names) {
+        Reading::As(json) => json,
+        Reading::NotAtAll(_) => Json::Never,
+    };
+    let listing = Listing::new(name, &versions, json, &solved);
+    listing.say_notes();
     if let Some(tip) = choice_tip(call, &solved) {
         say_tip(tip);
     }
@@ -174,11 +185,6 @@ fn run(call: &Call) -> Result<Answer> {
         )?;
     }
     if has_json {
-        let json = match reading_of(&names) {
-            Reading::As(json) => json,
-            Reading::NotAtAll(_) => Json::Never,
-        };
-        let listing = Listing::new(name, &versions, json, &solved);
         print_text(&listing.as_json(written.is_some(), is_trial))?;
     } else if written.is_none() {
         match std::str::from_utf8(&merged.content) {

@@ -9,12 +9,12 @@ use crate::input::{STANDARD_INPUT, language_of, read, refuse_other_file};
 use crate::merging::{
     Choices, Outcome, Reading, Solved, State, Version, merge_with_choices, shown_place, state_of, unmerged_versions,
 };
-use crate::output::{one_line, plural, print_bytes, print_text, say, say_tip};
+use crate::output::{one_line, plural, print_bytes, print_text, say, say_note, say_tip};
 use crate::writing::{past, write_named};
 use confq_core::program::PROGRAM;
 use confq_core::text::decode;
 use confq_core::three_way::{Change, OpenPlace, Side};
-use confq_core::{Json, Tree, json, parse_as};
+use confq_core::{Address, Json, Kind, Tree, json, parse_as};
 use std::path::Path;
 
 pub(super) fn choices(call: &Call) -> Result<Choices> {
@@ -37,7 +37,7 @@ pub(super) fn run_unmerged(call: &Call, file: &str) -> Result<Answer> {
     let is_trial = call.has("dry-run");
     let now = read(call, file)?;
     let versions = unmerged_versions(file)?;
-    let state = state_of(&versions, &now)?;
+    let state = state_of(&versions, &now, Reading::of(file))?;
     let ready = || say_tip(format!("look at it, then: git add {}", shell_word(file)));
     if state == State::Repaired && choices.is_empty() && !has_json {
         say(format!(
@@ -84,6 +84,7 @@ pub(super) fn run_unmerged(call: &Call, file: &str) -> Result<Answer> {
         }
     }
     let listing = Listing::new(file, &versions, language_of(file).json(), &solved);
+    listing.say_notes();
     if has_json {
         print_text(&listing.as_json(is_written, is_trial))?;
     } else if is_done && is_trial {
@@ -140,9 +141,74 @@ impl<'a> Listing<'a> {
         }
     }
 
+    /// What somebody should know about a choice.
+    pub(super) fn say_notes(&self) {
+        if !matches!(self.solved.merged.outcome, Outcome::Chosen { .. } | Outcome::Entries(_)) {
+            return;
+        }
+        for place in &self.solved.not_needed {
+            say_note(format!(
+                "nothing was to choose at {}, because the changes of both sides are in the file",
+                one_line(place, usize::MAX)
+            ));
+        }
+        for (open, side) in &self.solved.chosen {
+            let lost = self.lost_items(open, *side);
+            let (own, other) = match side {
+                Side::Ours => ("ours", "theirs"),
+                _ => ("theirs", "ours"),
+            };
+            if !lost.is_empty() {
+                const MOST: usize = 8;
+                let mut shown = lost
+                    .iter()
+                    .take(MOST)
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if lost.len() > MOST {
+                    shown += &format!(" and {} more", lost.len() - MOST);
+                }
+                say_note(format!(
+                    "with {own} for the list {}, {} of {other} {} not in the file: line {shown}",
+                    one_line(&open.place.to_string(), usize::MAX),
+                    plural(lost.len(), "item"),
+                    if lost.len() == 1 { "is" } else { "are" },
+                ));
+            }
+        }
+    }
+
+    /// The lines of the new items that the other side has in this list.
+    fn lost_items(&self, open: &OpenPlace, side: Side) -> Vec<usize> {
+        let items = |version: usize| -> Option<Vec<(usize, &str)>> {
+            let (_, tree) = self.trees.get(version)?;
+            let path = tree.locate(0, open.places.get(version)?).ok()?;
+            let list = tree.find(0, &path).ok()?.value;
+            let is_list = tree.node(list).kind == Kind::List;
+            is_list.then(|| {
+                let items = tree.children(list).map(|item| tree.node(item).span);
+                items
+                    .map(|span| (tree.line(span.start), tree.raw(span).trim_end()))
+                    .collect()
+            })
+        };
+        let (own, other) = if side == Side::Ours { (1, 2) } else { (2, 1) };
+        let (Some(own), Some(other)) = (items(own), items(other)) else {
+            return Vec::new();
+        };
+        let old = items(0).unwrap_or_default();
+        let is_there = |items: &[(usize, &str)], text: &str| items.iter().any(|(_, item)| *item == text);
+        let lost = other
+            .iter()
+            .filter(|(_, text)| !is_there(&own, text) && !is_there(&old, text));
+        lost.map(|(line, _)| *line).collect()
+    }
+
     /// The entry in each version, `None` if it is not there.
     fn parts(&self, open: &OpenPlace) -> impl Iterator<Item = (&'static str, Option<Part<'a>>)> {
-        self.trees.iter().map(|(name, tree)| (*name, part(tree, open)))
+        let parts = self.trees.iter().zip(&open.places);
+        parts.map(|((name, tree), place)| (*name, part(tree, place, open.is_comment)))
     }
 
     /// One line for each place. A trial also shows the lines of both sides.
@@ -223,16 +289,12 @@ impl<'a> Listing<'a> {
     }
 }
 
-fn part<'a>(tree: &Tree<'a>, open: &OpenPlace) -> Option<Part<'a>> {
-    let path = tree.locate(0, &open.place).ok()?;
+fn part<'a>(tree: &Tree<'a>, place: &Address, is_comment: bool) -> Option<Part<'a>> {
+    let path = tree.locate(0, place).ok()?;
     let found = tree.find(0, &path).ok()?;
     let line = tree.line_number(&found);
     let end = tree.node(found.value).span.end;
-    let last = if open.is_comment {
-        line
-    } else {
-        tree.line(end).max(line)
-    };
+    let last = if is_comment { line } else { tree.line(end).max(line) };
     let lines: Vec<&str> = tree.text().lines().collect();
     let is_comment = |line: &&&str| {
         let marks = if tree.is_json() { &["//", "/*", "*"][..] } else { &["#"] };
