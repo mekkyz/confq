@@ -38,31 +38,6 @@ curl -fsSL https://confq.dev/install.sh | sh
 Or with `npm install --global @confq/cli` or `cargo install --locked confq`.
 [All ways, also with Homebrew and for Windows](https://confq.dev/docs/installation/)
 
-## Take a file apart and put it back
-
-One small file for each service. Afterwards, only what you changed goes back.
-[Kubernetes manifests](https://confq.dev/docs/documents/) become one file for each object.
-
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/apart-dark.gif"><img alt="A recording of a terminal: confq takes a compose.yml with 636 lines apart into 11 files, three lines are changed in one of them in an editor, confq puts everything back, and git diff shows only these three lines." src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/apart-light.gif" width="620"></picture></p>
-
-<!-- run
-printf '%s\n' '# The shop' 'services:' '  web:' '    image: nginx:1.27   # the page' '    environment: {APP_VERSION: 1.10}' '' '  # the nightly backup needs this name' '  db:' "    image: 'postgres:17'" > compose.yml
--->
-```console
-$ confq split compose.yml --at services -o services
-created services/web.yml
-created services/db.yml
-the way back: confq combine services --into compose.yml --at services
-$ confq set services/db.yml image postgres:18
-changed services/db.yml (1 line changed, 1 stays exactly as it is)
-$ confq combine services --into compose.yml --at services
-replaced: services.db (line 9) with services/db.yml
-changed compose.yml (1 line changed, 8 stay exactly as they are)
-```
-
-If somebody else changes `compose.yml` in between, `combine` brings the older text back
-([what to do then](https://confq.dev/docs/way-back/#the-parts-win)).
-
 ## Change a value
 
 In one file, [at every service](https://confq.dev/docs/changing-values/#at-every-service), in
@@ -73,12 +48,31 @@ For calculations, use [yq](https://github.com/mikefarah/yq).
 After `pip install confq-cli` or `npm install @confq/cli`, a script in [Python](https://confq.dev/docs/python/) or
 [JavaScript](https://confq.dev/docs/javascript/) can do it too.
 
+<!-- run
+printf '%s\n' '# The shop' 'services:' '  web:' '    image: nginx:1.27   # the page' '    environment: {APP_VERSION: 1.10}' '' '  # the nightly backup needs this name' '  db:' "    image: 'postgres:17'" > compose.yml
+-->
 ```console
 $ confq set compose.yml services.web.image nginx:1.29
 changed compose.yml (1 line changed, 8 stay exactly as they are)
 $ grep nginx compose.yml
     image: nginx:1.29   # the page
 ```
+
+## Next to other tools
+
+The [comparison](https://confq.dev/docs/comparison/) has the commands to check this, and it also says where the others are better. These are the
+versions of December 2026:
+
+| | confq | [yq](https://github.com/mikefarah/yq) | [edikt](https://github.com/jhheider/edikt) | [stury](https://github.com/filip-41/stury) | [fig](https://github.com/diaryx-org/fig) |
+|---|---|---|---|---|---|
+| Blank lines stay when a value changes | yes | no | yes | yes | yes |
+| A mistyped path gives an error | yes | no | only a note, but with `--no-vivify` | no | with `fig replace` |
+| One of several files is broken | none changes | one file per call | some change | none changes | one file per call |
+| The file is a symbolic link | it stays | becomes a file | it stays | refused | it stays |
+| One value in thousands of lines | - | about as fast | about as fast | faster | faster |
+| More than YAML, JSON and TOML | HCL, `.env`, INI | XML, CSV, HCL, INI and more | KDL, `.env`, INI | XML, CSV, HCL, `.env`, INI and more | `.env`, INI, plist and more |
+
+Do you know the command for yq? [The recipes](https://confq.dev/docs/yq-recipes/) have the one for confq beside it.
 
 ## Find and repair mistakes
 
@@ -108,11 +102,34 @@ $ confq get compose.yml services.web.image --format json
 ]
 ```
 
+## Take a file apart and put it back
+
+One small file for each service. Afterwards, only what you changed goes back.
+[Kubernetes manifests](https://confq.dev/docs/documents/) become one file for each object.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/apart-dark.gif"><img alt="A recording of a terminal: confq takes a compose.yml with 636 lines apart into 11 files, three lines are changed in one of them in an editor, confq puts everything back, and git diff shows only these three lines." src="https://raw.githubusercontent.com/mekkyz/confq/main/docs/pictures/apart-light.gif" width="620"></picture></p>
+
+```console
+$ confq split compose.yml --at services -o services
+created services/web.yml
+created services/db.yml
+the way back: confq combine services --into compose.yml --at services
+$ confq set services/db.yml image postgres:18
+changed services/db.yml (1 line changed, 1 stays exactly as it is)
+$ confq combine services --into compose.yml --at services
+replaced: services.db (line 9) with services/db.yml
+changed compose.yml (1 line changed, 8 stay exactly as they are)
+```
+
+If somebody else changes `compose.yml` in between, `combine` brings the older text back
+([what to do then](https://confq.dev/docs/way-back/#the-parts-win)).
+
 ## Is it safe?
 
 confq changes only the characters it has to and does not write the whole file again. Before it saves, two independent parsers read the new
 text, in a template, a `.env` file and an INI file only one. If anything else changed, nothing is written. confq never connects to the
 internet. [How confq keeps your file as it is](https://confq.dev/docs/how-it-works/) has the details and the limits.
+[How confq is tested](https://confq.dev/docs/testing/) tells who else checks it.
 
 ## More
 
