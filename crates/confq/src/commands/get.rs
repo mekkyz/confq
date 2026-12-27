@@ -98,7 +98,9 @@ fn run(call: &Call) -> Result<Answer> {
     let format = Format::of(call)?;
     let has_json = format == Format::Json;
     let paths = call.values("path");
-    refuse_files_as_paths(call, &named.file, &paths)?;
+    if paths.len() > 1 {
+        refuse_files_as_paths(call, &named.file, &paths)?;
+    }
     if format == Format::Data {
         for flag in ["path", "comments"] {
             if call.has(if flag == "path" { "path-only" } else { flag }) {

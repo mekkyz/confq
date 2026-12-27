@@ -172,6 +172,12 @@ impl Address {
         Address([around, &[Typed::Step(Step::Key(key.into()))]].concat())
     }
 
+    /// True if it has a step such as `[-1]` or `[port>80]`, which can be another item in another version of the file.
+    pub fn is_counted_or_compared(&self) -> bool {
+        let is_open = |typed: &Typed| matches!(typed, Typed::FromEnd(_) | Typed::Compared { .. });
+        self.0.iter().any(is_open)
+    }
+
     /// Each `[name=web]` with a value: the list, the key and the value, and if something follows.
     pub fn named_items(&self) -> Vec<(Address, String, String, bool)> {
         let steps = self.0.iter().enumerate();

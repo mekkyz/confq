@@ -175,7 +175,7 @@ fn read_number(number: &str) -> Result<usize> {
 fn is_resolved_today(wanted: &Wanted) -> bool {
     match wanted {
         Wanted::Line { .. } => true,
-        Wanted::Path { typed, .. } => typed.starts_with('/'),
+        Wanted::Path { typed, address } => typed.starts_with('/') || address.is_counted_or_compared(),
     }
 }
 
