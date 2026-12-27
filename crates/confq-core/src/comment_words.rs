@@ -81,6 +81,19 @@ pub(crate) fn read_line(line: &str, has_own_line: bool) -> Line {
     Line::Words(shown + rest)
 }
 
+/// True for a comment of several words that has no line of a file in it.
+pub(crate) fn is_sentence<'c>(lines: impl Iterator<Item = &'c str>) -> bool {
+    let mut has_words = false;
+    for line in lines {
+        match read_line(line, true) {
+            Line::Code => return false,
+            Line::Empty => {}
+            Line::Words(_) | Line::Unsure => has_words |= inner_text(line).split_whitespace().count() > 1,
+        }
+    }
+    has_words
+}
+
 /// True for a word that is hardly an old value.
 fn is_known_alone(word: &str) -> bool {
     const KNOWN: &[&str] = &[

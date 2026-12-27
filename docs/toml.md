@@ -402,7 +402,7 @@ The modules for [Python](python.md#a-toml-file) and [JavaScript](javascript.md#a
 - TOML has no null and no empty place for a table. If the last entry goes, a table in brackets stays as `{}`. A table that has neither
   brackets nor a line `[name]` of its own goes too, and a note says so if its name was not only a part of `[name.other]`.
 - `delete` takes the comments directly above an entry with it, and for a whole table also the ones directly below its last line. Comments at
-  the start of the file stay.
+  the start of the file stay, and so does a sentence above a blank line, because it is the heading of the next table.
 - In brackets, a comment only goes with an entry that has its lines for itself: the ones directly above it and the one at the end of its
   line. All comments stay if a bracket, another entry or the comma in front is on the same line, also if the other entry goes in the same
   call, or if its own comma is on the line of the next entry or of the closing bracket. A comment on a line of its own between a value and

@@ -477,7 +477,8 @@ pub(crate) fn comments_of<'p>(places: &'p Places, entries: &[Entry], index: usiz
     while let Some(comment) = found.get(last) {
         let is_apart = places.has_blank_line(end, start(comment)) || is_flow;
         let is_lower = places.column(start(comment)) < places.column(entry.start);
-        if start(comment) >= end && comment.has_own_line && (is_apart || is_lower) {
+        let is_heading = || places.is_heading_of_next(entries, index, found.get(last..).unwrap_or_default());
+        if start(comment) >= end && comment.has_own_line && (is_apart || is_lower || is_heading()) {
             break;
         }
         (last, end) = (last + 1, end.max(comment.span.end as usize));

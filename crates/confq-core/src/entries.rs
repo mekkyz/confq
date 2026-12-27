@@ -1,6 +1,7 @@
 //! Finds out which marks, comments and lines belong to an entry.
 
 use crate::change::{Edit, apply};
+use crate::comment_words::is_sentence;
 use crate::editor::{Moves, TruePath};
 use crate::lines::{blank_lines_between, count_breaks, is_first_on_line, line_end, next_line, slice, text_start};
 use crate::problem::Result;
@@ -367,6 +368,22 @@ impl<'text> Places<'text> {
         ends.zip(starts.chain([next.start]))
             .find(|(end, after)| self.has_blank_line(*end, *after))
             .map_or(start, |(_, after)| after)
+    }
+
+    /// True for a sentence in the column of the entries, directly below one of them and with an empty line before the next one. It is
+    /// the heading of what follows, and not a switched-off entry.
+    pub(crate) fn is_heading_of_next(&self, entries: &[Entry], index: usize, comments: &[Comment]) -> bool {
+        let (Some(entry), Some(next)) = (entries.get(index), entries.get(index + 1)) else {
+            return false;
+        };
+        let column = self.column(entry.start);
+        let mut lines = comments
+            .iter()
+            .take_while(|comment| (comment.span.end as usize) < next.start)
+            .peekable();
+        let is_one = |comment: &Comment| comment.has_own_line && self.column(comment.span.start as usize) == column;
+        lines.peek().is_some_and(|comment| is_one(comment))
+            && is_sentence(lines.map(|comment| self.comment_text(comment)))
     }
 
     pub(crate) fn has_blank_line(&self, start: usize, end: usize) -> bool {

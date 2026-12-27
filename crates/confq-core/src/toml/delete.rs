@@ -6,6 +6,7 @@ use super::edit::{longer_key, prove, root, start_with_comments};
 use super::packages::{Features, package_in};
 use super::{Dialect, Origin, Statement, hcl};
 use crate::change::{Action, Change, Edit, apply};
+use crate::comment_words::is_sentence;
 use crate::editor::Done;
 use crate::find::plural;
 use crate::lines::{
@@ -547,10 +548,28 @@ impl<'tree, 'text> Left<'tree, 'text> {
         line.map_or(0, |line| line.span.start as usize)
     }
 
+    /// True if a table that is left starts behind this place.
+    fn has_table_behind(&self, mut at: usize) -> bool {
+        let lines = self.tree.statements();
+        loop {
+            at = self.cuts.from(at);
+            let next = lines.partition_point(|line| (line.span.start as usize) < at);
+            let next = lines.iter().skip(next).find(|line| line.is_header);
+            match next.map(|next| next.span.start as usize) {
+                None => return false,
+                Some(start) if !self.cuts.has(start) => return true,
+                Some(start) => at = start,
+            }
+        }
+    }
+
     /// The last line of a table and the end of the comments directly below it.
     fn below(&self, number: usize) -> Option<(usize, usize)> {
         let last = self.tables.get(number)?.last_line()?;
-        Some((last, end_with_comments(self.tree, last)))
+        Some((
+            last,
+            end_with_comments(self.tree, last, |end| self.has_table_behind(end)),
+        ))
     }
 
     /// The comments directly above a line go with it, but not the ones at the start of what is left.
@@ -895,10 +914,11 @@ fn has_own_lines(tree: &Tree, entry: Span) -> bool {
     is_first_on_line(text, entry.start as usize) && (is_beside || is_line_end(end)) && comma.is_none_or(is_line_end)
 }
 
-/// Takes the comments directly below a table, but not the ones of the next header.
-fn end_with_comments(tree: &Tree, line_end: usize) -> usize {
+/// Takes the comments directly below a table, but not the ones of the next header, and no heading of what is left behind them.
+fn end_with_comments(tree: &Tree, line_end: usize, has_table_behind: impl Fn(usize) -> bool) -> usize {
     let text = tree.text();
     let mut end = next_line(text, line_end);
+    let start = end;
     let comments = tree.all_comments();
     let first = comments.partition_point(|comment| (comment.span.start as usize) < end);
     for comment in comments.iter().skip(first) {
@@ -910,7 +930,11 @@ fn end_with_comments(tree: &Tree, line_end: usize) -> usize {
     let lines = tree.statements();
     let next = lines.partition_point(|next| (next.span.start as usize) < end);
     let next = lines.iter().skip(next).find(|next| next.is_header);
-    let belongs_to_next = next.is_some_and(|next| start_with_comments(tree, next.span) < end);
+    let shown = comments_in(tree, start, end)
+        .iter()
+        .map(|comment| tree.raw(comment.span));
+    let is_heading = is_sentence(shown) && has_table_behind(end);
+    let belongs_to_next = is_heading || next.is_some_and(|next| start_with_comments(tree, next.span) < end);
     if belongs_to_next {
         next_line(text, line_end)
     } else {
