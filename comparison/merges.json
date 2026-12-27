@@ -8,6 +8,11 @@
     },
     "mergiraf": {
       "version": "0.20.0"
+    },
+    "stury": {
+      "version": "0.5.1",
+      "address": "https://files.pythonhosted.org/packages/4b/4e/0bc4497338a8b34cd03115e330f045879054d6024f2ca58ff8658f5739f4/stury-0.5.1-py3-none-manylinux_2_34_x86_64.whl",
+      "sha256": "9b008e44cbcac299cfe89cb11daf04396e5d39b0a65ab479653b48d411717a5e"
     }
   },
   "repositories": {

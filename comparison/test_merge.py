@@ -1,5 +1,6 @@
 """Checks the judgement about merges with small files where the answer is known. Usage: python3 comparison/test_merge.py"""
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -11,8 +12,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import merge
 
 
-def judged(base, ours, theirs, result, is_json=False):
-    return merge.judge(*(text.encode() for text in (base, ours, theirs, result)), is_json)
+def judged(base, ours, theirs, result, language="yaml"):
+    return merge.judge(*(text.encode() for text in (base, ours, theirs, result)), language)
 
 
 class Case(unittest.TestCase):
@@ -224,7 +225,7 @@ class Comments(Case):
         self.assertEqual(merge.comments_of("a: 'x # y' # z\nb: x#y\nc: |\n  # w\n", False), ["# z"])
 
     def test_comments_in_json(self):
-        self.assertEqual(merge.comments_of('{"a": "// x"} // y', True), ["// y"])
+        self.assertEqual(merge.comments_of('{"a": "// x"} // y', "json"), ["// y"])
 
 
 class Json(Case):
@@ -232,22 +233,73 @@ class Json(Case):
 
     def test_both_changes(self):
         ours, theirs = self.base.replace('"a": 1', '"a": 2'), self.base.replace("2]", "2, 3]")
-        self.right(self.base, ours, theirs, ours.replace("2]", "2, 3]"), is_json=True)
-        self.wrong(LOST, self.base, ours, theirs, ours, is_json=True)
-        self.wrong("cannot be read", self.base, ours, theirs, ours[:-2], is_json=True)
+        self.right(self.base, ours, theirs, ours.replace("2]", "2, 3]"), language="json")
+        self.wrong(LOST, self.base, ours, theirs, ours, language="json")
+        self.wrong("cannot be read", self.base, ours, theirs, ours[:-2], language="json")
+
+
+class Toml(Case):
+    base = '# all\n[a]\nx = 1 # one\ny = "# no"\n\n[[bin]]\nname = "p"\nz = [1, 2]\n'
+
+    def test_both_changes(self):
+        ours, theirs = self.base.replace("x = 1", "x = 2"), self.base.replace("[1, 2]", "[1, 2, 3]")
+        result = ours.replace("[1, 2]", "[1, 2, 3]")
+        self.assertFalse(self.right(self.base, ours, theirs, result, language="toml")["comments"])
+        self.assertEqual(self.wrong(LOST, self.base, ours, theirs, ours, language="toml")["lost"], ["bin[name=p].z[]"])
+        self.wrong("cannot be read", self.base, ours, theirs, result + "[a]\n", language="toml")
+
+    def test_a_comment_that_is_lost(self):
+        ours, theirs = self.base.replace("x = 1", "x = 2"), self.base.replace("# one", "# two")
+        self.assertTrue(self.right(self.base, ours, theirs, ours, language="toml")["comments"])
+        self.assertEqual(merge.comments_of(self.base + "s = '''\n# no''' # yes\n", "toml"), ["# all", "# one", "# yes"])
+
+
+class Comments(Case):
+    def test_each_side_takes_out_one_of_two_equal_ones(self):
+        base = "a: 1 # x\nb: 1 # x\nc: 1\n"
+        self.assertFalse(self.right(base, base.replace("a: 1 # x", "a: 1"), base.replace("b: 1 # x", "b: 1"), "a: 1\nb: 1\nc: 1\n")["comments"])
+        self.assertTrue(self.right(base, base, base.replace("c: 1", "c: 2 # y"), base.replace("c: 1", "c: 2"))["comments"])
 
 
 class Run(unittest.TestCase):
+    def test_the_merges_of_a_clone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            who = {"GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@example.org", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@example.org"}
+
+            def git(*arguments, code=0):
+                done = subprocess.run(["git", "-c", "init.defaultBranch=main", *arguments], cwd=folder, capture_output=True, env=os.environ | who | {"HOME": folder})
+                self.assertEqual(done.returncode, code, done.stderr)
+
+            def commit(**files):
+                for name, text in files.items():
+                    (pathlib.Path(folder) / f"{name}.toml").write_text(text)
+                git("add", "-A")
+                git("commit", "-q", "-m", "x")
+
+            git("init", "-q")
+            commit(a="x = 1\n", b="x = 1\n\n\n\n\ny = 1\n")
+            git("switch", "-q", "-c", "other")
+            commit(a="x = 2\n", b="x = 2\n\n\n\n\ny = 1\n")
+            git("switch", "-q", "main")
+            commit(a="x = 3\n", b="x = 1\n\n\n\n\ny = 3\n")
+            git("merge", "-q", "other", code=1)
+            commit(a="x = 2\n")
+            found = list(merge.find(folder, ".toml"))
+            self.assertEqual([one["path"] for one in found], ["a.toml"])
+            self.assertEqual(list(merge.find(folder, ".yml")), [])
+
     def test_the_tables(self):
         merges = [{"file": "a/b/c.yml", "commit": "1"}, {"file": "a/b/package-lock.json", "commit": "2"}]
         rows = [one | {"tool": tool, "state": "conflict", "seconds": 0.01} for one in merges for tool in merge.TOOLS]
         rows[2] |= {"state": "solved", "verdict": "wrong", "comments": True}
-        rows[4] |= {"state": "solved", "verdict": "right", "comments": False}
+        rows[5] |= {"state": "solved", "verdict": "right", "comments": False}
         about = {"date": "2026-12-25", "machine": "a computer", "versions": {"git": "git version 2.52.1"}}
         found = merge.blocks({"run": about, "rows": rows})
-        self.assertIn("| 1 YAML files with a conflict | git alone | confq | Mergiraf |", found["yaml"])
-        self.assertIn("nobody wrote | 0 | 0 | 1 |", found["yaml"])
-        self.assertIn("nothing is lost | 0 | 1 | 0 |", found["json"])
+        self.assertIn("| 1 YAML files with a conflict | git alone | confq | Mergiraf | stury |", found["yaml"])
+        self.assertIn("nobody wrote | 0 | 0 | 1 | 0 |", found["yaml"])
+        self.assertIn("nothing is lost | 0 | 1 | 0 | 0 |", found["json"])
+        self.assertIn("a comment is lost | 0 | 0 | 1 | 0 |", found["yaml"])
+        self.assertNotIn("toml", found)
         self.assertIn("1 of the JSON files are lock files", found["about"])
 
     def test_the_versions_come_out_of_git(self):
