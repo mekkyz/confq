@@ -671,6 +671,29 @@ fn a_cancelled_call_gets_no_answer_and_a_change_comes_to_its_end() {
 }
 
 #[test]
+fn all_requests_are_answered_after_the_input_has_ended() {
+    let place = Workplace::new(&[("a.yml", "a: 1\n")]);
+    let app = |id: usize, tool: &str, arguments: &str| {
+        format!(
+            "{{\"id\":{id},\"method\":\"tools/call\",\"params\":{{{NOW},\"name\":\"{tool}\",\"arguments\":{arguments}}}}}\n"
+        )
+    };
+    let find = r#"{"file":"a.yml","path":"a"}"#;
+    let input = [
+        app(1, "find", find),
+        app(2, "change", &set("a.yml", "a", "2")),
+        app(3, "find", find),
+    ];
+    let ran = place.run_with(&input.concat(), &["mcp", "--folder", ".", "--write"]);
+    ran.says(0, &[]);
+    let answers: Vec<Json> = ran.output.lines().map(read_json).collect();
+    let ids: Vec<&str> = answers.iter().map(|answer| answer.get("id").number()).collect();
+    assert_eq!(ids, ["1", "2", "3"], "{}", ran.output);
+    assert!(ran.output.lines().last().unwrap().contains('2'), "{}", ran.output);
+    assert_eq!(place.read("a.yml"), "a: 2\n");
+}
+
+#[test]
 fn it_needs_a_folder() {
     let place = Workplace::new(&[("a.yml", "a: 1\n")]);
     place.run(&["mcp"]).says(2, &["--folder is missing"]);

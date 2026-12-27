@@ -44,7 +44,7 @@ enum Event {
     Done(Vec<u8>, Vec<u8>),
 }
 
-/// Answers until the app closes the pipe.
+/// Answers until the app closes the pipe. Calls that came before that are still answered.
 pub(crate) fn serve(folder: PathBuf, can_write: bool) -> Answer {
     hide_the_words_of_panics();
     let (sender, events) = channel();
@@ -63,6 +63,7 @@ pub(crate) fn serve(folder: PathBuf, can_write: bool) -> Answer {
         folder,
         can_write,
         is_older: false,
+        has_ended: false,
         waiting: VecDeque::new(),
         running: None,
         sender,
@@ -72,11 +73,16 @@ pub(crate) fn serve(folder: PathBuf, can_write: bool) -> Answer {
             Event::Message(content) => server.message(&content),
             Event::TooLarge => Some(failure(None, INVALID_REQUEST, "this message is too large", None)),
             Event::Done(output, errors) => server.done(&output, &errors),
-            Event::End => break,
+            Event::End => {
+                server.has_ended = true;
+                None
+            }
         };
-        let is_open = answer.is_none_or(|answer| send(&answer));
-        let started = server.start_next();
-        if !is_open || !started.is_none_or(|answer| send(&answer)) {
+        let mut is_open = answer.is_none_or(|answer| send(&answer));
+        while let Some(answer) = is_open.then(|| server.start_next()).flatten() {
+            is_open = send(&answer);
+        }
+        if !is_open || server.has_ended && server.running.is_none() {
             break;
         }
     }
@@ -126,6 +132,8 @@ struct Server {
     can_write: bool,
     /// True after `initialize`, which only older clients send.
     is_older: bool,
+    /// True if no more messages come.
+    has_ended: bool,
     waiting: VecDeque<Request>,
     running: Option<Running>,
     sender: Sender<Event>,
@@ -249,7 +257,7 @@ impl Server {
         None
     }
 
-    /// Starts calls until one of them runs. An answer is only there if one could not start.
+    /// Starts the next call if none runs. An answer is only there if it could not start, and then the one behind it is next.
     fn start_next(&mut self) -> Option<String> {
         if self.running.is_some() {
             return None;
