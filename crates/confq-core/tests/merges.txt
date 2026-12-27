@@ -584,7 +584,16 @@ db:
 a: 1
 db:
   port: 5432
--> like git: both sides added the key db, so it would be there twice
+-> merged
+a: 1
+db:
+  image: db:1
+  port: 5432
+-> merged the other way round
+a: 1
+db:
+  port: 5432
+  image: db:1
 === the same new value in other words
 a: x
 -> ours
@@ -605,7 +614,8 @@ cpu: 1 # cores
 cpu: 2 # cores
 -> theirs
 cpu: 1 # one is enough
--> like git: both sides changed cpu (line 1 of the base)
+-> merged
+cpu: 2 # one is enough
 === a new comment above an entry that the other side changes
 a: 1
 b: 1
@@ -682,7 +692,14 @@ a:
 -> theirs
 a:
   y: 1
--> like git: both sides changed a (line 1 of the base)
+-> merged
+a:
+  x: 1
+  y: 1
+-> merged the other way round
+a:
+  y: 1
+  x: 1
 === each side takes out one half of a map
 web:
   a: 1
@@ -985,7 +1002,11 @@ with:
   keep: 1
   v10: d
   v11: e
--> like git: both sides changed with (lines 3 and 4 of the base)
+-> merged
+with:
+  keep: 1
+  v10: d
+  v11: e
 === a new entry has the old value of a changed one
 theme: dark
 z: 1
@@ -1038,7 +1059,10 @@ http: 8080
 - a
 - x
 - y
--> like git: the base is a list, and not every item has its own name
+-> merged
+- a
+- x
+- y
 === two plain values beside each other, one changed by each side
 - nginx:1.25
 - redis:6
@@ -1048,7 +1072,9 @@ http: 8080
 -> theirs
 - nginx:1.25
 - redis:7
--> like git: the base is a list, and not every item has its own name
+-> merged
+- nginx:1.27
+- redis:7
 === both add another step with a name
 steps:
   - name: build
@@ -1487,7 +1513,11 @@ volumeMounts:
   depth: 0
   lfs: yes
 - run: make
--> like git: the base is a list, and not every item has its own name
+-> merged
+- uses: checkout
+  depth: 1
+  lfs: yes
+- run: make
 === two items that differ only in the second key
 ports:
   - containerPort: 53
@@ -2321,7 +2351,7 @@ l:
 -> theirs
 l:
   - k: "c"
--> like git: both sides changed l (line 2 of the base)
+-> like git: both sides changed l[0].k (line 2 of the base)
 === one side sorts the keys, the other one changes a value
 c: 1
 a: 1
@@ -3233,7 +3263,7 @@ a:
 - - 1
   - 8
 - - 3
--> like git: both sides changed a (lines 2 and 3 of the base)
+-> like git: both sides changed a[0] (lines 2 and 3 of the base)
 === the key gets quotes on one side
 a: 1
 b: 1
@@ -5074,7 +5104,14 @@ l:
 - c
 - d2
 - e
--> like git: both sides changed l (lines 5 and 6 of the base)
+-> merged
+x: 1
+l:
+- a
+- b
+- c2
+- d2
+- e
 === only comments before, and one side adds the first entry
 ---
 # a: 1
@@ -9036,3 +9073,208 @@ l:
   x: 1
   x: 1
 -> not all checked: in the base, the key x is there twice (lines 3 and 4)
+=== two steps beside each other get another version
+jobs:
+  t:
+    steps:
+      - uses: actions/checkout@v3
+      - uses: actions/setup-node@v3
+-> ours
+jobs:
+  t:
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v3
+-> theirs
+jobs:
+  t:
+    steps:
+      - uses: actions/checkout@v3
+      - uses: actions/setup-node@v4
+-> merged
+jobs:
+  t:
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+=== a step gets a name, and a new one comes above it
+steps:
+  - uses: a@v1
+  - uses: b@v1
+  - run: make
+-> ours
+steps:
+  - uses: a@v2
+  - uses: b@v1
+  - name: build
+    run: make
+-> theirs
+steps:
+  - uses: a@v1
+  - uses: b@v2
+  - uses: cache@v1
+  - run: make
+-> merged
+steps:
+  - uses: a@v2
+  - uses: b@v2
+  - uses: cache@v1
+  - name: build
+    run: make
+=== nobody can tell two equal steps apart
+steps:
+  - uses: a@v1
+  - uses: a@v1
+-> ours
+steps:
+  - uses: a@v2
+  - uses: a@v1
+-> theirs
+steps:
+  - uses: a@v1
+  - uses: a@v1
+    if: x
+-> like git: both sides changed steps (lines 1 and 2 of the base)
+=== two values of a list change places, the other side changes one
+l:
+  - a
+  - b
+-> ours
+l:
+  - b
+  - a
+-> theirs
+l:
+  - a2
+  - b
+-> like git: both sides changed l (line 2 of the base)
+=== both sides put the same new value at different places
+l:
+  - a
+  - b
+-> ours
+l:
+  - n
+  - b
+-> theirs
+l:
+  - a
+  - n
+-> like git: both sides changed l (lines 2 and 3 of the base)
+=== both change the same step in different ways
+steps:
+  - uses: a@v1
+  - run: make
+-> ours
+steps:
+  - uses: a@v1
+  - run: make all
+-> theirs
+steps:
+  - uses: a@v1
+  - run: make test
+-> like git: both sides changed steps[1].run (line 3 of the base)
+=== both add the same key at different places, with other entries in it
+a: 1
+b: 1
+-> ours
+n:
+  x: 1
+a: 1
+b: 1
+-> theirs
+a: 1
+b: 2
+n:
+  y: 1
+-> merged
+a: 1
+b: 2
+n:
+  x: 1
+  y: 1
+-> merged the other way round
+n:
+  y: 1
+  x: 1
+a: 1
+b: 2
+=== both take the same entry out, and each one adds another one
+a: 1
+old: x
+b: 1
+-> ours
+a: 1
+n: 2
+b: 1
+-> theirs
+a: 1
+b: 1
+m: 3
+-> merged
+a: 1
+n: 2
+b: 1
+m: 3
+=== both take an entry out, and one side has its value under another name
+a: 1
+old: x
+b: 1
+-> ours
+a: 1
+new: x
+b: 1
+-> theirs
+a: 1
+b: 1
+m: 3
+-> like git: both sides changed old (line 2 of the base)
+=== a text of one side has all lines of the other one
+run: |
+  npm ci
+  npm test
+-> ours
+run: |
+  npm ci
+  npm run lint
+  npm test
+-> theirs
+run: |
+  npm ci
+  npm run lint
+  npm test
+  npm run docs
+-> merged
+run: |
+  npm ci
+  npm run lint
+  npm test
+  npm run docs
+=== a text of each side has a line that the other one does not have
+run: |
+  npm ci
+  npm test
+-> ours
+run: |
+  npm ci
+  npm run lint
+-> theirs
+run: |
+  npm ci
+  npm test -- --all
+-> like git: both sides changed run (line 3 of the base)
+=== the value changes, and the comment behind it goes
+port: 80 # old
+-> ours
+port: 81 # old
+-> theirs
+port: 80
+-> merged
+port: 81
+=== a hash in a text is no comment
+a: "x # y"
+-> ours
+a: "x # z"
+-> theirs
+a: "w # y"
+-> like git: both sides changed a (line 1 of the base)

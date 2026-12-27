@@ -1,6 +1,7 @@
 //! The five laws. The names of the texts are base (`b`), ours (`o`), theirs (`t`) and result (`r`).
 
 use super::data::{Data, twice};
+use super::pairs::pair;
 use super::read::Shape;
 use super::tables::{Name, Names, Place, Tables, Text, Value, is_comment};
 use super::{Change, Doubt, Side, allowed, count_each, each, rule};
@@ -10,7 +11,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 ///
 /// `is_json` says that the order of the keys in a map means nothing. In YAML, people put them into groups.
 pub(crate) fn prove(base: &str, ours: &str, theirs: &str, result: &str, is_json: bool) -> Result<Vec<Change>, Doubt> {
-    let texts = each([base, ours, theirs, result].map(Text::with_data))?;
+    prove_with([base, ours, theirs, result], is_json, false)
+}
+
+/// Like [`prove`]. With `by_items`, the items of a list without names have addresses too, if they are clear.
+pub(super) fn prove_with(written: [&str; 4], is_json: bool, by_items: bool) -> Result<Vec<Change>, Doubt> {
+    let [base, ours, theirs, _] = written;
+    let mut texts = each(written.map(Text::with_data))?;
+    if by_items {
+        pair(texts.each_mut().map(|text| &mut text.documents));
+    }
     let texts = texts.each_ref();
     let [sides @ .., last] = texts;
     if Shape::merged(sides.map(|text| text.source.shape)) != last.source.shape {
@@ -92,9 +102,9 @@ fn check_kinds(tables: [&Tables; 3], names: &Names) -> Result<(), Doubt> {
 }
 
 /// The entries of each block in their order.
-type Orders = BTreeMap<Option<Place>, Vec<Place>>;
+pub(super) type Orders = BTreeMap<Option<Place>, Vec<Place>>;
 
-fn orders(tables: &Tables, names: &Names) -> Orders {
+pub(super) fn orders(tables: &Tables, names: &Names) -> Orders {
     let mut found = Orders::new();
     for place in &tables.order {
         found.entry(names.parent(*place)).or_default().push(*place);
@@ -103,7 +113,7 @@ fn orders(tables: &Tables, names: &Names) -> Orders {
 }
 
 /// True if the entries of this block that all of these texts have stand in the same order in the first two.
-fn is_same_order<const N: usize>(around: Option<Place>, texts: [&Orders; N]) -> bool {
+pub(super) fn is_same_order<const N: usize>(around: Option<Place>, texts: [&Orders; N]) -> bool {
     let entries = texts.map(|orders| orders.get(&around).map(Vec::as_slice).unwrap_or_default());
     let known = entries.map(|entries| entries.iter().collect::<HashSet<_>>());
     let in_all = |place: &&Place| known.iter().all(|known| known.contains(place));
@@ -339,7 +349,7 @@ fn traces<'a>(tables: &Tables<'a>, place: Place, names: &'a Names) -> Vec<Trace<
 
 /// What both sides took out can be a new entry now, also if something in it is another one. Only the same new places on both
 /// sides are for sure.
-fn check_moves([b, o, t]: [&Tables; 3], names: &Names) -> Result<(), Doubt> {
+pub(super) fn check_moves([b, o, t]: [&Tables; 3], names: &Names) -> Result<(), Doubt> {
     let is_gone = |place: &Place| [o, t].iter().all(|side| !side.values.contains_key(place));
     let gone: Vec<Place> = b.values.keys().copied().filter(is_gone).collect();
     if gone.is_empty() {
@@ -412,7 +422,7 @@ fn check_new_comments([b, o, t, r]: [&Tables; 4], names: &Names) -> Result<(), D
 }
 
 /// The fifth law knows nothing about YAML: each line is there as often as both sides together want it.
-fn count_lines(texts: [&Text<'_>; 4]) -> Result<(), Doubt> {
+pub(super) fn count_lines(texts: [&Text<'_>; 4]) -> Result<(), Doubt> {
     let counts = count_each(texts.map(|text| text.source.lines.iter().copied()));
     for (text, name) in texts.into_iter().zip(["the base", "ours", "theirs", "the result"]) {
         for (number, line) in (1..).zip(&text.source.lines) {
@@ -461,7 +471,7 @@ fn in_one_piece<'a>(tables: &Tables<'a>, place: Place) -> Option<&'a Data> {
 }
 
 /// Another order, then the changes of both sides in the order of the result, the removed entries at the end.
-fn changes(b: &Tables, o: &Tables, t: &Tables, r: &Tables, names: &Names) -> Vec<Change> {
+pub(super) fn changes(b: &Tables, o: &Tables, t: &Tables, r: &Tables, names: &Names) -> Vec<Change> {
     let outermost = |mut place: Place, tables: &Tables| {
         while let Some(around) = names.parent(place).filter(|around| !tables.values.contains_key(around)) {
             place = around;

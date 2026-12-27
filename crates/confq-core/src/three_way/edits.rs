@@ -1,5 +1,6 @@
 //! The merge itself: what each side did to the lines of the base, put together. It may refuse, and only the proof decides.
 
+use super::items;
 use crate::address::Address;
 use crate::parser::parse;
 use crate::path::{Step, Typed};
@@ -16,10 +17,50 @@ pub(super) fn refuse(reason: impl Into<String>) -> Problem {
     Problem::new("not-merged", reason, "")
 }
 
-/// A key of a map, or an item of a list with its name.
+/// The value of any other field could be a password.
+const SHOWN: [&str; 4] = ["name", "id", "uses", "repo"];
+
+/// What an entry is known by in all three versions.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub(super) enum Name<'side> {
+    /// A key, or the `name` of an item.
+    Word(Cow<'side, str>),
+    /// An item that has this number in the base.
+    Number(usize),
+    /// A new item with this value of a field.
+    New { key: String, value: String },
+}
+
+impl Name<'_> {
+    pub(super) fn step(&self, kind: Kind) -> Typed {
+        match self {
+            Name::Word(name) if kind == Kind::List => Typed::Item {
+                key: "name".into(),
+                value: name.to_string(),
+            },
+            Name::Word(name) => Typed::Step(Step::Key(name.to_string())),
+            Name::Number(number) => Typed::Step(Step::Index(*number)),
+            Name::New { key, value } if SHOWN.contains(&key.as_str()) => Typed::Item {
+                key: key.clone(),
+                value: value.clone(),
+            },
+            Name::New { .. } => Typed::Step(Step::NewItem),
+        }
+    }
+
+    pub(super) fn into_owned(self) -> Name<'static> {
+        match self {
+            Name::Word(name) => Name::Word(name.into_owned().into()),
+            Name::Number(number) => Name::Number(number),
+            Name::New { key, value } => Name::New { key, value },
+        }
+    }
+}
+
+/// A key of a map, or an item of a list.
 #[derive(Clone, Debug)]
 pub(super) struct Entry<'side> {
-    pub(super) name: Cow<'side, str>,
+    pub(super) name: Name<'side>,
     /// From this line of its text up to `last`, which is not a part of it.
     pub(super) first: usize,
     pub(super) last: usize,
@@ -52,11 +93,15 @@ impl Ends {
 pub(super) struct Version<'text> {
     /// How messages call it.
     name: &'static str,
-    text: &'text str,
+    pub(super) text: &'text str,
     pub(super) lines: Vec<&'text str>,
     /// The line in the file for each of them, for messages.
     numbers: Vec<usize>,
     pub(super) tree: Tree<'text>,
+    /// The items of the lists without names, as far as they are clear in all versions.
+    pub(super) items: HashMap<NodeId, Vec<Name<'static>>>,
+    /// The items that are another one than the base has at this place.
+    pub(super) replaced: HashSet<NodeId>,
 }
 
 /// The lines `first..last` of the base become `new`.
@@ -67,6 +112,8 @@ struct Edit<'text> {
     new: Vec<&'text str>,
     /// Of two new things at one place the deeper one comes first.
     depth: usize,
+    /// The level of the item that starts here, 0 if it is not about the start of one. A new item stands above it.
+    start: usize,
 }
 
 impl Edit<'_> {
@@ -98,20 +145,21 @@ fn is_free(line: &&str) -> bool {
 }
 
 /// Puts the changes of both sides into the base, once with ours first and once with theirs, if both add something at one place.
-pub(super) fn join(base: &str, ours: &str, theirs: &str) -> Result<[String; 2]> {
-    let b = Version::read(base, "the base")?;
-    let o = Version::read(ours, "ours")?;
-    let t = Version::read(theirs, "theirs")?;
-    let Some((base, numbers)) = b.in_order_of(&[&o, &t]) else {
-        return join_in_order([&b, &o, &t]);
+///
+/// With `by_items`, lists without names are compared item by item.
+pub(super) fn join(texts: [&str; 3], by_items: bool) -> Result<[String; 2]> {
+    let versions = Version::all(texts, by_items)?;
+    let [b, o, t] = versions.each_ref();
+    let Some((base, numbers)) = b.in_order_of(&[o, t]) else {
+        return join_in_order([b, o, t]);
     };
     let sorted = Version::read(&base, "the base")?;
-    let b = Version { numbers, ..sorted };
-    let sorted = [&o, &t].map(|side| side.in_order_of(&[&b]).map(|(text, _)| text));
+    let sorted = [o, t].map(|side| side.in_order_of(&[&sorted]).map(|(text, _)| text));
     let [ours, theirs] = sorted.each_ref().map(Option::as_deref);
-    let o = Version::read(ours.unwrap_or(o.text), "ours")?;
-    let t = Version::read(theirs.unwrap_or(t.text), "theirs")?;
-    join_in_order([&b, &o, &t])
+    let texts = [&base, ours.unwrap_or(o.text), theirs.unwrap_or(t.text)];
+    let mut versions = Version::all(texts, by_items)?;
+    versions[0].numbers = numbers;
+    join_in_order(versions.each_ref())
 }
 
 fn join_in_order(versions: [&Version; 3]) -> Result<[String; 2]> {
@@ -141,6 +189,7 @@ fn put_in(b: &Version, [first, second]: [&[Edit]; 2], ends: Ends) -> Result<Stri
         (
             edit.first,
             edit.last,
+            edit.start,
             std::cmp::Reverse(edit.depth),
             edit.has_open_end(),
             edit.starts_with_comment(),
@@ -189,6 +238,19 @@ fn check_apart(base: &Version, ours: &[Edit], theirs: &[&Edit]) -> Result<()> {
 }
 
 impl<'text> Version<'text> {
+    /// The base, ours and theirs.
+    pub(super) fn all([base, ours, theirs]: [&'text str; 3], by_items: bool) -> Result<[Version<'text>; 3]> {
+        let mut versions = [
+            Version::read(base, "the base")?,
+            Version::read(ours, "ours")?,
+            Version::read(theirs, "theirs")?,
+        ];
+        if by_items {
+            items::pair(&mut versions);
+        }
+        Ok(versions)
+    }
+
     pub(super) fn read(whole: &'text str, name: &'static str) -> Result<Version<'text>> {
         let text = whole.strip_prefix(BYTE_ORDER_MARK).unwrap_or(whole);
         let tree = parse(text);
@@ -207,6 +269,8 @@ impl<'text> Version<'text> {
             numbers: (0..lines.len()).collect(),
             lines,
             tree,
+            items: HashMap::new(),
+            replaced: HashSet::new(),
         })
     }
 
@@ -226,7 +290,7 @@ impl<'text> Version<'text> {
         Some((self.ends().around(&lines?), numbers))
     }
 
-    fn between(&self, first: usize, last: usize) -> Result<Vec<&'text str>> {
+    pub(super) fn between(&self, first: usize, last: usize) -> Result<Vec<&'text str>> {
         let lines = self.lines.get(first..last);
         lines
             .map(<[&str]>::to_vec)
@@ -251,16 +315,7 @@ impl<'text> Version<'text> {
             let mut entries = self.entries(value).unwrap_or_default().into_iter();
             let around = |entry: &Entry| entry.first <= first && last < entry.last;
             here = entries.rfind(around).map(|entry| {
-                let is_list = self.tree.node(value).kind == Kind::List;
-                let name = entry.name.into_owned();
-                steps.push(if is_list {
-                    Typed::Item {
-                        key: "name".into(),
-                        value: name,
-                    }
-                } else {
-                    Typed::Step(Step::Key(name))
-                });
+                steps.push(entry.name.step(self.tree.node(value).kind));
                 entry.value
             });
         }
@@ -322,19 +377,30 @@ impl<'text> Version<'text> {
         let entries: Option<Vec<_>> = if node.kind == Kind::Map {
             let entries = self.tree.entries(value).map(|(key, value)| {
                 let is_word = self.tree.node(key).kind == Kind::Scalar;
-                is_word.then(|| entry(self.tree.value(key), key, value))
+                is_word.then(|| entry(Name::Word(self.tree.value(key)), key, value))
             });
             entries.collect()
+        } else if let Some(names) = self.items.get(&value) {
+            let items = self.tree.children(value).zip(names);
+            items
+                .map(|(item, name)| Some(entry(name.clone(), item, item)))
+                .collect()
         } else {
             let items = self
                 .tree
                 .children(value)
-                .map(|item| Some(entry(self.name_of(item)?, item, item)));
+                .map(|item| Some(entry(Name::Word(self.name_of(item)?), item, item)));
             items.collect()
         };
         let entries = entries.filter(|entries| !entries.is_empty())?;
         let names: HashSet<_> = entries.iter().map(|entry| &entry.name).collect();
         (names.len() == entries.len()).then_some(entries)
+    }
+
+    /// True for a key with nothing behind it.
+    pub(super) fn is_empty(&self, entry: &Entry) -> bool {
+        let node = self.tree.node(entry.value);
+        node.kind == Kind::Scalar && self.tree.raw(node.span).is_empty() && entry.last == entry.first + 1
     }
 
     /// Why a document cannot be merged by its entries. `None` if it can.
@@ -402,6 +468,7 @@ impl<'text> Version<'text> {
                 last: end,
                 new: side.between(end, side.lines.len())?,
                 depth: 0,
+                start: 0,
             });
             return Ok(edits.found);
         }
@@ -458,6 +525,7 @@ impl Edits<'_, '_> {
                 last: end,
                 new,
                 depth,
+                start: 0,
             });
         }
         self.at = (last, side_last);
@@ -468,23 +536,36 @@ impl Edits<'_, '_> {
         if depth > DEEPEST {
             return Err(refuse(format!("the files have more than {DEEPEST} levels")));
         }
-        let names =
-            |entries: &[Entry]| -> HashSet<String> { entries.iter().map(|entry| entry.name.to_string()).collect() };
-        let (old_names, new_names) = (names(old), names(new));
-        let kept = old.iter().filter(|entry| new_names.contains(&*entry.name));
-        let mut kept_by_side = new.iter().filter(|entry| old_names.contains(&*entry.name));
+        let old_names: HashSet<_> = old.iter().map(|entry| &entry.name).collect();
+        let new_names: HashSet<_> = new.iter().map(|entry| &entry.name).collect();
+        let kept = old.iter().filter(|entry| new_names.contains(&entry.name));
+        let mut kept_by_side = new.iter().filter(|entry| old_names.contains(&entry.name));
         for one in kept {
             let two = kept_by_side.next().filter(|two| two.name == one.name);
             let two = two.ok_or_else(|| refuse("one side has another order"))?;
             self.up_to((one.first, two.first), depth)?;
             let is_same_kind = self.base.tree.node(one.value).kind == self.side.tree.node(two.value).kind;
+            let is_replaced = self.side.replaced.contains(&two.value);
             let blocks = self.base.entries(one.value).zip(self.side.entries(two.value));
-            match blocks.filter(|_| is_same_kind) {
+            match blocks.filter(|_| is_same_kind && !is_replaced) {
                 Some((old, new)) if starts_below(one, &old) == starts_below(two, &new) => {
-                    if starts_below(one, &old) {
+                    let is_below = starts_below(one, &old);
+                    if is_below {
                         self.piece((one.first + 1, two.first + 1), depth)?;
                     }
+                    let known = self.found.len();
                     self.compare(&old, &new, depth + 1)?;
+                    let starts = self.found.iter_mut().skip(known).filter(|edit| edit.first == one.first);
+                    starts
+                        .filter(|edit| !is_below && edit.is_insertion() && edit.start == 0)
+                        .for_each(|edit| edit.start = depth + 1);
+                }
+                // both sides can put something into an empty entry
+                None if self.base.is_empty(one)
+                    && self.side.entries(two.value).is_some_and(|new| starts_below(two, &new)) =>
+                {
+                    self.piece((one.first + 1, two.first + 1), depth)?;
+                    self.up_to((one.last, two.last), depth + 1)?;
                 }
                 _ => self.piece((one.last, two.last), depth)?,
             }
@@ -504,6 +585,7 @@ impl Edits<'_, '_> {
                 last,
                 new,
                 depth,
+                start: 0,
             });
         }
         self.at = (last, side_last);

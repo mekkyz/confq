@@ -1,6 +1,6 @@
 //! The order of the keys in a map. If one side changed it, the two other texts get it too, and then only the entries differ.
 
-use super::edits::{DEEPEST, Entry, Version};
+use super::edits::{DEEPEST, Entry, Name, Version};
 use crate::tree::{Kind, NodeId};
 use std::collections::HashMap;
 
@@ -45,7 +45,7 @@ impl Version<'_> {
         for entry in &own {
             let below = models
                 .iter()
-                .filter_map(|(model, places)| Some((*model, places.get(&*entry.name)?.1)));
+                .filter_map(|(model, places)| Some((*model, places.get(&entry.name)?.1)));
             let below: Vec<_> = below.collect();
             parts.push(self.in_order(entry.value, &below, (at, entry.last), depth + 1));
             at = entry.last;
@@ -66,18 +66,18 @@ impl Version<'_> {
 }
 
 /// The number and the value of each entry.
-fn places(entries: &[Entry]) -> HashMap<String, (usize, NodeId)> {
+fn places(entries: &[Entry]) -> HashMap<Name<'static>, (usize, NodeId)> {
     let numbered = entries.iter().enumerate();
     numbered
-        .map(|(number, entry)| (entry.name.to_string(), (number, entry.value)))
+        .map(|(number, entry)| (entry.name.clone().into_owned(), (number, entry.value)))
         .collect()
 }
 
 /// The numbers of the entries in the order of the model. One that it does not have stays below its neighbour.
-fn other_order(own: &[Entry], places: &HashMap<String, (usize, NodeId)>) -> Option<Vec<usize>> {
+fn other_order(own: &[Entry], places: &HashMap<Name<'static>, (usize, NodeId)>) -> Option<Vec<usize>> {
     let mut last = None;
     let ranks = own.iter().map(|entry| {
-        last = places.get(&*entry.name).map(|(number, _)| *number).or(last);
+        last = places.get(&entry.name).map(|(number, _)| *number).or(last);
         last
     });
     let ranks: Vec<_> = ranks.collect();
