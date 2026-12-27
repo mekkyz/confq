@@ -5,12 +5,12 @@ use crate::find::{LargeLists, LargeMaps};
 use crate::lines::{first_break, line_end, slice};
 use crate::parser::{Json, parse_as, parse_part};
 use crate::problem::Problem;
-use crate::settings::{Settings, parse_settings};
+use crate::settings::{Reading, Settings, parse_settings};
 use crate::text::{Lines, Place, Span};
 use crate::toml::{Dialect, Hcl, Layout};
 use std::num::NonZeroU32;
 use std::ops::{Index, IndexMut};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// The kind of a token.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -295,6 +295,8 @@ pub struct Tree<'text> {
     pub(crate) json: Json,
     /// Only for TOML.
     pub(crate) toml: Option<Layout>,
+    /// Only for `.env` and INI without a mistake.
+    pub(crate) reading: Option<Arc<Reading<'text>>>,
     pub(crate) lines: OnceLock<Lines>,
     pub(crate) anchors: OnceLock<Anchors>,
     pub(crate) comments: OnceLock<Vec<Comment>>,

@@ -13,19 +13,20 @@ use crate::rename::{note_about, shown};
 use crate::suggest::path_of;
 use crate::text::{Span, offset};
 use crate::tree::{Kind, NodeId, Tree};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 pub(crate) fn rename(text: &str, places: &[(usize, Path)], name: &str) -> Result<Done> {
     let tree = parse_toml(text).valid()?;
     let mut keys = Vec::new();
+    let mut known = HashSet::new();
     for (_, path) in places {
         let value = tree.find(0, path)?.value;
         let Some(key) = key_of(&tree, value) else {
             let message = format!("{} has no key, so it cannot be renamed", path.name());
             return Err(Problem::new("wrong-key", message, "").at(tree.place_of(value)));
         };
-        if tree.value(key) != name && !keys.contains(&(key, value)) {
+        if tree.value(key) != name && known.insert(key) {
             keys.push((key, value));
         }
     }
@@ -55,7 +56,7 @@ pub(crate) fn rename(text: &str, places: &[(usize, Path)], name: &str) -> Result
     if let Some((key, _)) = keys.first() {
         let old = tree.value(*key);
         let after = parse_toml(&done.text);
-        let is_other = |id: NodeId| !keys.iter().any(|(key, _)| *key == id) && means(&tree, id, &old);
+        let is_other = |id: NodeId| !known.contains(&id) && means(&tree, id, &old);
         let others = tree
             .roots()
             .flat_map(|root| tree.below(root))
@@ -67,20 +68,17 @@ pub(crate) fn rename(text: &str, places: &[(usize, Path)], name: &str) -> Result
 }
 
 fn check(tree: &Tree, keys: &[(NodeId, NodeId)], name: &str) -> Result<()> {
-    let mut maps = Vec::new();
+    let mut maps = HashSet::new();
     for (key, value) in keys {
         let map = tree.parent(*value);
-        let same = map.and_then(|map| tree.entries(map).find(|(other, _)| tree.value(*other) == name));
+        let same = map.and_then(|map| tree.entries_named(map, name).first().copied());
         let reason = match same {
             Some((same, _)) => {
                 let line = tree.place_of(same).line;
                 format!("the key {} is there already, on line {line}", shown(name))
             }
-            None if maps.contains(&map) => "another key of the same map would get this name too".into(),
-            None => {
-                maps.push(map);
-                continue;
-            }
+            None if maps.insert(map) => continue,
+            None => "another key of the same map would get this name too".into(),
         };
         let message = format!("{} cannot be renamed: {reason}", path_of(tree, *value));
         return Err(Problem::new("wrong-key", message, "").at(tree.place_of(*key)));

@@ -46,6 +46,7 @@ use crate::text::Span;
 use crate::tree::{Node, NodeId, Syntax, Tree};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// True for a name that ends with `.toml`.
 pub fn is_toml_name(name: &str) -> bool {
@@ -182,6 +183,16 @@ pub(crate) struct Layout {
     /// The keys with their values inside of `{ }`.
     pub(crate) in_brackets: Vec<Statement>,
     pub(crate) origins: HashMap<NodeId, Origin>,
+    parts: OnceLock<HashMap<NodeId, Vec<Part>>>,
+}
+
+/// A statement of a table or of a table around it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Part {
+    /// The number of the statement.
+    pub(crate) number: usize,
+    /// The number of its header, or its own one if it is a header.
+    pub(crate) header: Option<usize>,
 }
 
 impl Tree<'_> {
@@ -264,6 +275,24 @@ impl Tree<'_> {
 
     pub(crate) fn statements(&self) -> &[Statement] {
         self.toml.as_ref().map_or(&[], |layout| &layout.statements)
+    }
+
+    /// All statements that make up a value. Looking through all of them for each of many tables would take long.
+    pub(crate) fn parts_of(&self, value: NodeId) -> &[Part] {
+        let parts = self.toml.as_ref().map(|layout| {
+            layout.parts.get_or_init(|| {
+                let mut parts: HashMap<NodeId, Vec<Part>> = HashMap::new();
+                let mut header = None;
+                for (number, statement) in layout.statements.iter().enumerate() {
+                    header = if statement.is_header { Some(number) } else { header };
+                    for id in std::iter::successors(Some(statement.node), |id| self.parent(*id)) {
+                        parts.entry(id).or_default().push(Part { number, header });
+                    }
+                }
+                parts
+            })
+        });
+        parts.and_then(|parts| parts.get(&value)).map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn pairs_in_brackets(&self) -> &[Statement] {

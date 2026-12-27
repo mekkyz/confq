@@ -2,6 +2,7 @@
 
 use super::data::Data;
 use super::form::{self, Headers, fitted, from_yaml};
+use super::hcl_add::Blocks;
 use super::packages::{is_for_dependencies, is_package, stands_beside_version};
 use super::packages::{place_in_order, place_of_requirement};
 use super::reader::DEEPEST;
@@ -55,10 +56,10 @@ pub(crate) struct Round {
 }
 
 /// What one place does.
-struct Single {
-    edits: Vec<Edit>,
-    notes: Vec<Note>,
-    change: Change,
+pub(super) struct Single {
+    pub(super) edits: Vec<Edit>,
+    pub(super) notes: Vec<Note>,
+    pub(super) change: Change,
 }
 
 /// A new value as somebody typed it, or one that is TOML already and may bring what is missing on its way.
@@ -160,16 +161,84 @@ pub(crate) fn set(
     }
 }
 
-/// Sets one value of HCL, at a path as somebody typed it.
+/// Sets these values of HCL in their order, at paths as somebody typed them, up to the first one that needs the new text.
+/// A problem comes with the number of its place. `None` if fewer places have to be tried.
 pub(crate) fn set_typed_in_hcl(
     dialect: Dialect,
     text: &str,
-    path: &Path,
-    value: &str,
+    targets: &[Target],
     options: SetOptions,
-) -> Result<Done> {
-    let path = &hcl::with_keys_of(dialect, text, path)?;
-    set_in_hcl(dialect, text, path, value, options)
+) -> std::result::Result<Option<Round>, (usize, Problem)> {
+    let Some(first) = targets.first() else { return Ok(None) };
+    let at_first = |problem| (first.number, problem);
+    let tree = dialect.parse(text).valid().map_err(at_first)?;
+    let mut expected = Data::of(&tree, root(&tree).map_err(at_first)?);
+    let whole = Whole::new(&tree);
+    let mut areas = Areas::default();
+    let (mut edits, mut done) = (Vec::new(), Vec::new());
+    for Target { number, path, value } in targets {
+        let path = hcl::with_keys_of(&tree, path);
+        // the way for a single place knows the problem
+        let Ok(Some(single)) = single_value(&whole, &path, New::Typed(value, options), &mut areas, &mut expected)
+        else {
+            break;
+        };
+        edits.extend(single.edits);
+        done.push((*number, single.change, single.notes));
+    }
+    if done.is_empty() {
+        let path = hcl::with_keys_of(&tree, first.path);
+        let done = set_in_hcl(dialect, text, &path, first.value, options).map_err(at_first)?;
+        return Ok(Some(Round::alone(text, targets, done)));
+    }
+    edits.sort_by_key(|edit| edit.span);
+    let proven = apply(text, &edits).and_then(|text| {
+        let checked = compare(&tree, &edits, &expected, &text)?;
+        Ok((text, checked))
+    });
+    match proven {
+        Ok((text, checked)) => Ok(Some(Round {
+            text,
+            checked,
+            edits,
+            rest: targets.iter().skip(done.len()).map(|target| target.number).collect(),
+            done,
+        })),
+        Err(problem) if done.len() == 1 => Err(at_first(problem)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// A single value of HCL in place of another one, or for a new key. `None` if it needs a round of its own.
+fn single_value(
+    whole: &Whole,
+    path: &Path,
+    new: New,
+    areas: &mut Areas,
+    expected: &mut Data,
+) -> Result<Option<Single>> {
+    let tree = whole.tree;
+    match tree.find(0, path) {
+        Ok(found) => {
+            let value = new.value(tree, path, Some(found.value))?;
+            let is_single = !value.is_collection && !tree.node(found.value).is_collection();
+            if !is_single || !areas.add(tree, found.value) {
+                return Ok(None);
+            }
+            replace(tree, path, &found, value, new.guessed(), expected).map(Some)
+        }
+        Err(problem) if problem.is_missing() => {
+            let (around, path_around) = closest(tree, path);
+            let is_new_key = |step: &Step| step.as_key().is_some() && step.as_position() != Some(Position::End);
+            let is_key =
+                path_around.steps().len() + 1 == path.steps().len() && path.steps().last().is_some_and(is_new_key);
+            if !is_key || new.value(tree, path, None)?.is_collection || !areas.add(tree, around) {
+                return Ok(None);
+            }
+            add(whole, path, new, problem, expected).map(Some)
+        }
+        Err(problem) => Err(problem),
+    }
 }
 
 /// Sets one value of HCL.
@@ -884,6 +953,32 @@ pub(super) fn new_text(tree: &Tree, old: NodeId, value: &str, read_as: ReadAs) -
     }
 }
 
+/// The path of what is there, without the `[0]` behind a single block, which is the block itself.
+fn without_block_numbers(tree: &Tree, path: &Path) -> Path {
+    let Some(value) = tree.first_root() else {
+        return path.clone();
+    };
+    let mut here = Found {
+        key: None,
+        value,
+        alias: None,
+    };
+    let mut steps = Vec::new();
+    for step in path.steps() {
+        let Ok(found) = tree.next(here, step) else {
+            return path.clone();
+        };
+        steps.extend(match (found.key, step.as_position()) {
+            _ if found.value == here.value => None,
+            (Some(key), _) => Some(Step::Key(tree.value(key).into_owned())),
+            (None, Some(Position::At(index))) => Some(Step::Index(index)),
+            _ => Some(step.clone()),
+        });
+        here = found;
+    }
+    steps.into_iter().collect()
+}
+
 /// `typed` is the text that somebody typed without a flag that says how to read it.
 fn replace(
     tree: &Tree,
@@ -938,8 +1033,7 @@ fn replace(
         }]
     };
     if tree.is_hcl() {
-        // [0] behind a single block is the block
-        expected.set(&path_of(tree, found.value), new.data);
+        expected.set(&without_block_numbers(tree, path), new.data);
     } else {
         expected.set(path, new.data);
     }
@@ -1046,6 +1140,8 @@ pub(super) fn start_with_comments(tree: &Tree, span: Span) -> usize {
 struct Whole<'tree, 'text> {
     tree: &'tree Tree<'text>,
     lines: OnceCell<Lines<'tree, 'text>>,
+    /// Only for HCL.
+    blocks: OnceCell<Blocks<'tree, 'text>>,
 }
 
 struct Lines<'tree, 'text> {
@@ -1068,7 +1164,12 @@ impl<'tree, 'text> Whole<'tree, 'text> {
         Whole {
             tree,
             lines: OnceCell::new(),
+            blocks: OnceCell::new(),
         }
+    }
+
+    fn blocks(&self) -> &Blocks<'tree, 'text> {
+        self.blocks.get_or_init(|| Blocks::new(self.tree))
     }
 
     fn lines(&self) -> &Lines<'tree, 'text> {
@@ -1189,18 +1290,13 @@ fn add(whole: &Whole, path: &Path, new: New, problem: Problem, expected: &mut Da
     }
     let mut value = new.value(tree, path, None)?;
     if is_block {
-        let plan = hcl_add::add(tree, around, &missing, &value, problem)?;
-        let change = plan.changes.into_iter().next().ok_or_else(|| cannot_add(path))?;
-        let mut notes = plan.notes;
+        let here = without_block_numbers(tree, &path_around);
+        let mut single = hcl_add::add(whole.blocks(), (around, here), &missing, &value, problem, expected)?;
         if new.guessed().is_some() {
-            notes.extend(notes_on_words(tree, &change.path, &value, ReadAs::LikeBefore));
+            let notes = notes_on_words(tree, &single.change.path, &value, ReadAs::LikeBefore);
+            single.notes.extend(notes);
         }
-        *expected = plan.expected;
-        return Ok(Single {
-            edits: plan.edits,
-            notes,
-            change,
-        });
+        return Ok(single);
     }
     let typed = new.guessed().filter(|_| tree.is_toml());
     let kind = type_of(&value.text).filter(|_| typed.is_some() && !value.is_collection);

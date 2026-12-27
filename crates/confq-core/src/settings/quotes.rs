@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::iter::successors;
 
 /// A file as if every quote that is probably missing stood at the end of its line.
+#[derive(Clone, Debug)]
 pub(super) struct SecondReading<'text> {
     pub(super) entries: Vec<Entry<'text>>,
     /// The lines in which no program finds a name.
@@ -21,6 +22,7 @@ pub(super) struct SecondReading<'text> {
 }
 
 /// A quote that is probably closed by one that belongs to something else.
+#[derive(Clone, Debug)]
 pub(super) struct OpenQuote {
     /// Where its line starts.
     line: u32,
@@ -401,7 +403,8 @@ fn lone_quote(line: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use crate::settings::{Form, Settings, delete, rename, set};
+    use crate::settings::together::one::{delete, rename, set};
+    use crate::settings::{Form, Settings};
 
     const ENV: Settings = Settings {
         form: Form::Env,
@@ -414,12 +417,12 @@ mod tests {
     fn changed(text: &str) -> [Result<String, &'static str>; 4] {
         let (own, inner) = ("A".parse().unwrap(), "B".parse().unwrap());
         [
-            set(ENV, text, &own, "2", false),
+            set(ENV, text, &own, "2"),
             delete(ENV, text, &own),
-            set(ENV, text, &inner, "2", false),
-            rename(ENV, text, &[(0, own.clone())], "B"),
+            set(ENV, text, &inner, "2"),
+            rename(ENV, text, &own, "B"),
         ]
-        .map(|done| done.map(|done| done.text).map_err(|problem| problem.code))
+        .map(|done| done.map_err(|problem| problem.code))
     }
 
     /// The lines with a quote in doubt, each with true if it is surely the wrong one.
@@ -435,7 +438,7 @@ mod tests {
         assert_eq!(changed(text), expected, "{text:?}");
         assert_eq!(in_doubt(text).first(), Some(&(1, is_sure)), "{text:?}");
         // a name that is nowhere has no second line
-        assert!(set(ENV, text, &"X".parse().unwrap(), "2", false).is_ok(), "{text:?}");
+        assert!(set(ENV, text, &"X".parse().unwrap(), "2").is_ok(), "{text:?}");
     }
 
     #[test]
@@ -644,11 +647,11 @@ mod tests {
     #[test]
     fn a_line_that_belongs_to_a_value_below_the_open_quote_stays() {
         let text = "A=\"x\nC=\"\nB=it's\n# y\"\nD=1\nE=1\n";
-        let set = |name: &str| set(ENV, text, &name.parse().unwrap(), "2", false).map(|done| done.text);
-        let gone = |name: &str| delete(ENV, text, &name.parse().unwrap()).map(|done| done.text);
+        let set = |name: &str| set(ENV, text, &name.parse().unwrap(), "2");
+        let gone = |name: &str| delete(ENV, text, &name.parse().unwrap());
         let renamed = |name: &str| {
             let path = name.parse().unwrap();
-            rename(ENV, text, &[(0, path)], "X").map(|done| done.text)
+            rename(ENV, text, &path, "X")
         };
         // the value of A stays as it is
         assert_eq!(renamed("A"), Ok(text.replace("A=", "X=")));
@@ -712,7 +715,7 @@ mod tests {
             assert_in_doubt(&format!("A=\"{key}B=\nC=\"y\"\nD=1\n"), true);
             // the same without quotes
             let text = format!("A={key}B=\nC=1\n");
-            let after = set(ENV, &text, &"B".parse().unwrap(), "2", false).unwrap().text;
+            let after = set(ENV, &text, &"B".parse().unwrap(), "2").unwrap();
             assert_eq!(after, text.replace("B=\n", "B=2\n"));
         }
     }
@@ -728,9 +731,9 @@ mod tests {
         ] {
             let path = "B".parse().unwrap();
             for problem in [
-                set(ENV, &text, &path, "3", false),
+                set(ENV, &text, &path, "3"),
                 delete(ENV, &text, &path),
-                rename(ENV, &text, &[(0, path.clone())], "E"),
+                rename(ENV, &text, &path, "E"),
             ]
             .map(|done| done.err().unwrap())
             {

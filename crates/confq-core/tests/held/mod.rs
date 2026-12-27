@@ -16,6 +16,7 @@
 pub mod changes;
 pub mod circle;
 pub mod data;
+pub mod languages;
 pub mod long_texts;
 pub mod places;
 pub mod random;
@@ -372,6 +373,21 @@ pub fn random_files(count: usize, check: impl Fn(&[u8])) {
         let text = random::Maker::new(&mut numbers).file();
         input.extend(format!("{value}{DIVIDER}{text}").bytes());
         check(&input);
+    }
+}
+
+/// Files in another language than YAML, each with its name, a place and a new value.
+pub fn random_files_of(names: &[&str], count: usize, check: impl Fn(&[u8], &[u8])) {
+    let mut numbers = random::Numbers(random::start() + 17);
+    for number in 0..count {
+        let name = number % names.len();
+        let text = languages::file(names[name], &mut numbers);
+        let value = numbers.pick(languages::NEW_VALUES);
+        for how in 0..3 {
+            let mut input = vec![numbers.below(256) as u8, (name * 3 + how) as u8];
+            input.extend(format!("{value}{DIVIDER}{text}").bytes());
+            check(text.as_bytes(), &input);
+        }
     }
 }
 

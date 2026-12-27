@@ -1,9 +1,10 @@
 //! Where bash finds quotes in a `.env` file, also in the middle of a value.
 
-use super::change::Open;
+use super::Reading;
 use crate::problem::Note;
 
 /// Where bash is in a text.
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct State {
     open: Option<char>,
     is_escaped: bool,
@@ -60,19 +61,45 @@ pub(super) fn open_at_the_end(part: &str, before: char) -> Option<char> {
     state.open
 }
 
-/// About a name that is a part of another value for bash, such as the one below `A=it's`.
-pub(super) fn note_open_quote(open: &Open, name: &str, at: usize) -> Option<Note> {
-    if !open.settings.is_env() {
-        return None;
+/// Follows a text from its start and knows whether a quote is open there for bash.
+#[derive(Clone, Copy)]
+pub(super) struct OpenQuotes {
+    state: State,
+    /// The entry with the quote that is still open. The lines behind it only look wrong because of it.
+    first: Option<usize>,
+}
+
+impl Default for OpenQuotes {
+    fn default() -> OpenQuotes {
+        OpenQuotes {
+            state: State::behind('\n'),
+            first: None,
+        }
     }
-    let above = open.reading.entries.iter().map(|entry| entry.span);
-    let above: Vec<_> = above.take_while(|span| span.end as usize <= at).collect();
-    let states = open_quotes(open.text, above.iter().map(|span| span.end as usize).chain([at]));
-    // the lines behind the first one only look wrong because of it
-    let first = states.iter().rposition(|is_open| !is_open).map_or(0, |last| last + 1);
-    let line = open.reading.place(*above.get(first)?).line;
-    let message = format!("a quote is open there for bash, so it reads {name} as a part of this value");
-    Some(Note::new(format!("line {line}: {message}")))
+}
+
+impl OpenQuotes {
+    pub(super) fn read(&mut self, text: &str) {
+        text.chars().for_each(|letter| self.state.read(letter));
+    }
+
+    /// True if a new line starts here and nothing above it is open.
+    pub(super) fn is_at_start(&self) -> bool {
+        self.state == State::behind('\n')
+    }
+
+    /// An entry of the file ends here.
+    pub(super) fn end_entry(&mut self, number: usize) {
+        self.first = self.state.open.and(self.first.or(Some(number)));
+    }
+
+    /// About a name here that is a part of another value for bash, such as the one below `A=it's`.
+    pub(super) fn note(&self, reading: &Reading, name: &str) -> Option<Note> {
+        let first = self.first.filter(|_| self.state.open.is_some());
+        let line = reading.place(reading.entries.get(first?)?.span).line;
+        let message = format!("a quote is open there for bash, so it reads {name} as a part of this value");
+        Some(Note::new(format!("line {line}: {message}")))
+    }
 }
 
 #[cfg(test)]

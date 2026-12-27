@@ -28,8 +28,9 @@ impl Editor<'_> {
             return self.step_in_lines(&[(0, Path::default())], |text, _, _| toml::rename(text, places, name));
         }
         if let Some(settings) = self.settings() {
-            let rename = |text: &str, _, _: &Path| settings::rename(settings, text, places, name);
-            return self.step_in_lines(&[(0, Path::default())], rename);
+            return self.paths_at_once(places, usize::MAX, |text, paths| {
+                settings::rename(settings, text, paths, name)
+            });
         }
         self.step_in_documents(|text| {
             let key = |(document, path): &(usize, Path)| {

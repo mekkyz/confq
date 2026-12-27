@@ -3,7 +3,8 @@
 use super::{Around, Expected, Finding, Frame, Next, Parsed, Parser, Slot, State, is_break};
 use crate::find::plural;
 use crate::lines::{count_breaks, slice};
-use crate::text::{Span, line_start, offset, shown_key, shown_line, shown_value};
+use crate::problem::Problem;
+use crate::text::{Lines, Span, line_start, offset, shown_key, shown_line, shown_value};
 use crate::tree::{Kind, NodeId, Style, TokenKind};
 
 /// char::is_whitespace accepts more characters, but those are text in YAML.
@@ -21,14 +22,26 @@ pub(super) fn quote_hint(value: &str) -> String {
 
 /// The first mark of a merge conflict in the whole text.
 pub(super) fn first_conflict(text: &str) -> Option<Finding> {
+    conflict_behind(text, 0).map(conflict)
+}
+
+/// Where the first mark of a merge conflict stands on a line that starts here or further down.
+fn conflict_behind(text: &str, at: usize) -> Option<usize> {
     let mut start = 0;
     for line in text.split_inclusive('\n') {
-        if line.starts_with('<') && is_conflict_mark(line.trim_end()) {
-            return Some(conflict(start));
+        if start >= at && line.starts_with('<') && is_conflict_mark(line.trim_end()) {
+            return Some(start);
         }
         start += line.len();
     }
     None
+}
+
+/// The same mistake for a text in another language that can only be read up to this place.
+pub(crate) fn conflict_from(text: &str, at: usize) -> Option<Problem> {
+    let finding = conflict(conflict_behind(text, at)?);
+    let place = Lines::new(text).place(text, finding.at);
+    Some(Problem::new(finding.code, finding.message, finding.hint).at(place))
 }
 
 fn conflict(line: usize) -> Finding {

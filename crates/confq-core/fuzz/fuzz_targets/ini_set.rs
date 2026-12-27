@@ -1,0 +1,6 @@
+#![no_main]
+//! A new value in INI changes nothing else, and all entries at once give the same text as one after the other.
+use confq_core_fuzz::held::languages::{INI, set};
+use libfuzzer_sys::fuzz_target;
+
+fuzz_target!(|input: &[u8]| set(INI, input));

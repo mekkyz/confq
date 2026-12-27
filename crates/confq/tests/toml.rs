@@ -326,6 +326,34 @@ fn a_broken_toml_file_is_never_repaired_as_yaml() {
 }
 
 #[test]
+fn a_merge_conflict_is_named_and_shown_with_both_versions() {
+    let text = "a = 1\n<<<<<<< ours\nb = 2\n=======\nb = 3\n>>>>>>> theirs\n";
+    let place = Workplace::new(&[("x.toml", text), ("x.tfvars", text)]);
+    for (file, language) in [("x.toml", "TOML"), ("x.tfvars", "HCL")] {
+        let ran = place.run(&["lint", file]);
+        let finding =
+            format!("{file}:2:1: This is not valid {language}: this line is a mark of a merge conflict in git.");
+        assert!(ran.output.starts_with(&finding), "{}", ran.output);
+        let repairs = [
+            "possible repair: this keeps the first version of each conflict and removes the other one",
+            "Another possible repair: this keeps the second version of each conflict and removes the other one",
+            "Nothing was written.",
+        ];
+        ran.says(1, &repairs);
+        // confq merge does not know these files
+        assert!(!ran.messages.contains("confq merge"), "{}", ran.messages);
+        let reason = "one side of a merge conflict would be lost, so choose one yourself, nothing was written";
+        for flag in ["--repair", "--repair=2"] {
+            place.run(&["lint", file, flag]).says(1, &[reason]);
+        }
+        place
+            .run(&["set", file, "a", "2"])
+            .says(2, &["this line is a mark of a merge conflict in git"]);
+        assert_eq!(place.read(file), text);
+    }
+}
+
+#[test]
 fn a_package_has_the_same_path_in_every_form() {
     let python = "[project]\ndependencies = [\"click>=8\", \"rich\"]\n";
     let cargo = "[dependencies]\nclap = { version = \"4\", features = [\"derive\"] }\nlog = \"0.4\"\n";

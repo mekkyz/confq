@@ -8,13 +8,15 @@ mkdir -p "$LOGS"
 
 run() { # FOLDER TARGET
   local log=$LOGS/$2.txt corpus=$1/corpus/$2 found=${1%/fuzz}/tests/found/$2 code=0
-  local texts=("$corpus")
+  local texts=("$corpus") words=crates/confq-core/fuzz/${2%%_*}.dict
   mkdir -p "$corpus"
   # what was found before is a good start
   [ ! -d "$found" ] || texts+=("$found")
+  # toml_set has the words of TOML
+  [ -f "$words" ] || words=crates/confq-core/fuzz/yaml.dict
   # nothing here is unsafe but libyaml, and without the sanitizer the usual Rust is enough and twice as fast
   cargo fuzz run --sanitizer none --fuzz-dir "$1" "$2" "${texts[@]}" -- \
-    -max_total_time="$SECONDS_FOR_EACH" -timeout=30 -dict=crates/confq-core/fuzz/yaml.dict -print_final_stats=1 \
+    -max_total_time="$SECONDS_FOR_EACH" -timeout=30 -dict="$words" -print_final_stats=1 \
     > "$log" 2>&1 || code=$?
   echo "$2: $(sed -n 's/^stat::number_of_executed_units: *//p' "$log") texts, exit code $code"
   [ "$code" = 0 ] || grep -vE '^#[0-9]+' "$log" | tail -n 60

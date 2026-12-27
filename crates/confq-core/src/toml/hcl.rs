@@ -112,16 +112,15 @@ fn expression_of(key: &str) -> Option<&str> {
 }
 
 /// The same path with the keys as the file has them, because `(var.x)` and `"${var.x}"` are one key.
-pub(super) fn with_keys_of<'path>(dialect: Dialect, text: &str, path: &'path Path) -> Result<Cow<'path, Path>> {
+pub(super) fn with_keys_of<'path>(tree: &Tree, path: &'path Path) -> Cow<'path, Path> {
     if !path
         .steps()
         .iter()
         .filter_map(Step::as_key)
         .any(|key| expression_of(key).is_some())
     {
-        return Ok(Cow::Borrowed(path));
+        return Cow::Borrowed(path);
     }
-    let tree = &dialect.parse(text).valid()?;
     let mut steps: Vec<Step> = Vec::new();
     for step in path.steps() {
         let known = step.as_key().and_then(|key| {
@@ -137,7 +136,7 @@ pub(super) fn with_keys_of<'path>(dialect: Dialect, text: &str, path: &'path Pat
         });
         steps.push(known.unwrap_or_else(|| step.clone()));
     }
-    Ok(Cow::Owned(steps.into_iter().collect()))
+    Cow::Owned(steps.into_iter().collect())
 }
 
 /// A new key from a path, which has the form that `paths` shows.
@@ -170,8 +169,9 @@ pub(super) fn comments_end(tree: &Tree, at: usize) -> usize {
     let mut end = line_end(tree.text(), at);
     let comments = tree.all_comments();
     let goes_on = |end: usize| {
-        let mut comments = comments.iter().map(|comment| comment.span);
-        comments.find(|span| (span.start as usize) < end && end < span.end as usize)
+        let next = comments.partition_point(|comment| (comment.span.start as usize) < end);
+        let span = comments.get(next.checked_sub(1)?)?.span;
+        (end < span.end as usize).then_some(span)
     };
     while let Some(comment) = goes_on(end) {
         end = line_end(tree.text(), comment.end as usize);

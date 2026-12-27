@@ -1,6 +1,7 @@
 //! Finds small changes that make a broken text readable. A repair is a guess, so never write one without asking.
 
 mod attempt;
+mod conflict;
 mod foreign;
 mod indentation;
 mod json;
@@ -38,7 +39,8 @@ impl Tree<'_> {
     /// The kind of a broken text that was probably never YAML, such as "program code".
     pub fn looks_like(&self) -> Option<&'static str> {
         // the code between <% and %> says nothing about the rest
-        if self.problems().is_empty() || self.is_json() || first_ruby_action(self.text()).is_some() {
+        let is_other = self.is_json() || self.dialect().is_some();
+        if self.problems().is_empty() || is_other || first_ruby_action(self.text()).is_some() {
             return None;
         }
         // a comment anywhere tells that a text in brackets is JSON
@@ -61,17 +63,22 @@ impl Tree<'_> {
             && (self.is_template() || has_lines_with_actions(text) || first_ruby_action(text).is_some())
     }
 
-    /// Up to three repairs, the best one first. Only for YAML and JSON, and empty for templates, foreign text and above [`LARGEST_FOR_REPAIRS`].
+    /// Up to three repairs, the best one first. In TOML and HCL only for a merge conflict, and empty for templates, foreign text and above
+    /// [`LARGEST_FOR_REPAIRS`].
     pub fn repairs(&self) -> Vec<Repair> {
         let is_small = self.text().len() <= LARGEST_FOR_REPAIRS;
+        let has_conflict = self.problems().iter().any(|problem| problem.code == "merge-conflict");
+        if self.dialect().is_some() && has_conflict && is_small {
+            return conflict::without_conflicts(self);
+        }
         // the repairs below would read any other language as YAML
         let is_other = self.dialect().is_some() || self.is_settings();
         let is_known = !is_other && !self.needs_to_run() && self.looks_like().is_none();
         if self.problems().is_empty() || !is_small || !is_known {
             return Vec::new();
         }
-        if self.problems().iter().any(|problem| problem.code == "merge-conflict") && self.is_json() {
-            return json::without_conflicts(self);
+        if has_conflict && self.is_json() {
+            return conflict::without_conflicts(self);
         }
         if self.is_json() {
             return json::repair(self).into_iter().collect();

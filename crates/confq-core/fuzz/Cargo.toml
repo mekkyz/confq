@@ -107,3 +107,59 @@ path = "fuzz_targets/several.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "toml_places"
+path = "fuzz_targets/toml_places.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "toml_set"
+path = "fuzz_targets/toml_set.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hcl_places"
+path = "fuzz_targets/hcl_places.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hcl_set"
+path = "fuzz_targets/hcl_set.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "env_places"
+path = "fuzz_targets/env_places.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "env_set"
+path = "fuzz_targets/env_set.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ini_places"
+path = "fuzz_targets/ini_places.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ini_set"
+path = "fuzz_targets/ini_set.rs"
+test = false
+doc = false
+bench = false

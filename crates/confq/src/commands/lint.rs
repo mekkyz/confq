@@ -180,6 +180,12 @@ fn run(call: &Call) -> Result<Answer> {
         notes.extend(report.notes.into_iter().map(|note| (shown.to_string(), note)));
         let mistakes = report.findings.iter().filter(|finding| finding.rule == Rule::Syntax);
         let lines: Vec<usize> = mistakes.map(|finding| finding.place.line).collect();
+        if !lines.is_empty() && is_other && broken.len() < MOST_EXPLAINED {
+            let tree = text.map(|text| language.parse(text));
+            let conflict = tree.filter(|tree| is_conflict(tree) && !tree.needs_to_run());
+            let explained = conflict.and_then(|tree| explain(&shown, &tree));
+            broken.extend(explained.map(|broken| beside_findings(broken, &lines)));
+        }
         if !lines.is_empty() && !is_other && !is_settings {
             let is_wanted = broken.len() < MOST_EXPLAINED;
             let explained = text.filter(|_| is_wanted).and_then(|text| {
@@ -267,7 +273,10 @@ fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
     }
     let unknown = match language {
         Language::Settings(settings) if settings.can_read(&source.text) => Some(settings.language()),
-        Language::Hcl(_) if language.parse(&source.text).is_hcl() => Some("HCL"),
+        Language::Hcl(_) => {
+            let tree = language.parse(&source.text);
+            (tree.is_hcl() && !tree.problems().is_empty() && !is_conflict(&tree)).then_some("HCL")
+        }
         _ => None,
     };
     if let Some(language) = unknown {
@@ -277,7 +286,7 @@ fn repair(call: &Call, name: &str, number: &str) -> Result<()> {
         return Ok(());
     }
     let tree = match language {
-        Language::Toml => language.parse(&source.text),
+        Language::Toml | Language::Hcl(_) => language.parse(&source.text),
         _ => as_lint_reads(source.yaml(), json),
     };
     if tree.problems().is_empty() {

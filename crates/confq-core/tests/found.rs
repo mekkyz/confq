@@ -55,6 +55,17 @@ fn a_change_of_an_everyday_file_changes_nothing_else() {
 }
 
 #[test]
+fn a_change_of_an_everyday_file_in_another_language_changes_nothing_else() {
+    use held::languages::{ENV, HCL, INI, TOML, places, set};
+    for names in [TOML, HCL, ENV, INI] {
+        held::random_files_of(names, 500, |text, input| {
+            places(names, text);
+            set(names, input);
+        });
+    }
+}
+
+#[test]
 fn a_changed_word_changes_only_its_line() {
     held::random_inputs(3000, |input| held::long_texts::long_texts(JUDGES, input));
 }

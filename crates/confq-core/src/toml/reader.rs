@@ -2,7 +2,7 @@
 
 use super::scalar::{type_of, unescaped, value};
 use super::{Dialect, Layout, Origin, Statement, hcl};
-use crate::parser::Json;
+use crate::parser::{Json, conflict_from};
 use crate::problem::Problem;
 use crate::text::{BYTE_ORDER_MARK, Lines, Span, excerpt, offset};
 use crate::tree::{Document, Kind, Node, NodeId, Nodes, Style, Syntax, Token, TokenKind, Tree};
@@ -33,9 +33,12 @@ pub(super) fn parse_as(text: &str, dialect: Dialect) -> Tree<'_> {
     let problems = match reader.start(root) {
         Ok(()) => Vec::new(),
         Err(mistake) => {
+            // a mark of git is the reason for any mistake that comes with it
+            let conflict = conflict_from(text, reader.at);
             reader.token(TokenKind::Unread, text.len());
             let place = Lines::new(text).place(text, mistake.at);
-            vec![Problem::new(mistake.code, mistake.message, mistake.hint).at(place)]
+            let problem = Problem::new(mistake.code, mistake.message, mistake.hint).at(place);
+            vec![conflict.unwrap_or(problem)]
         }
     };
     Tree {
@@ -57,6 +60,7 @@ pub(super) fn parse_as(text: &str, dialect: Dialect) -> Tree<'_> {
         },
         json: Json::Never,
         toml: Some(reader.layout),
+        reading: None,
         lines: OnceLock::new(),
         anchors: OnceLock::new(),
         comments: OnceLock::new(),

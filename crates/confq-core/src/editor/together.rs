@@ -148,19 +148,18 @@ impl Editor<'_> {
 
     fn set_values(&mut self, step: SetStep) -> Result<&mut Self> {
         if self.is_toml() {
-            return self.set_in_toml(&step, usize::MAX);
+            return self.set_at_once(&step, usize::MAX, |text, targets| {
+                toml::set(text, targets, step.options)
+            });
         }
         if let Some(dialect) = self.original.dialect() {
-            return self.step_in_lines(&step.places, |text, number, path| {
-                let value = step.values.get(number).or(step.values.first());
-                toml::set_typed_in_hcl(dialect, text, path, value.ok_or_else(empty_value)?, step.options)
+            return self.set_at_once(&step, usize::MAX, |text, targets| {
+                toml::set_typed_in_hcl(dialect, text, targets, step.options)
             });
         }
         if let Some(settings) = self.settings() {
-            return self.step_in_lines(&step.places, |text, number, path| {
-                let value = step.values.get(number).or(step.values.first());
-                let value = value.ok_or_else(empty_value)?;
-                settings::set(settings, text, path, value, step.options.creates_path)
+            return self.set_at_once(&step, usize::MAX, |text, targets| {
+                settings::set(settings, text, targets, step.options.creates_path)
             });
         }
         let values: Vec<_> = step.values.iter().map(|value| self.given(value)).collect();
@@ -177,7 +176,12 @@ impl Editor<'_> {
         Ok(self)
     }
 
-    fn set_in_toml(&mut self, step: &SetStep, most: usize) -> Result<&mut Self> {
+    fn set_at_once(
+        &mut self,
+        step: &SetStep,
+        most: usize,
+        set: impl Fn(&str, &[toml::Target]) -> Result<Option<toml::Round>>,
+    ) -> Result<&mut Self> {
         let target = |number: &usize| {
             let (_, path) = step.places.get(*number)?;
             let value = step.values.get(*number).or(step.values.first())?;
@@ -192,14 +196,19 @@ impl Editor<'_> {
             if targets.len() < now.len() {
                 return Err((0, empty_value()));
             }
-            toml::set(text, &targets, step.options)
+            set(text, &targets)
         })
     }
 
-    fn delete_at_once(&mut self, dialect: toml::Dialect, places: &[(usize, Path)], most: usize) -> Result<&mut Self> {
+    pub(crate) fn paths_at_once(
+        &mut self,
+        places: &[(usize, Path)],
+        most: usize,
+        change: impl Fn(&str, &[(usize, &Path)]) -> Result<Option<toml::Round>>,
+    ) -> Result<&mut Self> {
         self.in_rounds(places, most, |text, now| {
             let paths = now.iter().filter_map(|number| Some((*number, &places.get(*number)?.1)));
-            toml::delete(dialect, text, &paths.collect::<Vec<_>>())
+            change(text, &paths.collect::<Vec<_>>())
         })
     }
 
@@ -208,10 +217,11 @@ impl Editor<'_> {
     fn in_rounds(
         &mut self,
         places: &[(usize, Path)],
-        mut most: usize,
+        limit: usize,
         change: impl Fn(&str, &[usize]) -> Result<Option<toml::Round>>,
     ) -> Result<&mut Self> {
         let before = self.clone();
+        let mut most = limit;
         let mut remarks = BTreeMap::new();
         let mut open: Vec<usize> = (0..places.len()).collect();
         while !open.is_empty() {
@@ -228,6 +238,7 @@ impl Editor<'_> {
                     self.text = round.text;
                     self.checked += round.checked;
                     open = round.rest.into_iter().chain(open.into_iter().skip(count)).collect();
+                    most = most.saturating_mul(2).min(limit);
                 }
                 // the one with the problem is found with half of them
                 Ok(None) => most = (count / 2).max(1),
@@ -256,10 +267,12 @@ impl Editor<'_> {
                 !around.any(|around| all.contains(around))
             };
             let places: Vec<_> = places.iter().filter(is_outer).cloned().collect();
-            return self.delete_at_once(dialect, &places, usize::MAX);
+            return self.paths_at_once(&places, usize::MAX, |text, paths| toml::delete(dialect, text, paths));
         }
         if let Some(settings) = self.settings() {
-            return self.step_in_lines(places, |text, _, path| settings::delete(settings, text, path));
+            return self.paths_at_once(places, usize::MAX, |text, paths| {
+                settings::delete(settings, text, paths)
+            });
         }
         self.step_in_places(places, &delete_target, FEW, &|_| Vec::new())?;
         self.sets = self.sets.take().filter(|_| places.is_empty());
@@ -1391,7 +1404,8 @@ mod tests {
                         };
                         let [one, many] = [1, usize::MAX].map(|most| {
                             let mut editor = Editor::new(&tree).unwrap();
-                            let done = editor.set_in_toml(&step, most).map(drop);
+                            let set = |text: &str, targets: &[toml::Target]| toml::set(text, targets, step.options);
+                            let done = editor.set_at_once(&step, most, set).map(drop);
                             done.map_err(|(document, problem)| (document, problem.to_string(), problem.code))?;
                             let done = editor.finish().unwrap();
                             let notes: Vec<_> = done.notes.iter().map(ToString::to_string).collect();
@@ -1406,17 +1420,249 @@ mod tests {
         assert!(count > 1000, "{count} places");
     }
 
+    /// A file with entries, comments and blank lines in any order, and with names that are there twice only in some.
+    fn random_settings(name: &str, seed: u64) -> String {
+        const VALUES: [&str; 22] = [
+            "1",
+            "1",
+            "1",
+            "",
+            "x y",
+            "a # c",
+            "a ; c",
+            "\"x\"",
+            "'x y' # c",
+            "$k1",
+            "${k2}/x",
+            "'$k1'",
+            "%(k1)s",
+            "it's",
+            "a\\",
+            "`x",
+            "\"x\"y",
+            "#fff",
+            "\"a\n  b\"",
+            "'\nk3=2\nk4='",
+            "\n  1\n  2",
+            "-----BEGIN KEY-----\nZm9vYmFyMTIz=",
+        ];
+        const BETWEEN: [&str; 12] = [
+            "",
+            "",
+            "",
+            "",
+            "",
+            "\n",
+            "\n\n",
+            "# one\n",
+            "; two\n",
+            "\n# one\n# two\n",
+            "# one\n\n",
+            "what is this\n",
+        ];
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next = |count: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % u64::try_from(count).unwrap()).unwrap()
+        };
+        let mut text = String::from(if next(9) == 0 { "\u{FEFF}" } else { "" });
+        let (names, is_simple) = (if next(4) == 0 { 6 } else { 90 }, next(3) > 0);
+        for number in 0..next(12) + 1 {
+            text += BETWEEN[next(if is_simple { 11 } else { 12 })];
+            if name != ".env" && (next(3) == 0 || name == ".gitconfig" && number == 0) {
+                let part = if name == ".gitconfig" && next(2) == 0 {
+                    format!(" \"r{}\"", next(4))
+                } else {
+                    String::new()
+                };
+                text += &format!("[{}{part}]\n", ["s", "t", "S", "remote", "DEFAULT", "k1"][next(6)]);
+            }
+            let start = ["", "", "", "  ", "export "][next(if name == ".env" { 5 } else { 4 })];
+            let sign = ["=", "=", " = ", " =", ": "][next(if is_simple { 3 } else { 5 })];
+            let list = if name != ".env" && next(9) == 0 { "[]" } else { "" };
+            let value = VALUES[next(if is_simple { 13 } else { VALUES.len() })];
+            text += &format!("{start}k{}{list}{sign}{value}\n", next(names));
+        }
+        text += BETWEEN[next(6)];
+        match next(6) {
+            0 => text.trim_end().to_string(),
+            1 => text.replace('\n', "\r\n"),
+            _ => text,
+        }
+    }
+
+    #[test]
+    fn many_places_in_settings_give_the_same_text_as_one_after_the_other() {
+        let without_lines = |notes: &[Note]| -> Vec<String> {
+            // a message has the line of the text that the round started with
+            let line = |note: &Note| note.message.replace(|letter: char| letter.is_ascii_digit(), "");
+            notes
+                .iter()
+                .map(|note| format!("{:?} {}", note.place, line(note)))
+                .collect()
+        };
+        let mut counts = BTreeMap::new();
+        let mut easier = 0;
+        for seed in 0..150 {
+            let name = [".env", "a.ini", "setup.cfg", ".npmrc", ".gitconfig"][seed % 5];
+            let settings = settings::Settings::of_name(name).unwrap();
+            let text = random_settings(name, u64::try_from(seed).unwrap());
+            let Ok(tree) = settings::parse_settings(&text, settings).valid() else {
+                continue;
+            };
+            for path in [
+                "[*]",
+                "[*][*]",
+                "[*][*][*]",
+                "s[*]",
+                "[*].k1",
+                "[*].new",
+                "[*][*].k2",
+                "remote[*].new",
+                "[*].k1[*]",
+                "[*][*][+]",
+            ] {
+                let from_start = every(&tree, path);
+                let from_end: Vec<_> = from_start.iter().rev().cloned().collect();
+                let half = |start: usize| from_end.iter().skip(start).step_by(2).cloned().collect::<Vec<_>>();
+                let mixed = [half(1), half(0)].concat();
+                for places in [half(0), mixed, from_end, from_start] {
+                    for action in ["set", "set two", "delete", "rename"] {
+                        let run = |most: usize| {
+                            let mut editor = Editor::new(&tree).unwrap();
+                            let step = SetStep {
+                                values: if action == "set" {
+                                    vec!["5".into()]
+                                } else {
+                                    (0..places.len())
+                                        .map(|number| ["", "x y", "7"][number % 3].into())
+                                        .collect()
+                                },
+                                places: places.clone(),
+                                options: OPTIONS,
+                            };
+                            let done = match action {
+                                "delete" => editor.paths_at_once(&places, most, |text, paths| {
+                                    settings::delete(settings, text, paths)
+                                }),
+                                "rename" => editor.paths_at_once(&places, most, |text, paths| {
+                                    settings::rename(settings, text, paths, "new")
+                                }),
+                                _ => editor.set_at_once(&step, most, |text, targets| {
+                                    settings::set(settings, text, targets, true)
+                                }),
+                            };
+                            done.map(drop)
+                                .map_err(|(document, problem)| (document, problem.to_string(), problem.code))?;
+                            let done = editor.finish().unwrap();
+                            // [S] and [s] are the same section for git, and the first one that is left gives the name
+                            let changes = format!("{:?}", done.changes).to_lowercase();
+                            Ok::<_, (usize, String, &str)>((done.text, changes, without_lines(&done.notes)))
+                        };
+                        let one = run(1);
+                        let count: &mut usize = counts.entry((action, name)).or_default();
+                        *count += one
+                            .as_ref()
+                            .map_or(0, |(_, changes, _)| usize::from(changes.matches("action").count() > 1));
+                        for most in [3, usize::MAX] {
+                            let other = run(most);
+                            // a line can look like another one only as long as not all of them are gone
+                            if matches!(one, Err((_, _, "other-data"))) {
+                                easier += 1;
+                                continue;
+                            }
+                            assert_eq!(one, other, "{action} {most} {path} {places:?} in {name} {text:?}");
+                        }
+                    }
+                }
+            }
+        }
+        // two names of a .env file cannot become the same one
+        counts.remove(&("rename", ".env"));
+        assert!(counts.values().all(|count| *count >= 10), "{counts:?}");
+        assert!(easier < counts.values().sum::<usize>() / 2, "{easier}");
+    }
+
+    const HCL: [&str; 9] = [
+        "resource \"a\" \"x\" {\n  k   = 1 # one\n  new = 2\n}\nresource \"a\" \"y\" {\n}\nresource \"b\" \"x\" { k = 1 }\nresource \"b\" \"y\" {}\nvariable \"v\" {\n           k = [1]\n}\n",
+        "a \"x\" {\n    k = \"x\"\n\n    c {\n        k = var.x\n    }\n}\na \"y\" {\n    c {}\n    c {\n        x = 1\n    }\n}\n",
+        "a = 1\nk = \"x\" # c\nm = {\n  k   = 1\n  new = 2 }\nn = { a = 1 }\n",
+        "# mine\na = 1\n# b\nb \"x\" {}\n\n# c\nc = 1\n# name\nname = 2\n",
+        "# mine\na = 1\n\n# b\nb \"x\" \"y\" {\n\n  a = 1 # one\n\n  c {\n    x = 1\n  }\n  c {\n    x = 2\n    a = 2\n  }\n\n  c {}\n\n}\n\nb \"x\" \"z\" { a = 1 }\nd = [1, 2]\n",
+        "a {\n  x = {\n    a = 1\n    c = \"b\", x = 3\n    # name\n    name = [1, 2, 3]\n  }\n  l = [\n    1, # one\n    { a = 1, x = 2 },\n  ]\n}\na {\n  x = 1\n}\n",
+        "a {\n  a {\n    a { x = 1 }\n    a { x = 2 }\n  }\n  a {\n    x = 1\n\n    # last\n  }\n}\n\n\na { x = 1 }\n\n# end\n",
+        "a = <<E\n  x\nE\nx = <<-E\n  a\n  E\n\n/* c */ c = 1\nname = \"a${1}\" // name\n",
+        "l = {\n  /* a */ a = 1\n  x = <<E\n  x\nE\n  c = 1, /* name */ name = 2, // two\n}\n",
+    ];
+
+    #[test]
+    fn many_places_in_hcl_give_the_same_text_as_one_after_the_other() {
+        let (mut count, mut open) = (0, 0);
+        let paths = [
+            "[*]",
+            "[*][*]",
+            "[*][*][*]",
+            "[**].k",
+            "[*].new",
+            "[*][*].new",
+            "[*][*][*].new",
+            "[*][*].c.new",
+            "[*][+]",
+            "[*][*].new.k",
+        ];
+        for (number, text) in HCL.iter().enumerate() {
+            let dialects = [crate::Hcl::Plain, crate::Hcl::Terraform, crate::Hcl::Variables];
+            let dialect = crate::toml::Dialect::Hcl(dialects[usize::from(number == 0) + 2 * usize::from(number == 2)]);
+            let tree = dialect.parse(text).valid().unwrap();
+            for path in paths {
+                let mut places = every(&tree, path);
+                places.reverse();
+                for value in [
+                    "2",
+                    "abc",
+                    "var.y",
+                    "\"q\"",
+                    "[1, 2]",
+                    "{ k = 1 }",
+                    "{\"k\": [{\"l\": 1}]}",
+                    "[broken",
+                ] {
+                    for read_as in [crate::ReadAs::LikeBefore, crate::ReadAs::Text, crate::ReadAs::Yaml] {
+                        let options = SetOptions {
+                            read_as,
+                            creates_path: true,
+                        };
+                        let step = SetStep {
+                            places: places.clone(),
+                            values: vec![value.into()],
+                            options,
+                        };
+                        let [one, many] = [1, usize::MAX].map(|most| {
+                            let mut editor = Editor::new(&tree).unwrap();
+                            let set = |text: &str, targets: &[toml::Target]| {
+                                toml::set_typed_in_hcl(dialect, text, targets, options)
+                            };
+                            let done = editor.set_at_once(&step, most, set).map(drop);
+                            done.map_err(|(document, problem)| (document, problem.to_string(), problem.code))?;
+                            let done = editor.finish().unwrap();
+                            let notes: Vec<_> = done.notes.iter().map(ToString::to_string).collect();
+                            Ok::<_, (usize, String, &str)>((done.text, done.changes, notes))
+                        });
+                        count += one.as_ref().map_or(0, |(_, changes, _)| changes.len());
+                        open += usize::from(one.is_err());
+                        assert_eq!(one, many, "{path} {value} {read_as:?} in {text:?}");
+                    }
+                }
+            }
+        }
+        assert!(count > 1000 && open > 100, "{count} places, {open} problems");
+    }
+
     #[test]
     fn many_deletes_give_the_same_text_as_one_after_the_other() {
         use crate::toml::Dialect;
-        const HCL: [&str; 6] = [
-            "# mine\na = 1\n# b\nb \"x\" {}\n\n# c\nc = 1\n# name\nname = 2\n",
-            "# mine\na = 1\n\n# b\nb \"x\" \"y\" {\n\n  a = 1 # one\n\n  c {\n    x = 1\n  }\n  c {\n    x = 2\n    a = 2\n  }\n\n  c {}\n\n}\n\nb \"x\" \"z\" { a = 1 }\nd = [1, 2]\n",
-            "a {\n  x = {\n    a = 1\n    c = \"b\", x = 3\n    # name\n    name = [1, 2, 3]\n  }\n  l = [\n    1, # one\n    { a = 1, x = 2 },\n  ]\n}\na {\n  x = 1\n}\n",
-            "a {\n  a {\n    a { x = 1 }\n    a { x = 2 }\n  }\n  a {\n    x = 1\n\n    # last\n  }\n}\n\n\na { x = 1 }\n\n# end\n",
-            "a = <<E\n  x\nE\nx = <<-E\n  a\n  E\n\n/* c */ c = 1\nname = \"a${1}\" // name\n",
-            "l = {\n  /* a */ a = 1\n  x = <<E\n  x\nE\n  c = 1, /* name */ name = 2, // two\n}\n",
-        ];
         const MORE: [&str; 10] = [
             "# mine\na = 1\n# b\nb = 2\n# c\nc = 3\n[d]\n# x\nx = 1\n# name\nname = 1\n",
             "# mine\na = 1\nb = 2\n\n# c\nc = 3\n\n\nd = 4 # d\n\n# e\n\ne = 5\nf = 6\n\n# end\n",
@@ -1470,7 +1716,8 @@ mod tests {
                 for places in [half(0), half(1), from_end, mixed, from_start] {
                     let [one, some, many] = [1, 3, usize::MAX].map(|most| {
                         let mut editor = Editor::new(&tree).unwrap();
-                        let done = editor.delete_at_once(dialect, &places, most).map(drop);
+                        let delete = |text: &str, paths: &[(usize, &Path)]| toml::delete(dialect, text, paths);
+                        let done = editor.paths_at_once(&places, most, delete).map(drop);
                         done.map_err(|(document, problem)| (document, problem.to_string(), problem.code))?;
                         let done = editor.finish().unwrap();
                         let notes: Vec<_> = done.notes.iter().map(ToString::to_string).collect();

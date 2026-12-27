@@ -3,7 +3,7 @@
 use super::data::Data;
 use super::edit::{comma_behind, entries_in_brackets, start_with_comments};
 use super::hcl::{comments_end, shown_block, without_margin};
-use super::{Origin, parse_hcl, parse_toml};
+use super::{Origin, Statement, parse_hcl, parse_toml};
 use crate::TokenKind;
 use crate::cut::Shown;
 use crate::lines::{first_break, is_blank_line, is_first_on_line, line_start_of_text, next_line, slice};
@@ -131,23 +131,22 @@ fn lines(tree: &Tree, value: NodeId) -> String {
     let is_list = tree.node(value).kind == Kind::List;
     let depth = tree.key_depth(value) - usize::from(is_list);
     let (mut own, mut below) = (String::new(), String::new());
-    let (mut above, mut is_below) = (0, false);
+    let is_own_header = |statement: &Statement| statement.is_header && !is_list && statement.node == value;
     // the end of the statement before, if it belongs to the value too
-    let mut end = None;
-    for statement in tree.statements() {
-        let line_after = next_line(text, statement.span.end as usize);
-        let is_part = tree.is_within(statement.node, value);
-        let is_own_header = statement.is_header && !is_list && statement.node == value;
-        if statement.is_header {
-            above = statement.keys.len();
-            is_below = is_part && !is_own_header;
-        }
-        let before = end.take();
-        if !is_part {
+    let mut last: Option<(usize, usize)> = None;
+    for part in tree.parts_of(value) {
+        let Some(statement) = tree.statements().get(part.number) else {
             continue;
-        }
-        end = Some(line_after);
-        if is_own_header {
+        };
+        let header = part.header.and_then(|header| tree.statements().get(header));
+        let above = header.map_or(0, |header| header.keys.len());
+        let is_below = header.is_some_and(|header| tree.is_within(header.node, value) && !is_own_header(header));
+        let line_after = next_line(text, statement.span.end as usize);
+        let before = last.replace((part.number, line_after));
+        let before = before
+            .filter(|(number, _)| number + 1 == part.number)
+            .map(|(_, end)| end);
+        if is_own_header(statement) {
             continue;
         }
         let start = before.unwrap_or_else(|| line_start_of_text(text, statement.span.start as usize));

@@ -257,6 +257,15 @@ impl Tree<'_> {
         Ok(None)
     }
 
+    /// All entries with this name, in the order of the text.
+    pub(crate) fn entries_named(&self, map: NodeId, name: &str) -> Vec<(NodeId, NodeId)> {
+        if self.entries(map).nth(MANY_ENTRIES).is_some() {
+            let keys = self.large_maps().get(&map).and_then(|keys| keys.get(name));
+            return keys.cloned().unwrap_or_default();
+        }
+        self.entries(map).filter(|(key, _)| self.value(*key) == name).collect()
+    }
+
     fn item(&self, list: NodeId, index: usize) -> Option<NodeId> {
         if index < MANY_ENTRIES {
             return self.children(list).nth(index);

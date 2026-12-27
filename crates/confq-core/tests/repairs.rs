@@ -1,9 +1,14 @@
 //! Checks every repair word for word. `WRITE_REPAIRS=yes cargo test --test repairs` updates `repairs.txt`.
-#![allow(clippy::unwrap_used, clippy::string_slice, reason = "a test may panic")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    reason = "a test may panic"
+)]
 
 mod examples_file;
 
-use confq_core::parse;
+use confq_core::{Language, parse};
 use std::fmt::Write;
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/repairs.txt");
@@ -143,4 +148,64 @@ fn a_template_gets_no_repair() {
     // quoted braces are normal in Ansible
     let playbook = parse("name: \"{{ user }}\"\nimage: \"nginx\nport: 80\n");
     assert!(!playbook.needs_to_run() && !playbook.repairs().is_empty());
+}
+
+/// Each language has one line of its own for these marks, so a file with them is never read by mistake.
+#[test]
+fn a_merge_conflict_in_toml_and_hcl_is_named_and_has_two_repairs() {
+    let conflict = |entries: [&str; 4]| {
+        let [above, one, two, below] = entries;
+        format!("{above}<<<<<<< ours\n{one}=======\n{two}>>>>>>> theirs\n{below}")
+    };
+    let block = "b \"x\" {\n  k = [\n    1,\n";
+    for (language, entries) in [
+        ("a.toml", ["a = 1\n", "b = 2\n", "b = 3\n", "[c]\nd = 4\n"]),
+        ("a.toml", ["", "[a]\nb = 2\n", "", ""]),
+        ("a.toml", ["\u{FEFF}l = [\n  1,\n", "  2,\n", "  3,\n", "]\n"]),
+        ("a.toml", ["a = \"\"\"\nx\n\"\"\"\n", "b = 2\n", "c = 3\n", ""]),
+        ("a.tf", ["b \"x\" {\n", "  k = 2\n", "  k = 3\n", "}\n"]),
+        ("a.tf", [block, "    2,\n", "    3,\n", "  ]\n}\n"]),
+        ("a.tfvars", ["a = 1\n", "b = 2\n", "b = 3\n", ""]),
+    ] {
+        let [above, one, two, below] = entries;
+        for newline in ["\n", "\r\n"] {
+            let text = conflict(entries).replace('\n', newline);
+            let tree = Language::of_name(language).parse(&text);
+            assert_eq!(tree.problems().len(), 1, "{text:?}");
+            let problem = &tree.problems()[0];
+            assert_eq!(problem.code, "merge-conflict", "{problem} in {text:?}");
+            let place = problem.place.unwrap();
+            assert!(
+                text[place.offset..].starts_with("<<<<<<< ours"),
+                "{problem} in {text:?}"
+            );
+            let repairs = tree.repairs();
+            let texts: Vec<&str> = repairs.iter().map(|repair| repair.text.as_str()).collect();
+            let sides = [one, two].map(|side| format!("{above}{side}{below}").replace('\n', newline));
+            assert_eq!(texts, sides, "{text:?}");
+            assert_eq!(repairs[0].causes[0].place, problem.place);
+        }
+    }
+    // with the version that both sides come from
+    let text = "a = 1\n<<<<<<< ours\nb = 2\n||||||| base\nb = 1\n=======\nb = 3\n>>>>>>> theirs\n";
+    let repairs = Language::Toml.parse(text).repairs();
+    let texts: Vec<&str> = repairs.iter().map(|repair| repair.text.as_str()).collect();
+    assert_eq!(texts, ["a = 1\nb = 2\n", "a = 1\nb = 3\n"]);
+}
+
+#[test]
+fn a_mark_in_a_text_is_no_merge_conflict() {
+    let marks = "<<<<<<< a\nb\n=======\nc\n>>>>>>> d\n";
+    for (language, text) in [
+        ("a.toml", format!("a = \"\"\"\n{marks}\"\"\"\n")),
+        ("a.tf", format!("locals {{\n  a = <<E\n{marks}E\n}}\n")),
+    ] {
+        let language = Language::of_name(language);
+        assert!(language.parse(&text).problems().is_empty(), "{text}");
+        // another mistake below it keeps its own message
+        let broken = text + "] = 1\n";
+        let tree = language.parse(&broken);
+        assert_ne!(tree.problems()[0].code, "merge-conflict", "{broken}");
+        assert!(tree.repairs().is_empty(), "{broken}");
+    }
 }

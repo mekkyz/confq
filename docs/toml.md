@@ -439,7 +439,8 @@ Before a file is written, the new text is read twice, by confq and by
 - `set` with hundreds of paths in one call is slow, because each one is checked on its own: twice the paths take four times as long.
   `set` with `[*]` or `[**]` is quick, and so is `delete`.
 - `sort` does not move whole tables such as `[dependencies.serde]` or `[[bin]]`.
-- A broken file is explained with its line, but no repair is shown.
+- A broken file is explained with its line, but no repair is shown. Only for the marks of a merge conflict, `lint` shows what is left with
+  each of the two versions.
 
 ---
 

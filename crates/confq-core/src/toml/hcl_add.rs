@@ -2,7 +2,7 @@
 //! nothing is added.
 
 use super::data::Data;
-use super::edit::{Plan, Value, change, comma_behind, indent_of, root, wrapped};
+use super::edit::{Single, Value, change, comma_behind, indent_of, wrapped};
 use super::hcl::{check_keys, comments_end, ends_with_mark, is_calculated, is_name, key_in_path, written};
 use super::{Dialect, Hcl, Origin, Statement};
 use crate::change::{Action, Edit};
@@ -12,6 +12,8 @@ use crate::problem::{Note, Problem, Result};
 use crate::suggest::path_of;
 use crate::text::Span;
 use crate::tree::{Kind, NodeId, TokenKind, Tree};
+use std::cell::OnceCell;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Shape {
@@ -62,20 +64,38 @@ fn known_in_hcl(name: &str) -> Option<Shape> {
     }
 }
 
-struct Adding<'tree, 'text> {
+/// The blocks of a text. Many new keys look for their places here, so it is read only once.
+pub(super) struct Blocks<'tree, 'text> {
     tree: &'tree Tree<'text>,
     newline: &'text str,
+    headers: HashMap<NodeId, &'tree Statement>,
+    /// The lines and blocks directly in each block and in the file.
+    inside: HashMap<NodeId, Vec<&'tree Statement>>,
+    /// What each name is, by the first name of the block around it.
+    shapes: HashMap<(String, Option<String>), Shapes>,
+    unit: OnceCell<String>,
 }
 
-/// Adds what is missing below a block, below the file, or `[+]` behind a block.
-pub(super) fn add(tree: &Tree, around: NodeId, missing: &[Step], value: &Value, problem: Problem) -> Result<Plan> {
-    let adding = Adding {
-        tree,
-        newline: first_break(tree.text()),
-    };
-    let mut expected = Data::of(tree, root(tree)?);
+/// What a name is in blocks of the same type, each time only once.
+#[derive(Default)]
+struct Shapes {
+    all: Vec<Shape>,
+    /// By the second name of the block around it.
+    close: HashMap<Option<String>, Vec<Shape>>,
+}
+
+/// Adds what is missing below a block, below the file, or `[+]` behind a block. `around` comes with its path.
+pub(super) fn add(
+    adding: &Blocks,
+    (around, path_around): (NodeId, Path),
+    missing: &[Step],
+    value: &Value,
+    problem: Problem,
+    expected: &mut Data,
+) -> Result<Single> {
+    let tree = adding.tree;
     let is_item = missing.first().and_then(Step::as_position) == Some(Position::End);
-    let (container, new, above, path) = if is_item {
+    let (container, new, above, path, depth) = if is_item {
         let siblings = |statement: &&Statement| statement.is_header && tree.is_within(statement.node, around);
         let is_direct = |statement: &&Statement| {
             statement.node == around || tree.parent(statement.node) == Some(around) && tree.is_block(statement.node)
@@ -91,13 +111,13 @@ pub(super) fn add(tree: &Tree, around: NodeId, missing: &[Step], value: &Value, 
                 first,
                 "resource" | "data" | "ephemeral" | "module" | "variable" | "output"
             )
-            && adding.container(last.node) == tree.first_root()
+            && container_of(tree, last.node) == tree.first_root()
         {
             let message = format!("Terraform allows only one block {}", names.join("."));
             return Err(Problem::new("only-one-block", message, "give the new one another name"));
         }
         let rest = missing.get(1..).unwrap_or_default();
-        let list = path_of(tree, around);
+        let list = path_around;
         let count = match tree.node(around).kind {
             Kind::List => tree.children(around).count(),
             _ => 1,
@@ -107,21 +127,22 @@ pub(super) fn add(tree: &Tree, around: NodeId, missing: &[Step], value: &Value, 
         let written = last.keys.iter().map(|key| tree.raw(*key).to_string()).collect();
         expected.several_blocks(&list);
         let path: Path = here.steps().iter().chain(&steps).cloned().collect();
-        let container = adding.container(last.node).unwrap_or(around);
-        (container, New::Block(written, body), Some(last), path)
+        let container = container_of(tree, last.node).unwrap_or(around);
+        let depth = path_of(tree, container).steps().len();
+        (container, New::Block(written, body), Some(last), path, depth)
     } else {
         // a type or a label that other blocks have too
         let mut container = around;
-        let mut steps = Vec::new();
+        let mut depth = path_around.steps().len();
         while tree.origin(container) == Some(Origin::Implied)
             && let Some(parent) = tree.parent(container)
         {
-            steps.extend(path_of(tree, container).steps().last().cloned());
+            depth = depth.saturating_sub(1);
             container = parent;
         }
-        steps.reverse();
-        steps.extend_from_slice(missing);
-        let here = path_of(tree, container);
+        let (here, steps) = path_around.steps().split_at_checked(depth).unwrap_or_default();
+        let here: Path = here.iter().cloned().collect();
+        let steps = [steps, missing].concat();
         let names = adding.header(container).map(|header| adding.names(header));
         let (new, steps) = adding.build(&names.unwrap_or_default(), &here, &steps, value)?;
         let path: Path = here.steps().iter().chain(&steps).cloned().collect();
@@ -132,11 +153,8 @@ pub(super) fn add(tree: &Tree, around: NodeId, missing: &[Step], value: &Value, 
             _ => false,
         };
         let above = adding.inside(container).rev().find(same);
-        (container, new, above, path)
+        (container, new, above, path, depth)
     };
-    if !expected.set(&path, value.data.clone()) {
-        return Err(problem);
-    }
     let edits = match (&new, above) {
         (New::Pair(..), _)
             if tree.parent(container).is_none() && tree.dialect() == Some(Dialect::Hcl(Hcl::Terraform)) =>
@@ -150,47 +168,85 @@ pub(super) fn add(tree: &Tree, around: NodeId, missing: &[Step], value: &Value, 
         }
         _ => adding.edits(container, &new, above),
     };
-    let around = path_of(tree, container).steps().len();
+    if !expected.set(&path, value.data.clone()) {
+        return Err(problem);
+    }
     let (what, count) = match (&new, is_item) {
         // the number of the new block is a step too
         (New::Block(names, _), _) => ("block", names.len() + usize::from(is_item)),
         (New::Pair(..), _) => ("key", 1),
     };
-    let shown: Path = path.steps().iter().take(around + count).cloned().collect();
-    Ok(Plan {
+    let shown: Path = path.steps().iter().take(depth + count).cloned().collect();
+    Ok(Single {
         edits,
         notes: vec![Note::new(format!("{shown} is a new {what}"))],
-        changes: vec![change(&path, Action::Add(value.text.clone()))],
-        expected,
+        change: change(&path, Action::Add(value.text.clone())),
     })
 }
 
-impl<'tree> Adding<'tree, '_> {
-    /// The type and the labels of a block.
-    fn names(&self, header: &Statement) -> Vec<String> {
-        let name = |key: &Span| {
-            let raw = self.tree.raw(*key);
-            super::hcl::text_of(raw).into_owned()
+/// The type and the labels of a block.
+fn names_of(tree: &Tree, header: &Statement) -> Vec<String> {
+    let name = |key: &Span| super::hcl::text_of(tree.raw(*key)).into_owned();
+    header.keys.iter().map(name).collect()
+}
+
+/// The block or the file around something.
+fn container_of(tree: &Tree, id: NodeId) -> Option<NodeId> {
+    let is_container = |id: &NodeId| tree.origin(*id) == Some(Origin::Header);
+    std::iter::successors(tree.parent(id), |id| tree.parent(*id)).find(is_container)
+}
+
+impl<'tree, 'text> Blocks<'tree, 'text> {
+    pub(super) fn new(tree: &'tree Tree<'text>) -> Blocks<'tree, 'text> {
+        let mut blocks = Blocks {
+            tree,
+            newline: first_break(tree.text()),
+            headers: HashMap::new(),
+            inside: HashMap::new(),
+            shapes: HashMap::new(),
+            unit: OnceCell::new(),
         };
-        header.keys.iter().map(name).collect()
+        for statement in tree.statements().iter().filter(|statement| statement.is_header) {
+            blocks.headers.entry(statement.node).or_insert(statement);
+        }
+        for statement in tree.statements() {
+            let container = container_of(tree, statement.node);
+            if let Some(container) = container {
+                blocks.inside.entry(container).or_default().push(statement);
+            }
+            let mut names = names_of(tree, statement).into_iter();
+            let Some(name) = names.next() else { continue };
+            let shape = if statement.is_header {
+                Shape::Block(names.count())
+            } else {
+                Shape::Value
+            };
+            let header = container.and_then(|container| blocks.header(container));
+            let mut around = header
+                .map(|header| names_of(tree, header))
+                .unwrap_or_default()
+                .into_iter();
+            let shapes = blocks.shapes.entry((name, around.next())).or_default();
+            for list in [&mut shapes.all, shapes.close.entry(around.next()).or_default()] {
+                if !list.contains(&shape) {
+                    list.push(shape);
+                }
+            }
+        }
+        blocks
+    }
+
+    fn names(&self, header: &Statement) -> Vec<String> {
+        names_of(self.tree, header)
     }
 
     fn header(&self, block: NodeId) -> Option<&'tree Statement> {
-        let mut statements = self.tree.statements().iter();
-        statements.find(|statement| statement.is_header && statement.node == block)
-    }
-
-    /// The block or the file around something.
-    fn container(&self, id: NodeId) -> Option<NodeId> {
-        let tree = self.tree;
-        let is_container = |id: &NodeId| tree.origin(*id) == Some(Origin::Header);
-        std::iter::successors(tree.parent(id), |id| tree.parent(*id)).find(is_container)
+        self.headers.get(&block).copied()
     }
 
     /// The lines and blocks directly in a block.
     fn inside(&self, container: NodeId) -> impl DoubleEndedIterator<Item = &'tree Statement> {
-        let is_inside = move |statement: &&Statement| self.container(statement.node) == Some(container);
-        self.tree.statements().iter().filter(is_inside)
+        self.inside.get(&container).into_iter().flatten().copied()
     }
 
     /// What this name is in blocks of the same kind, or else what Terraform says.
@@ -199,31 +255,11 @@ impl<'tree> Adding<'tree, '_> {
         if dialect == Some(Dialect::Hcl(Hcl::Variables)) {
             return Some(Shape::Value);
         }
-        let mut found: Vec<(bool, Shape)> = Vec::new();
-        for statement in self.tree.statements() {
-            let names = self.names(statement);
-            if names.first().is_none_or(|first| first != name) {
-                continue;
-            }
-            let container = self
-                .container(statement.node)
-                .and_then(|container| self.header(container));
-            let other = container.map(|header| self.names(header)).unwrap_or_default();
-            if other.first() == around.first() {
-                let shape = if statement.is_header {
-                    Shape::Block(names.len() - 1)
-                } else {
-                    Shape::Value
-                };
-                found.push((other.get(1) == around.get(1), shape));
-            }
-        }
+        let found = self.shapes.get(&(name.to_string(), around.first().cloned()));
         // the same type of resource counts more
-        let has_close = found.iter().any(|(is_close, _)| *is_close);
-        found.retain(|(is_close, _)| *is_close == has_close);
-        found.dedup();
-        match found.as_slice() {
-            [(_, shape)] => Some(*shape),
+        let close = found.and_then(|found| found.close.get(&around.get(1).cloned()));
+        match close.or(found.map(|found| &found.all)).map_or(&[][..], Vec::as_slice) {
+            [shape] => Some(*shape),
             [] if dialect == Some(Dialect::Hcl(Hcl::Terraform)) => known(around.first().map(String::as_str), name),
             [] if around.is_empty() => known_in_hcl(name),
             _ => None,
@@ -385,13 +421,15 @@ impl<'tree> Adding<'tree, '_> {
     }
 
     /// How far the lines in a block are to the right of its first line.
-    fn unit(&self) -> String {
+    fn unit(&self) -> &str {
+        self.unit.get_or_init(|| self.first_unit())
+    }
+
+    fn first_unit(&self) -> String {
         let text = self.tree.text();
         let indent = |statement: &Statement| indent_of(text, statement.span.start as usize);
         let unit = |statement: &'tree Statement| {
-            let around = self
-                .container(statement.node)
-                .and_then(|container| self.header(container))?;
+            let around = self.header(container_of(self.tree, statement.node)?)?;
             let unit = indent(statement).strip_prefix(indent(around))?;
             let is_line = is_first_on_line(text, statement.span.start as usize);
             (is_line && !unit.is_empty()).then(|| unit.to_string())
@@ -443,10 +481,7 @@ impl<'tree> Adding<'tree, '_> {
 
 /// How many labels a block with this new name needs. `None` if it is no block.
 pub(super) fn count_labels(tree: &Tree, path: &Path) -> Result<Option<usize>> {
-    let adding = Adding {
-        tree,
-        newline: first_break(tree.text()),
-    };
+    let adding = Blocks::new(tree);
     let Some((around, name)) = path.split_last() else {
         return Ok(None);
     };

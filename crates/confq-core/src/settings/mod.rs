@@ -4,13 +4,16 @@
 
 mod bash;
 mod change;
+mod delete;
 mod git;
+mod index;
 mod names;
 mod quotes;
+mod together;
 mod tree;
 
-pub(crate) use change::{delete, delete_on_line, rename, rename_on_line, set};
 pub use names::{is_env_example, with_list_names};
+pub(crate) use together::{delete, delete_on_line, rename, rename_on_line, set};
 pub use tree::parse_settings;
 pub(crate) use tree::{meaning, show, value};
 
@@ -18,10 +21,12 @@ use crate::change::Edit;
 use crate::lines::{blanks_before, line_end, line_start_of_text, next_line, skip_blanks, slice, text_start};
 use crate::problem::{Problem, Result};
 use crate::text::{Lines, Span};
+use index::{Index, Sections};
 use quotes::SecondReading;
 use std::collections::HashSet;
 use std::iter::successors;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 /// How a file with a `key = value` on each line is read.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -66,6 +71,7 @@ struct Entry<'text> {
     doubt: Option<&'static str>,
 }
 
+#[derive(Clone, Debug)]
 struct Section<'text> {
     name: &'text str,
     name_span: Span,
@@ -74,7 +80,8 @@ struct Section<'text> {
     end: usize,
 }
 
-struct Reading<'text> {
+#[derive(Clone, Debug)]
+pub(crate) struct Reading<'text> {
     text: &'text str,
     entries: Vec<Entry<'text>>,
     sections: Vec<Section<'text>>,
@@ -85,6 +92,10 @@ struct Reading<'text> {
     has_passwords: bool,
     /// Only if a quote is probably closed by the wrong one.
     second: Option<SecondReading<'text>>,
+    lines: OnceLock<Lines>,
+    index: OnceLock<Index>,
+    /// What belongs to which section.
+    parts: OnceLock<Sections>,
 }
 
 impl Settings {
@@ -175,9 +186,12 @@ impl Settings {
         !name.is_empty() && name.bytes().all(|byte| is_letter(byte) || other.contains(&byte)) && !name.starts_with('[')
     }
 
-    /// `Port` and `port` are the same key for Python and git.
-    fn is_same_name(self, one: &str, two: &str) -> bool {
-        one == two || matches!(self.form, Form::Ini | Form::Python | Form::Git) && one.eq_ignore_ascii_case(two)
+    /// Equal for two keys that are the same one for some programs, as `Port` and `port` for Python and git.
+    fn id_of_name(self, key: &str) -> String {
+        match self.form {
+            Form::Ini | Form::Python | Form::Git => key.to_ascii_lowercase(),
+            Form::Env | Form::Npm => key.to_string(),
+        }
     }
 
     fn doubt_of(self, text: &str, entry: &Entry, value: &str) -> Option<&'static str> {
@@ -311,12 +325,12 @@ impl Entry<'_> {
     }
 
     /// `[remote "origin"]` is `remote.origin` too.
-    fn is_named(&self, name: &str) -> bool {
-        self.name() == name
-            || self.section.is_some_and(|section| {
-                let parts = section.strip_suffix('"').and_then(|section| section.split_once(" \""));
-                parts.is_some_and(|(section, part)| format!("{section}.{part}.{}", self.key) == name)
-            })
+    fn names(&self) -> impl Iterator<Item = String> {
+        let parts = self
+            .section
+            .and_then(|section| section.strip_suffix('"')?.split_once(" \""));
+        let other = parts.map(|(section, part)| format!("{section}.{part}.{}", self.key));
+        std::iter::once(self.name()).chain(other)
     }
 }
 
@@ -330,11 +344,15 @@ impl<'text> Reading<'text> {
             useless: Vec::new(),
             has_passwords,
             second: None,
+            lines: OnceLock::new(),
+            index: OnceLock::new(),
+            parts: OnceLock::new(),
         }
     }
 
     fn place(&self, span: Span) -> crate::text::Place {
-        Lines::new(self.text).place(self.text, span.start as usize)
+        let lines = self.lines.get_or_init(|| Lines::new(self.text));
+        lines.place(self.text, span.start as usize)
     }
 
     /// Looks for entries that start or end somewhere else as soon as every quote that is probably missing stands there.
@@ -371,19 +389,11 @@ impl<'text> Reading<'text> {
         Problem { message, ..problem }.at(place)
     }
 
-    /// Where the entry above this one ends, in both readings.
-    fn end_above(&self, entry: &Entry) -> usize {
-        let second = self.second.iter().flat_map(|second| &second.entries);
-        let ends = self.entries.iter().chain(second).map(|other| other.span.end);
-        let end = ends.filter(|end| *end <= entry.span.start).max();
-        end.map_or(0, |end| end as usize)
-    }
-
     /// Stops at a name that is not there, but will be as soon as the missing quote stands there.
     fn check_new_name(&self, name: &str) -> Result<()> {
         let is_named = |entry: &&Entry| entry.key == name;
-        let is_known = self.entries.iter().any(|entry| is_named(&entry));
-        let Some(second) = self.second.as_ref().filter(|_| !is_known) else {
+        let is_new = |_: &&SecondReading| !self.entries.iter().any(|entry| is_named(&entry));
+        let Some(second) = self.second.as_ref().filter(is_new) else {
             return Ok(());
         };
         let Some(hidden) = second.entries.iter().find(is_named) else {
@@ -744,8 +754,7 @@ mod tests {
     };
 
     fn set(settings: Settings, text: &str, path: &str, value: &str) -> std::result::Result<String, &'static str> {
-        let done = super::set(settings, text, &path.parse().unwrap(), value, false);
-        done.map(|done| done.text).map_err(|problem| problem.code)
+        together::one::set(settings, text, &path.parse().unwrap(), value).map_err(|problem| problem.code)
     }
 
     #[test]

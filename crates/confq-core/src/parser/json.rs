@@ -280,6 +280,7 @@ fn read<'text>(text: &'text str, comments: &Comments, reading: Reading, options:
         },
         json: options.json,
         toml: None,
+        reading: None,
         lines: OnceLock::new(),
         anchors: OnceLock::new(),
         comments: OnceLock::new(),

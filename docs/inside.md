@@ -69,14 +69,16 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
 - `confq-core/tests/promises.rs` changes difficult texts. It works out the expected data itself and does not ask the library.
 - The folders `tests/found` in `confq-core` and `confq` have every text that once broke something. A new one belongs there first, and then
   comes the repair.
-- Random tests change everyday YAML, JSON with comments and pages of Markdown. They compare the text around the change, and a second
-  parser reads the result. They use the same files in every run, and `CONFQ_SEED=1 cargo test` takes others.
+- Random tests change everyday files in every format. They compare the text around the change, and a second parser reads the result. They
+  use the same files in every run, and `CONFQ_SEED=1 cargo test` takes others.
+- `confq-core/tests/growth.rs` changes all entries of a file at once. With eight times as many of them, it may only take about eight times as
+  long, in every format.
 - `official_suite.rs`, `toml_suite.rs`, `schema_suite.rs` and `json_patch_suite.rs` in `confq-core/tests` run the tests that other people wrote
   for every program that reads YAML, TOML, JSON Schema and JSON Patch. On your computer, they only run if a variable names the folder with
   these tests, as in `TOML_TESTS=~/toml-test cargo test`. [test.yml](../.github/workflows/test.yml) brings all four.
 - `confq/tests/documentation.rs` runs the commands of these pages and compares the output.
 - The fuzz tests in `confq-core/fuzz` and `confq/fuzz` make their own texts and also compare with libyaml. Each night,
-  [random-tests.yml](../.github/workflows/random-tests.yml) runs all of them for about 20 minutes, and the random tests above with other
+  [random-tests.yml](../.github/workflows/random-tests.yml) runs all of them for about 30 minutes, and the random tests above with other
   files. On your computer, they need [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz):
 
 <!-- not run: needs cargo-fuzz and takes minutes -->

@@ -381,7 +381,8 @@ In other JSON files comments are not reported.
 ## syntax
 
 No program can read this file. One that ends with `.json`, `.jsonc` or `.code-workspace` has to be JSON, so YAML in it is reported too, and
-one that ends with `.toml` has to be [TOML](toml.md#what-does-not-work-yet). For YAML and JSON, `lint` shows a possible repair with it:
+one that ends with `.toml` has to be [TOML](toml.md#what-does-not-work-yet). For YAML and JSON, `lint` shows a possible repair with it,
+and in TOML and HCL only for the marks of a merge conflict:
 
 <!-- file: syntax.yml -->
 ```yaml
