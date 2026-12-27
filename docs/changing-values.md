@@ -292,7 +292,8 @@ both.
 
 ### An item with a new name
 
-If no item has the name in the brackets, `--create` adds one with this name at the end of the list, and puts the rest of the path into it:
+If no item has the name in the brackets, `--create` adds one with this name at the end of the list, and puts the rest of the path into it. In
+a folder, it adds none, because an object without a container `log` can be another one:
 
 <!-- file: pod.yml -->
 ```yaml

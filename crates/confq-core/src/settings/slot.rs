@@ -6,7 +6,7 @@ use super::{Entry, Reading, Section, Settings, edit};
 use crate::change::apply;
 use crate::editor::{Written, names_in};
 use crate::expected::Checked;
-use crate::lines::{first_break, line_start_of_text, next_line};
+use crate::lines::{first_break, is_line_start, line_start_of_text, next_line};
 use crate::path::{Path, Step};
 use crate::problem::Result;
 use crate::put::no_way;
@@ -76,12 +76,19 @@ fn lines_of(settings: Settings, (tree, reading): (&Tree, &Reading), id: NodeId) 
         let stop = others.find(|other| *other > section.start).unwrap_or(text.len());
         let spans = reading.entries.iter().map(|entry| entry.span);
         let own = spans.filter(|span| (start..stop).contains(&(span.start as usize)));
-        let last = own.map(|span| next_line(text, span.end as usize)).max();
+        let last = own.map(|span| end_of_lines(text, span)).max();
         return Some(Span::new(start, last.unwrap_or(section.end)));
     }
     let first = tree.children(id).next().unwrap_or(id);
     let start = tree.node(first).span.start;
     let entry = reading.entries.iter().find(|entry| is_at(entry, start))?;
     let start = line_start_of_text(text, entry.span.start as usize);
-    Some(Span::new(start, next_line(text, entry.span.end as usize)))
+    Some(Span::new(start, end_of_lines(text, entry.span)))
+}
+
+/// In a file of git, the line break is a part of the entry already.
+fn end_of_lines(text: &str, entry: Span) -> usize {
+    let end = entry.end as usize;
+    let is_whole = !entry.is_empty() && is_line_start(text, end);
+    if is_whole { end } else { next_line(text, end) }
 }

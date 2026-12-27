@@ -418,7 +418,7 @@ impl Changing<'_> {
             if is_set {
                 deleted.check_new(self.source.shown_name(), &found)?;
                 let now = again.as_ref().unwrap_or(self.tree);
-                values.extend(self.set(work, (now, !added.is_empty()), found, &mut editor, count)?);
+                values.extend(self.set(work, (now, &added), found, &mut editor, count)?);
                 self.check_items(work, &added, &editor)?;
                 continue;
             }
@@ -849,7 +849,7 @@ impl Changing<'_> {
     fn set(
         &self,
         work: &Work,
-        (now, has_new_items): (&Tree, bool),
+        (now, added): (&Tree, &[(usize, Path)]),
         places: Vec<(usize, Path)>,
         editor: &mut Editor,
         count: &mut Count,
@@ -859,7 +859,7 @@ impl Changing<'_> {
         };
         let (value, options) = self.typed(now, &places, value, *form)?;
         let value = &value;
-        let (places, there) = self.only_missing(now, places, value, options, editor)?;
+        let (places, there) = self.only_missing((now, added), places, (value, options), editor)?;
         count.same += there.len();
         self.say_there(&there);
         if places.is_empty() {
@@ -873,7 +873,7 @@ impl Changing<'_> {
             self.check_secret(now, *document, path)?;
         }
         say_typed_break(self.source, now, &places, value, options);
-        if let Some(slot) = self.request.rules.slot.as_ref().filter(|_| !has_new_items) {
+        if let Some(slot) = self.request.rules.slot.as_ref().filter(|_| added.is_empty()) {
             let added = self.set_at((now, slot), work, places, value, options, editor)?;
             return Ok(added_values(now, added, editor));
         }
