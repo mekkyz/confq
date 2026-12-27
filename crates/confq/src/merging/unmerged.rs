@@ -1,7 +1,7 @@
 //! A file in which git has left a conflict.
 
 use super::git::Git;
-use super::{Version, join_lines};
+use super::{Choices, Reading, Version, join_lines, merge_with_choices};
 use confq_core::{Problem, Result};
 use std::path::Path;
 
@@ -68,10 +68,16 @@ pub(crate) enum State {
     Repaired,
 }
 
-pub(crate) fn state_of(versions: &[Version; 3], content: &[u8]) -> Result<State> {
-    let joined = join_lines(versions, None)?;
-    let is_same = joined.is_some_and(|joined| without_labels(&joined.content).eq(without_labels(content)));
-    Ok(match is_same {
+pub(crate) fn state_of(versions: &[Version; 3], content: &[u8], reading: Reading) -> Result<State> {
+    let is_same = |joined: &[u8]| without_labels(joined).eq(without_labels(content));
+    // git can have done it alone, or with confq
+    let is_left = join_lines(versions, None)?.is_some_and(|joined| is_same(&joined.content))
+        || is_same(
+            &merge_with_choices(versions, None, reading, &Choices::default())?
+                .merged
+                .content,
+        );
+    Ok(match is_left {
         true => State::AsGitLeftIt,
         false if without_labels(content).any(|line| line == b"<" || line == b">") => State::Changed,
         false => State::Repaired,

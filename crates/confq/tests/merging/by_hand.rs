@@ -61,6 +61,31 @@ fn a_conflict_has_the_marks_of_git_and_a_reason() {
     assert_eq!(place.0.read("ours.yml"), marked);
 }
 
+#[test]
+fn only_the_open_places_have_marks_and_a_choice_takes_some_away() {
+    let base = "a: 1\nb: 1\nc: 1\nd: 1\n";
+    let place = Place::new(&[
+        ("base.yml", base),
+        ("ours.yml", "a: 2\nb: 2\nc: 1\nd: 2\n"),
+        ("theirs.yml", "a: 1\nb: 3\nc: 3\nd: 3\n"),
+    ]);
+    let run = |more: &[&str]| {
+        place
+            .0
+            .run(&[&["merge", "base.yml", "ours.yml", "theirs.yml"], more].concat())
+    };
+    let marked = |ours: &str, theirs: &str| format!("<<<<<<< ours.yml\n{ours}=======\n{theirs}>>>>>>> theirs.yml\n");
+    let (b, d) = (marked("b: 2\n", "b: 3\n"), marked("d: 2\n", "d: 3\n"));
+    let told = "a conflict is left: both sides changed b (line 2 of the base), all other changes are in the text\n";
+    run(&[]).expect(1, &format!("a: 2\n{b}c: 3\n{d}"), &[told]);
+    run(&["--theirs", "b"]).expect(1, &format!("a: 2\nb: 3\nc: 3\n{d}"), &["a conflict is left"]);
+    place
+        .git(&["config", "--global", "merge.conflictStyle", "zdiff3"])
+        .says(0, &[]);
+    let with_base = d.replace("=======", "||||||| base.yml\nd: 1\n=======");
+    run(&["--ours", "b"]).expect(1, &format!("a: 2\nb: 2\nc: 3\n{with_base}"), &[]);
+}
+
 /// On macOS, `/dev/stdin` is the standard input of git for git.
 #[cfg(unix)]
 #[test]
