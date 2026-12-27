@@ -21,7 +21,7 @@ LICENCES = {
     "BSL-1.0": "Boost Software License - Version 1.0",
 }
 # These crates only say the name of their licence, so they get its usual text with their owners.
-WITHOUT_TEXT = {"pratt": "MIT"}
+WITHOUT_TEXT = {"jaq-core": "MIT", "jaq-json": "MIT", "jaq-std": "MIT", "pratt": "MIT"}
 MIT = """\
 MIT License
 
