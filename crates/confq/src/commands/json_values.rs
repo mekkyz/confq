@@ -6,6 +6,7 @@ use crate::failure::{Answer, Failure, Result};
 use crate::fence;
 use crate::output::{plural, print_text, say_note};
 use crate::places::document_names;
+use crate::secrets::Secrets;
 use confq_core::{JsonWriter, Kind, NodeId, Path, Position, Step, Tree, json};
 use std::borrow::Cow;
 
@@ -52,6 +53,7 @@ impl Entries {
     pub(super) fn add(&mut self, file: &str, tree: &Tree, found: &[Answered]) -> confq_core::Result<()> {
         let names = document_names(tree);
         let mut writer = JsonWriter::new(tree);
+        let secrets = Secrets::of(tree);
         let mut lines = Vec::with_capacity(found.len());
         let word = |text: Option<Cow<str>>| text.map_or_else(|| "null".into(), |text| json::string(&text));
         for Answered { document, path, found } in found {
@@ -70,7 +72,8 @@ impl Entries {
             };
             // an agent gets a password only if it asks for exactly this value
             let is_asked = self.is_for_one && !tree.node(value).is_collection();
-            let is_hidden = tree.hides_values() && (self.is_for_names || fence::is_closed() && !is_asked);
+            let is_secret = !secrets.is_empty() && secrets.hides_at(tree, path);
+            let is_hidden = is_secret && (self.is_for_names || fence::is_closed() && !is_asked);
             self.has_hidden |= is_hidden && !self.is_for_names;
             let last = match count {
                 _ if is_hidden => "\"data\": null".into(),

@@ -8,6 +8,7 @@ use crate::files::{Options, StoppedRuns, read_content, repair, unfinished};
 use crate::language::{is_given_for, is_markdown_name, parse_named, telling_name};
 use crate::output::{say_messages, say_note};
 use crate::search::hides_values;
+use crate::secrets::check_reading;
 use confq_core::lint::lint_in;
 use confq_core::markdown::{Top, top};
 use confq_core::program::PROGRAM;
@@ -36,7 +37,11 @@ static STOPPED_RUNS: Mutex<StoppedRuns> = Mutex::new(StoppedRuns::new());
 pub(crate) fn read(call: &Call, name: &str) -> Result<Vec<u8>> {
     if name != STANDARD_INPUT {
         note_stopped(name);
-        return read_content(Path::new(name)).map_err(|error| explain(call, name, &error));
+        let content = read_content(Path::new(name)).and_then(|content| {
+            check_reading(name, &content)?;
+            Ok(content)
+        });
+        return content.map_err(|error| explain(call, name, &error));
     }
     check_input(call)?;
     let mut content = Vec::new();

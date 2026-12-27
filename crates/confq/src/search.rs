@@ -8,6 +8,7 @@ use crate::files::is_own;
 use crate::input::{ONLY_BY_PATTERN, explain, explain_folder};
 use crate::language::telling_name;
 use crate::output::{say_note, some_of};
+use crate::secrets::has_only_names;
 use confq_core::text::on_one_line;
 use confq_core::{Hcl, Json, Settings, is_env_example, is_markdown_name, is_toml_name, is_yaml_name};
 use std::collections::HashSet;
@@ -70,7 +71,7 @@ pub(crate) fn hides_values(word: &str) -> bool {
     if others.len() > 1 && others.iter().any(|name| hides_values(name)) {
         return true;
     }
-    settings_for(word).is_some_and(Settings::has_passwords)
+    settings_for(word).is_some_and(Settings::has_passwords) || has_only_names(word)
 }
 
 fn is_json_name(name: &str) -> bool {

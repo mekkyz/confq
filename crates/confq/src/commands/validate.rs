@@ -17,6 +17,7 @@ use crate::language::{is_markdown_name, is_toml_name};
 use crate::output::{is_person_reading, plural, say, say_note, say_notes, some_of};
 use crate::preview::Changes;
 use crate::search::{hides_values, is_markdown_pattern};
+use crate::secrets::hide_in;
 use crate::writing::{save, save_unseen};
 use clap::{Command, ValueHint};
 use confq_core::lint::{Checked, Finding, Format, without_exceptions};
@@ -323,7 +324,7 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
-        let findings = match comparison.findings(source, &tree) {
+        let mut findings = match comparison.findings(source, &tree) {
             Ok(Some(findings)) => findings,
             Ok(None) => continue,
             Err(failure) => {
@@ -331,6 +332,7 @@ fn run(call: &Call) -> Result<Answer> {
                 continue;
             }
         };
+        hide_in(&source.name, &tree, &mut findings);
         if tree.is_template() {
             templates.push(name.clone());
         }

@@ -7,6 +7,7 @@ use crate::input::{STANDARD_INPUT, Source, decode, read};
 use crate::language::{is_given_for, is_markdown_name};
 use crate::output::{Colour, Ink, print_bytes, say, say_note};
 use crate::preview::Changes;
+use crate::secrets::Secrets;
 use clap::{Arg, Command};
 use confq_core::compare::{Data, Difference, MOST_DIFFERENCES, Report, Shown, What, compare};
 use confq_core::program::PROGRAM;
@@ -169,11 +170,20 @@ fn compare_files(old: &Source, new: &Source) -> Result<Report> {
         data.map_err(|problem| Failure::from(problem).in_file(source.shown_name()))
     };
     let has_passwords = trees.0.hides_values() || trees.1.hides_values();
+    let secrets = [&trees.0, &trees.1].map(|tree| (tree, Secrets::of(tree)));
     let (old, new) = (data(old, &trees.0, &trees.1)?, data(new, &trees.1, &trees.0)?);
     let mut report = compare(&old, &new);
     if has_passwords {
         let differences = report.differences.into_iter();
         report.differences = differences.map(Difference::hide_values).collect();
+    }
+    for difference in &mut report.differences {
+        if secrets
+            .iter()
+            .any(|(tree, secrets)| secrets.hides_at(tree, &difference.path))
+        {
+            *difference = difference.clone().hide_values();
+        }
     }
     Ok(report)
 }

@@ -8,12 +8,14 @@ use super::{Entry, Group, dry_run, option, repairs};
 use crate::broken::{Broken, Row, as_lint_reads, choices, explain, explain_written, is_conflict, is_safe};
 use crate::command_line::Call;
 use crate::failure::{Answer, Failure, Result};
+use crate::fence;
 use crate::input::{
     NO_END, ONLY_BY_PATTERN, STANDARD_INPUT, Source, language_of, note_language, read, settle, shown_name,
 };
 use crate::language::{is_markdown_name, parse_named};
 use crate::output::{Ink, is_person_reading, plural, say, say_line, say_note, say_notes, some_of};
 use crate::search::{tip_for_hcl, tip_for_toml};
+use crate::secrets::hide_in;
 use crate::writing::save;
 use clap::Command;
 use confq_core::lint::{
@@ -220,6 +222,9 @@ fn run(call: &Call) -> Result<Answer> {
         };
         let mut findings = report.findings;
         if let Some(text) = text {
+            if fence::is_closed() {
+                hide_in(place, &language.parse(text), &mut findings);
+            }
             format.mark_lines(&text_to_mark(text, language), &mut findings);
         }
         checked.push(Checked {

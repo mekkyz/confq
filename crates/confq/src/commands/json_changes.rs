@@ -12,6 +12,7 @@ use crate::input::STANDARD_INPUT;
 use crate::language::parse_named;
 use crate::output::print_bytes;
 use crate::places::{document_names, object_name};
+use crate::secrets::Secrets;
 use confq_core::{Changed, NodeId, Path, Tree, json};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -42,6 +43,7 @@ impl Report {
         let after = before.read_again(after);
         let names = document_names(&before);
         let (mut known, mut objects) = (HashSet::new(), HashMap::new());
+        let secrets = [&before, &after].map(Secrets::of);
         for value in &change.values {
             let document = value.document;
             let find = |tree: &Tree, path: &Path| {
@@ -73,10 +75,12 @@ impl Report {
                     continue;
                 }
                 let is_old = old.is_some();
+                let trees = [&before, &after].into_iter().zip(&secrets);
+                let is_hidden = trees.into_iter().any(|(tree, secrets)| secrets.hides_at(tree, path));
                 let mut fields = fields(&change.place, &names, document, &shown, what);
                 for (name, found) in [("old", old), ("new", new)] {
                     let Some((text, line)) = found else { continue };
-                    if let Some(text) = text.filter(|_| is_trial && !change.hides_values) {
+                    if let Some(text) = text.filter(|_| is_trial && !change.hides_values && !is_hidden) {
                         fields.push(format!("\"{name}\": {}", json::string(&text)));
                     }
                     fields.push(format!("\"{name}_line\": {line}"));

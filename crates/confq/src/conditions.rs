@@ -4,6 +4,7 @@ use crate::command_line::{Call, HIDDEN_VALUE, shell_word};
 use crate::failure::{Failure, Result};
 use crate::input::STANDARD_INPUT;
 use crate::places::{Named, with_quotes_for};
+use crate::secrets::Secrets;
 use crate::spelling::read_path;
 use clap::{Arg, ArgAction, Command};
 use confq_core::program::PROGRAM;
@@ -555,7 +556,7 @@ impl Condition {
             return Some(OtherValue::Meant(format!("{path}~={wanted}")));
         }
         if self.address.has_open_values() && self.sign == Comparison::Same {
-            let value = similar_value(wanted, &values).filter(|_| !tree.hides_values())?;
+            let value = similar_value(wanted, &values).filter(|_| Secrets::of(tree).is_empty())?;
             return Some(OtherValue::Meant(format!(
                 "{}{value}",
                 self.typed.strip_suffix(wanted)?

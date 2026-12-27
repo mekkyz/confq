@@ -447,6 +447,170 @@ fn a_file_with_passwords_is_quiet_in_yaml_too() {
     assert_eq!(place.read(".env"), "# hunter0 is for the shop\nPORT: 81\n");
 }
 
+const SECRET: &str = "kind: Deployment
+spec: {replicas: 3}
+---
+kind: Secret
+metadata:
+  name: shop
+  annotations: {kubectl.kubernetes.io/last-applied-configuration: '{\"data\":\"hunter1\"}'}
+data: {password: hunter2, zero: 0123, on: yes}
+stringData:
+  token: hunter3 # before: hunter4
+  config: |
+    hunter5
+";
+
+/// A name, a text, and a path to one password with what it gives.
+const FULL_OF_PASSWORDS: [(&str, &str, &str); 9] = [
+    ("k8s/shop.yml", SECRET, "stringData.token"),
+    (
+        "list.yml",
+        "kind: List\nitems:\n- kind: Secret\n  data: {a: hunter2}\n",
+        "items[0].data.a",
+    ),
+    (
+        ".docker/config.json",
+        "{\"auths\": {\"r.io\": {\"auth\": \"hunter2\"}}}\n",
+        "auths.\\\"r.io\\\".auth",
+    ),
+    (
+        "registry.json",
+        "{\"auths\": {\"r.io\": {\"auth\": \"hunter2\"}}}\n",
+        "auths.\\\"r.io\\\".auth",
+    ),
+    (
+        ".kube/config",
+        "kind: Config\nusers:\n- name: a\n  user: {token: hunter2}\n",
+        "users[0].user.token",
+    ),
+    (
+        "cluster.yml",
+        "kind: Config\nusers:\n- name: a\n  user: {token: hunter2}\n",
+        "users[0].user.token",
+    ),
+    (
+        ".cargo/credentials.toml",
+        "[registry]\ntoken = \"hunter2\"\n",
+        "registry.token",
+    ),
+    ("secrets.yaml", "db: {password: hunter2}\n", "db.password"),
+    (
+        "account.json",
+        "{\"id\": 1, \"key\": \"-----BEGIN PRIVATE KEY-----\\nhunter2\\n-----END PRIVATE KEY-----\"}\n",
+        "key",
+    ),
+];
+
+#[test]
+fn what_is_surely_a_password_is_only_there_for_its_own_path() {
+    let place = Workplace::new(&FULL_OF_PASSWORDS.map(|(name, text, _)| (name, text)));
+    place.write("other.yml", "a: 1\n");
+    let mut app = App::start(&place, &["--write"]);
+    let before = place.all();
+    for (file, _, path) in FULL_OF_PASSWORDS {
+        let one = app.call("find", &format!(r#"{{"file":"{file}","path":"{path}"}}"#));
+        assert!(!one.is_error && one.all().contains("hunter"), "{file}: {one:?}");
+        let around = path.rsplit_once('.').map_or("[*]", |(around, _)| around);
+        for (tool, arguments) in [
+            ("find", format!(r#"{{"file":"{file}"}}"#)),
+            ("find", format!(r#"{{"file":"{file}","path":"[*]"}}"#)),
+            ("find", format!(r#"{{"file":"{file}","path":"[**]"}}"#)),
+            ("find", format!(r#"{{"file":"{file}","path":"{around}"}}"#)),
+            ("find", format!(r#"{{"file":"{file}*","path":"{path}"}}"#)),
+            ("find", format!(r#"{{"file":"{file}","path":"{path}s"}}"#)),
+            ("find", format!(r#"{{"file":"{file}","path":"{path}.x"}}"#)),
+            (
+                "find",
+                format!(r#"{{"file":"{file}","path":"{path}","where":["{path}=hunter"]}}"#),
+            ),
+            ("check", format!(r#"{{"file":"{file}"}}"#)),
+            ("compare", format!(r#"{{"old":"{file}","new":"other.yml"}}"#)),
+            ("compare", format!(r#"{{"old":"other.yml","new":"{file}"}}"#)),
+            (
+                "change",
+                format!(
+                    r#"{{"file":"{file}","dry_run":true,"changes":[{{"op":"set","path":"{path}","value":"new"}}]}}"#
+                ),
+            ),
+            (
+                "change",
+                format!(r#"{{"file":"{file}","dry_run":true,"changes":[{{"op":"delete","path":"{path}"}}]}}"#),
+            ),
+            (
+                "change",
+                format!(
+                    r#"{{"file":"{file}","dry_run":true,"changes":[{{"op":"set","path":"{path}.x","value":"new"}}]}}"#
+                ),
+            ),
+            (
+                "change",
+                format!(
+                    r#"{{"file":"{file}","dry_run":true,"changes":[{{"op":"set","path":"{path}","value":["new"]}}]}}"#
+                ),
+            ),
+        ] {
+            let called = app.call(tool, &arguments);
+            let said = called.all().replace("=hunter ", "");
+            assert!(!said.contains("hunter"), "{tool} {arguments}: {called:?}");
+            assert!(!called.texts.is_empty(), "{arguments}");
+        }
+    }
+    assert_eq!(place.all(), before);
+    // the rest of the file is as in any other one
+    let open = app.call("find", r#"{"file":"k8s/shop.yml"}"#);
+    assert!(open.all().contains('3') && open.all().contains("shop"), "{open:?}");
+    let check = app.call("check", r#"{"file":"k8s/shop.yml"}"#);
+    assert!(
+        check.all().contains("data.on") && !check.all().contains("yes"),
+        "{check:?}"
+    );
+    // a terminal shows it as before
+    place
+        .run(&["paths", "secrets.yaml"])
+        .expect(0, "db.password\thunter2\n", &[]);
+    let terminal = place.run(&["diff", "k8s/shop.yml", "other.yml", "--format", "json"]);
+    assert!(terminal.output.contains("Secret shop"), "{}", terminal.output);
+}
+
+#[test]
+fn a_file_that_is_a_password_is_not_read() {
+    let key = "-----BEGIN OPENSSH PRIVATE KEY-----\nhunter2\n-----END OPENSSH PRIVATE KEY-----\n";
+    let files = [
+        ("id_ed25519", key),
+        ("tls/server.pem", key),
+        ("notes.yml", key),
+        (".netrc", "machine h login l password hunter2\n"),
+        (".git-credentials", "https://me:hunter2@github.com\n"),
+    ];
+    let place = Workplace::new(&files);
+    place.write("a.yml", "a: 1\n");
+    let mut names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(".netrc", place.path("link.yml")).unwrap();
+        names.push("link.yml");
+    }
+    let mut app = App::start(&place, &["--write"]);
+    for name in names {
+        for (tool, arguments) in [
+            ("find", format!(r#"{{"file":"{name}"}}"#)),
+            ("find", format!(r#"{{"file":"{name}","path":"a"}}"#)),
+            ("check", format!(r#"{{"file":"{name}"}}"#)),
+            ("compare", format!(r#"{{"old":"a.yml","new":"{name}"}}"#)),
+            ("change", set(name, "a", "2")),
+        ] {
+            app.call(tool, &arguments).fails("confq mcp shows none");
+        }
+    }
+    let all = app.call("find", r#"{"file":"*"}"#);
+    assert!(!all.is_error && !all.all().contains("hunter"), "{all:?}");
+    // the public part is no secret
+    place.write("tls/server.crt.yml", "a: |\n  -----BEGIN CERTIFICATE-----\n  MII\n");
+    let open = app.call("find", r#"{"file":"tls/server.crt.yml"}"#);
+    assert!(open.all().contains("MII"), "{open:?}");
+}
+
 #[test]
 fn nothing_outside_of_the_folder_is_there() {
     let place = Workplace::new(&[
