@@ -141,6 +141,9 @@ dry run, nothing was written
 `delete` takes the comment directly above a name with it. If another name follows on the next line, the comment stays, because it can be the
 heading of all of them. If a name is there twice, `delete .env:12` deletes the one on line 12.
 
+`sort .env ''` puts the names in order, with the comment above each one. It stops if a value uses another name of the file, as in
+`URL=http://$HOST`, runs a command, or has a quote that bash never sees closed.
+
 `lint` finds a name that is there twice, a quote that is never closed or probably [only by the wrong one](#a-missing-quote), the marks of a
 merge conflict, and lines in which no program finds a name. It says nothing about lines that only some programs can read.
 
@@ -248,7 +251,7 @@ it is, `get` returns every value as a text, and `paths` has no values.
 
 ## What does not work
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know `.env`. All other commands say so and change nothing, but
+- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know `.env`. All other commands say so and change nothing, but
   `combine` takes the whole file as a text, and `merge` with three files joins its lines as git does. `confq .env` lists the names and does
   not open the view, because it would show the values.
 - `.ini`, `.npmrc` and similar files are [INI files](ini.md), with a page of their own.

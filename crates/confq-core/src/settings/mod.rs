@@ -8,10 +8,12 @@ mod git;
 mod names;
 mod properties;
 mod quotes;
+mod sort;
 mod tree;
 
 pub(crate) use change::{delete, delete_on_line, rename, rename_on_line, set};
 pub use names::{is_env_example, with_list_names};
+pub(crate) use sort::sort;
 pub use tree::parse_settings;
 pub(crate) use tree::{meaning, show, value};
 

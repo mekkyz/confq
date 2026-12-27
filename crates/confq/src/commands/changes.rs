@@ -188,8 +188,8 @@ impl Request {
         let settings = Settings::of(telling_name(&source.name), &source.text);
         let is_hcl = matches!(Language::of_name(telling_name(&source.name)), Language::Hcl(_));
         let is_for_yaml = |work: &Work| match work {
-            Work::Move { .. } | Work::Sort { .. } => is_hcl || settings.is_some(),
-            Work::Rename { .. } => is_hcl,
+            Work::Move { .. } => is_hcl || settings.is_some(),
+            Work::Sort { .. } | Work::Rename { .. } => is_hcl,
             _ => false,
         };
         if self.steps.iter().any(is_for_yaml) {

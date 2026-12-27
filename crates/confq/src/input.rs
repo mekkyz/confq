@@ -546,7 +546,7 @@ pub(crate) fn refuse_other_languages(name: &str, text: &str) -> Result<()> {
 fn refusal(name: &str, language: Language) -> Failure {
     let only_there = match language {
         Language::Toml => " rename, move, sort, patch,",
-        Language::Settings(_) => " rename,",
+        Language::Settings(_) => " rename, sort,",
         _ => "",
     };
     let language = language.word();

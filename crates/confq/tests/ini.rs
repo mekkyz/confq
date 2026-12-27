@@ -444,7 +444,16 @@ fn what_programs_read_differently_stays_as_it_is() {
             vec!["get", "twice.ini", "s.a"],
             "confq delete twice.ini:2 removes the first one",
         ),
-        (vec!["sort", "app.ini", "server"], "this is an INI file"),
+        (vec!["sort", "app.ini", ""], "all keys of this file are in sections"),
+        (
+            vec!["sort", "app.ini", "server.port"],
+            "is a single value, and only the keys of a section can be sorted",
+        ),
+        (
+            vec!["sort", "app.ini", "server", "--values"],
+            "--by and --values are for lists",
+        ),
+        (vec!["sort", "tox.ini", "tox"], "A and a are one key for some programs"),
     ] {
         let before = place.read(arguments[1]);
         place.run(&arguments).says(2, &[words]);
@@ -696,4 +705,23 @@ fn an_empty_value_in_front_of_a_comment_is_right_or_explained() {
             }
         }
     }
+}
+
+#[test]
+fn sort_puts_the_keys_of_one_section_in_order() {
+    let text = "; app\n[server]\n; heading\nport = 80\n; the host\nhost = x ; h\nalso = 1\n\n[t]\r\nb=1\r\na=2";
+    let place = Workplace::new(&[("a.ini", text), ("setup.cfg", "[o]\nb =\n  1\n  # c\n  2\na = 1\n")]);
+    place.run(&["sort", "a.ini", "server"]).says(
+        0,
+        &["the comment above port stays, because it can be about all keys below it"],
+    );
+    let sorted = text.replace(
+        "port = 80\n; the host\nhost = x ; h\nalso = 1\n",
+        "also = 1\n; the host\nhost = x ; h\nport = 80\n",
+    );
+    assert_eq!(place.read("a.ini"), sorted);
+    place.run(&["sort", "a.ini", "t"]).says(0, &[]);
+    assert!(place.read("a.ini").ends_with("[t]\r\na=2\r\nb=1"));
+    place.run(&["sort", "setup.cfg", "o"]).says(0, &[]);
+    assert_eq!(place.read("setup.cfg"), "[o]\na = 1\nb =\n  1\n  # c\n  2\n");
 }

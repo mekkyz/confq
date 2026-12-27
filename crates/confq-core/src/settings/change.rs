@@ -97,7 +97,7 @@ pub(crate) fn rename_on_line(settings: Settings, text: &str, line: usize, name: 
     rename_entries(&open, &open.path_of_entry(at), &[at], name)
 }
 
-fn change(path: &Path, action: Action) -> Vec<Change> {
+pub(super) fn change(path: &Path, action: Action) -> Vec<Change> {
     vec![Change {
         document: 0,
         path: path.clone(),
@@ -105,7 +105,7 @@ fn change(path: &Path, action: Action) -> Vec<Change> {
     }]
 }
 
-fn done(settings: Settings, text: String, changes: Vec<Change>, notes: Vec<Note>) -> Result<Done> {
+pub(super) fn done(settings: Settings, text: String, changes: Vec<Change>, notes: Vec<Note>) -> Result<Done> {
     let tree = parse_settings(&text, settings).valid()?;
     let nodes = tree.first_root().map_or(0, |root| tree.below(root).count());
     let checked = Checked {
@@ -134,7 +134,7 @@ fn name_of(path: &Path) -> String {
 }
 
 impl<'text> Open<'text> {
-    fn new(settings: Settings, text: &'text str) -> Result<Open<'text>> {
+    pub(super) fn new(settings: Settings, text: &'text str) -> Result<Open<'text>> {
         Ok(Open {
             settings,
             text,
@@ -144,7 +144,7 @@ impl<'text> Open<'text> {
     }
 
     /// The path with the names as they are in the file.
-    fn exact(&self, path: &Path) -> Result<Path> {
+    pub(super) fn exact(&self, path: &Path) -> Result<Path> {
         let steps: Vec<&Step> = path.steps().iter().collect();
         let path = self.tree.path_in_settings(&steps).unwrap_or_else(|| path.clone());
         let is_key = |step: &&Step| step.as_key().is_some();
@@ -177,6 +177,15 @@ impl<'text> Open<'text> {
             ),
         };
         Err(Problem::new("wrong-path", message, hint))
+    }
+
+    /// What a path leads to, for a message.
+    pub(super) fn find(&self, path: &Path) -> Result<&'static str> {
+        let found = self.tree.find(0, path)?;
+        Ok(match self.tree.node(found.value).kind {
+            Kind::List => "a list",
+            _ => "a single value",
+        })
     }
 
     fn target(&self, path: &Path) -> Result<Target> {
@@ -702,7 +711,7 @@ impl<'text> Open<'text> {
     }
 
     /// Stops if some programs find the end of an entry at another place.
-    fn check_end(&self, at: usize, has_lines: bool) -> Result<()> {
+    pub(super) fn check_end(&self, at: usize, has_lines: bool) -> Result<()> {
         let entries = &self.reading.entries;
         let is_env = self.settings.is_env();
         let ends_open = |entry: &Entry| match entry.value {
@@ -906,7 +915,7 @@ fn no_form(name: &str) -> Problem {
     Problem::new("no-form", message, "")
 }
 
-fn other_data() -> Problem {
+pub(super) fn other_data() -> Problem {
     let message = "something outside of the change would be different";
     Problem::new("other-data", message, mistake())
 }
@@ -956,7 +965,7 @@ fn end_with_comments(settings: Settings, text: &str, end: usize) -> usize {
 }
 
 /// The start of the comments directly above a line. The ones at the start of the file belong to the file.
-fn comments_above(settings: Settings, text: &str, start: usize) -> Option<usize> {
+pub(super) fn comments_above(settings: Settings, text: &str, start: usize) -> Option<usize> {
     let mut first = start;
     while first > text_start(text) {
         let above = slice(text, 0, first);

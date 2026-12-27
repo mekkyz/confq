@@ -168,8 +168,11 @@ fn what_java_cannot_read_and_what_confq_cannot_do_is_said() {
     place
         .run(&["get", "broken.properties", "a"])
         .says(2, &["line 1", "a \\u has no four digits behind it"]);
+    place.write("b.properties", "b.x=1\na=1 \\\n  2\na=3\n");
+    place.run(&["sort", "b.properties", ""]).says(0, &[]);
+    assert_eq!(place.read("b.properties"), "a=1 \\\n  2\na=3\nb.x=1\n");
     place
-        .run(&["sort", "shop.properties", ""])
+        .run(&["move", "shop.properties", "path", "x"])
         .says(2, &["this is a .properties file"]);
     place
         .run(&["set", "shop.properties", "server.port[+]", "1"])

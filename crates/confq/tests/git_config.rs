@@ -239,7 +239,7 @@ fn what_git_cannot_read_is_refused() {
             vec!["rename", ".gitconfig", "user", "core"],
             "core is there already, on line 4",
         ),
-        (vec!["sort", ".gitconfig", "user"], "this is a config file of git"),
+        (vec!["move", ".gitconfig", "user", "a"], "this is a config file of git"),
     ] {
         place.run(&arguments).says(2, &[words]);
         assert_eq!(place.read(".gitconfig"), CONFIG, "{arguments:?}");
@@ -285,4 +285,32 @@ fn a_note_about_a_renamed_remote_looks_only_at_keys_that_name_one() {
         &["line 4: remote.up is new now, but this value still has the old name"],
     );
     assert!(!run.messages.contains("lines"), "{}", run.messages);
+}
+
+#[test]
+fn a_sorted_section_is_the_same_for_git() {
+    let text = "[user]\n\tname = x ; b\n\temail = y\n# c\n\tAge = 1\n[Core]\n\tb\n\ta = 1 \\\n  2\n[Remote \"o\"]\n\turl = z\n\tfetch = b\n\tfetch = a\n[user]\n\tb = 2\n\ta = 1\n";
+    let place = Workplace::new(&[(".gitconfig", text)]);
+    let before = as_git(&place, ".gitconfig");
+    let run = place.run(&["sort", ".gitconfig", "user", "core", "remote.o"]);
+    run.says(0, &[]);
+    let after = as_git(&place, ".gitconfig");
+    let expected = [
+        "user.age\n1",
+        "user.email\ny",
+        "user.name\nx",
+        "core.a\n1   2",
+        "core.b",
+        "remote.o.fetch\nb",
+        "remote.o.fetch\na",
+        "remote.o.url\nz",
+        "user.a\n1",
+        "user.b\n2",
+    ];
+    assert_eq!(after, expected);
+    let in_order = |mut list: Vec<String>| {
+        list.sort_unstable();
+        list
+    };
+    assert_eq!(in_order(after), in_order(before));
 }

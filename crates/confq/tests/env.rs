@@ -257,7 +257,6 @@ fn log_shows_no_value_from_the_time_when_the_file_was_yaml() {
 fn other_commands_say_that_they_cannot() {
     let place = place();
     for arguments in [
-        vec!["sort", ".env", ""],
         vec!["move", ".env", "PORT", "OTHER"],
         vec!["edit", ".env", "PORT"],
         vec!["set", ".env", "PORT", "1", "--yaml"],
@@ -355,7 +354,8 @@ fn no_value_is_shown_unless_get_asks_for_it() {
         "log twice.env",
         "validate .env",
         "check .env",
-        "sort .env",
+        "sort .env ''",
+        "sort .env '' --dry-run",
         "edit .env SECRET",
         "patch .env a.yml",
         "combine .env",
@@ -843,4 +843,29 @@ fn a_note_names_a_line_whose_quote_is_open_for_bash() {
         let ran = place.run(arguments);
         assert!(ran.code == 0 && !ran.messages.contains("bash"), "{}", ran.messages);
     }
+}
+
+#[test]
+fn sort_keeps_what_the_order_means() {
+    let text = "# top\nexport B=1 # b\n# about a\nA=\"x\ny\"\nC=1\nC=0\n\nZ=1\nY=2";
+    let place = Workplace::new(&[(".env", text)]);
+    place.run(&["sort", ".env", ""]).says(0, &[]);
+    let sorted = "# top\n# about a\nA=\"x\ny\"\nexport B=1 # b\nC=1\nC=0\n\nY=2\nZ=1";
+    assert_eq!(place.read(".env"), sorted);
+    for (text, words) in [
+        ("B=1\nA=$B\n", "the value of A uses B, which has to stand above it"),
+        ("B=1\nA=\"x${B:-1}\"\n", "the value of A uses B"),
+        ("B=1\nA=$(cat x)\n", "a command in this value"),
+        ("C=1\nB=it's\nA=it's\n", "a quote is open here for bash"),
+        ("C=1\nA=it's\n", "a quote is open here for bash"),
+        ("C=\"x\nB=1\nA=\"y\"\n", "it is not clear where a quote is closed"),
+        ("B=1\\\nA=2\n", "programs do not agree where it ends"),
+    ] {
+        place.write(".env", text);
+        place.run(&["sort", ".env", ""]).expect(2, "", &[words]);
+        assert_eq!(place.read(".env"), text);
+    }
+    place.write(".env", "B=1\nA='$B'\nAB=$BC\n\nAA=1\n");
+    place.run(&["sort", ".env", ""]).says(0, &["a blank line is a border"]);
+    assert_eq!(place.read(".env"), "A='$B'\nAB=$BC\nB=1\n\nAA=1\n");
 }

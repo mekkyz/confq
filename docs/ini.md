@@ -57,6 +57,9 @@ $ confq delete app.ini logging.file
 changed app.ini (1 line removed, 7 stay exactly as they are)
 ```
 
+`sort app.ini server` puts the keys of a section in order. The lines between two blank lines are sorted on their own, and a comment above a key
+goes with it, but not the one above the first key.
+
 `lint` finds a key that is there twice in one section, `diff` compares the values and not the lines, and [`log`](log.md) shows who changed
 a value.
 
@@ -251,7 +254,7 @@ error: app.ini: programs do not agree how the new value of server.port is writte
 
 ## What does not work
 
-- Only `get`, `paths`, `set`, `delete`, `rename`, `lint`, `diff` and `log` know INI. All other commands say so and change nothing, but
+- Only `get`, `paths`, `set`, `delete`, `rename`, `sort`, `lint`, `diff` and `log` know INI. All other commands say so and change nothing, but
   `combine` takes the whole file as a text, and `merge` with three files joins its lines as git does.
 - `diff` and `log` compare a name that is there twice line by line. If a key and a section have the same name, `log` calls
   the key `home (key number 1)`.

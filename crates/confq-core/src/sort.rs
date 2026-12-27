@@ -10,6 +10,7 @@ use crate::parser::template::find_actions;
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
 use crate::reader::{Meaning, read};
+use crate::settings;
 use crate::template;
 use crate::text::{Place, Span, excerpt, listed};
 use crate::toml;
@@ -41,6 +42,11 @@ impl Editor<'_> {
             if self.is_toml() {
                 let places: Vec<_> = places.into_iter().cloned().collect();
                 self.step_in_lines(&places, |text, _, path| toml::sort(text, path, options))?;
+                continue;
+            }
+            if let Some(settings) = self.settings() {
+                let places: Vec<_> = places.into_iter().cloned().collect();
+                self.step_in_lines(&places, |text, _, path| settings::sort(settings, text, path, options))?;
                 continue;
             }
             self.step_in_documents(|text| sort(text, &places, options))?;
