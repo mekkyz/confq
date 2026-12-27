@@ -2,6 +2,7 @@
 
 use super::same_form::cannot_be_block;
 use super::{ReadAs, read_again};
+use crate::assign::{Beside, GivenAs, NewText, is_unclear, quotes_beside, text_of};
 use crate::change::apply;
 use crate::entries::Places;
 use crate::expected::Expected;
@@ -67,14 +68,13 @@ pub(super) fn quoted_braces(value: &str) -> Option<Quoted> {
     })
 }
 
-/// `old` is `None` for a new entry, and `around` gets the value.
 pub(super) fn new_value(
     places: &Places,
-    old: Option<NodeId>,
-    around: Option<NodeId>,
+    beside: Beside,
     given: &Given,
     read_as: ReadAs,
 ) -> Result<(String, Vec<Note>)> {
+    let Beside { old, around, .. } = beside;
     let text = given.text;
     let braces = Braces::of(places, around);
     let replaces_text = read_as == ReadAs::LikeBefore && old.is_some_and(|old| stays_text(places, old, text));
@@ -82,7 +82,7 @@ pub(super) fn new_value(
         if text.trim().is_empty() && read_as == ReadAs::LikeBefore {
             return Err(empty_value());
         }
-        return text_value(places, old, text, read_as, braces);
+        return text_value(places, beside, text, read_as, braces);
     }
     let quoted = given.quoted.as_ref().filter(|_| read_as == ReadAs::LikeBefore);
     let text = quoted.map_or(text, |quoted| &quoted.text);
@@ -90,7 +90,7 @@ pub(super) fn new_value(
     let value = adapted_breaks(text, places.newline);
     let tree = parse(&value);
     if read_as == ReadAs::LikeBefore && is_text_over_lines(&tree) {
-        let (value, _) = text_value(places, old, text, ReadAs::Text, braces)?;
+        let (value, _) = text_value(places, beside, text, ReadAs::Text, braces)?;
         let anchor = old.map(|old| places.node(old)).filter(|old| old.is_collection());
         let value = match anchor.and_then(|old| old.anchor) {
             Some(anchor) => format!("{} {value}", places.tree.raw(anchor)),
@@ -150,19 +150,54 @@ pub(super) fn new_value(
             note.advise(Advice::LeaveQuotesOut)
         }
     });
+    let given = GivenAs::of(read_as);
+    let written = text_of(places, beside, (&tree, root), given).filter(|_| tree.comments().next().is_none());
+    // behind `---` it would be the start of a document
+    let written = written.filter(|_| !is_mark(tree.raw(tree.node(root).span)));
+    let written = written.filter(|_| !old.is_some_and(|old| is_filled_alike(places, old, &tree, root)));
+    let is_quoted = matches!(written, Some(NewText::Text(_)))
+        || matches!(&written, Some(NewText::Written(new)) if new.starts_with(['"', '\'']) && *new != value);
+    let unclear = tree.node(root).is_plain().then(|| unclear_note(&tree, root)).flatten();
     let mut notes: Vec<_> = quotes
         .or(mark)
         .or(number)
-        .or_else(|| misread_note(&tree, root))
+        .or(unclear.filter(|_| is_quoted))
+        .or_else(|| misread_note(&tree, root).filter(|_| !is_quoted))
         .or(about_lines)
         .into_iter()
         .collect();
-    let Some(old) = old else { return Ok((value, notes)) };
+    let value = match written {
+        Some(NewText::Text(text)) => return Ok((text_value(places, beside, &text, ReadAs::Text, braces)?.0, notes)),
+        Some(NewText::Written(written)) => written,
+        None => value.clone(),
+    };
+    let tree = parse_value(&value, places.tree.syntax);
+    let Some((old, root)) = old.zip(tree.first_root()) else {
+        return Ok((value, notes));
+    };
     if notes.is_empty() {
         notes.extend(type_note(places.tree, old, &tree, root));
     }
     let kept = with_old_style(places, old, &Places::new(&tree), root);
     Ok((kept, notes))
+}
+
+/// True if both are a map or both a list with something in it. Then only the differences are written.
+fn is_filled_alike(places: &Places, old: NodeId, new: &Tree, root: NodeId) -> bool {
+    let (node, other) = (places.node(old), new.node(root));
+    node.kind == other.kind && node.first.is_some() && other.first.is_some()
+}
+
+/// For a word that gets quotes, because it says something else to programs with YAML 1.1.
+fn unclear_note(tree: &Tree, id: NodeId) -> Option<Note> {
+    let reading = tree.reading(id);
+    let message = format!(
+        "{} gets quotes, because programs with YAML 1.1 read it as {} without them",
+        shortened(&tree.value(id)),
+        meaning_in_words(&reading)
+    );
+    let is_unclear = is_unclear(reading.yaml11, reading.yaml12);
+    is_unclear.then(|| Note::new(message).advise(Advice::LeaveQuotesOut))
 }
 
 /// True for a value over several lines that YAML would join with blanks to one text, or read as comments alone.
@@ -193,7 +228,7 @@ pub(super) fn is_given_as_text(places: &Places, old: NodeId, text: &str, read_as
     match read_as {
         ReadAs::Text => true,
         ReadAs::LikeBefore => stays_text(places, old, text) && !is_quoted_alone(text),
-        ReadAs::Yaml => false,
+        ReadAs::Yaml | ReadAs::Data | ReadAs::OrderedData => false,
     }
 }
 
@@ -245,7 +280,7 @@ pub(crate) fn adapted_breaks(text: &str, newline: &str) -> String {
 }
 
 /// Also true for a custom tag such as `!Sub`. Not for `yes`, which some programs read as a switch.
-pub(super) fn is_text(places: &Places, id: NodeId) -> bool {
+pub(crate) fn is_text(places: &Places, id: NodeId) -> bool {
     let tree = places.tree;
     let id = tree.resolve(id).unwrap_or(id);
     let reading = tree.reading(id);
@@ -270,11 +305,12 @@ fn has_tag(text: &str) -> bool {
 
 fn text_value(
     places: &Places,
-    old: Option<NodeId>,
+    beside: Beside,
     text: &str,
     read_as: ReadAs,
     braces: Braces,
 ) -> Result<(String, Vec<Note>)> {
+    let old = beside.old;
     if read_as == ReadAs::LikeBefore && is_quoted_alone(text) {
         let word = Some(text.trim()).filter(|word| count_breaks(word) == 0);
         let note = word.map(|word| {
@@ -291,7 +327,7 @@ fn text_value(
         let text = in_form.unwrap_or_else(|| adapted_breaks(text, places.newline));
         return Ok((with_properties(places, old, &text), note.into_iter().collect()));
     }
-    for candidate in text_styles(places, old, text, braces) {
+    for candidate in text_styles(places, beside, text, braces) {
         let value = with_properties(places, old, &adapted_breaks(&candidate, places.newline));
         if !holds_text(&value, text) {
             continue;
@@ -326,7 +362,8 @@ fn comment_in(text: &str) -> Option<&str> {
 }
 
 /// The style of the old value comes first.
-fn text_styles(places: &Places, old: Option<NodeId>, text: &str, braces: Braces) -> Vec<String> {
+fn text_styles(places: &Places, beside: Beside, text: &str, braces: Braces) -> Vec<String> {
+    let old = beside.old;
     let style = old.map(|old| places.node(old).style);
     let is_in_brackets = old.is_some_and(|old| places.is_in_brackets(old));
     let spot = if is_in_brackets { Spot::Brackets } else { Spot::Value };
@@ -338,6 +375,9 @@ fn text_styles(places: &Places, old: Option<NodeId>, text: &str, braces: Braces)
     }
     if matches!(braces, Braces::Kyaml(_)) && !has_own_tag || text.contains(is_unsafe) {
         return vec![double_quoted(text)];
+    }
+    if is_one_line && !old.is_some_and(|old| is_text(places, old)) {
+        styles.extend(quotes_beside(places, beside, text));
     }
     match style {
         Some(Style::Double) => {}

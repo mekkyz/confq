@@ -222,8 +222,8 @@ fn values_are_changed_and_nothing_else() {
         (
             "a:\n  b: &x 1\nc: *x\n",
             "a",
-            "{b: &x 2}",
-            "the alias *x would get another value",
+            "{b: &y 2}",
+            "line 3 uses the anchor &x, keep it in the new value",
         ),
         (
             "a: 1\nb: &x 2\nc:\n  d: 3\ne: *x\n",
@@ -345,7 +345,8 @@ fn a_new_text_in_kyaml_gets_double_quotes() {
             "{a: \"x\", c: {b: 1, d: [\"e\", no]},}\n",
         ),
         // a word that is no text for every program stays as it was typed, and the next call sees the same form
-        ("{a: \"x\",}\n", "c", "no", LikeBefore, "{a: \"x\", c: no,}\n"),
+        ("{a: \"x\",}\n", "c", "no", LikeBefore, "{a: \"x\", c: \"no\",}\n"),
+        ("{a: \"x\",}\n", "c", "no", Yaml, "{a: \"x\", c: no,}\n"),
         (
             "{a: \"x\", c: no,}\n",
             "d",
@@ -498,16 +499,16 @@ fn a_new_map_in_kyaml_has_one_entry_per_line() {
 #[test]
 fn only_kyaml_gets_double_quotes() {
     for (text, path, expected) in [
-        ("command: [\"a\"]\n", "command[+]", "command: [\"a\", z]\n"),
-        ("{a: \"x\"}\n", "c", "{a: \"x\", c: z}\n"),
+        ("command: [\"a\"]\n", "command[+]", "command: [\"a\", \"z\"]\n"),
+        ("{a: \"x\"}\n", "c", "{a: \"x\", c: \"z\"}\n"),
         ("{a: \"x\", b: word,}\n", "c", "{a: \"x\", b: word, c: z,}\n"),
         ("{a: \"x\", b: 'y',}\n", "c", "{a: \"x\", b: 'y', c: z,}\n"),
         ("{a: 1,}\n", "c", "{a: 1, c: z,}\n"),
-        ("[\"x\", \"y\"] # c\n", "[+]", "[\"x\", \"y\", z] # c\n"),
+        ("[\"x\", \"y\"] # c\n", "[+]", "[\"x\", \"y\", \"z\"] # c\n"),
         ("{\"a\": \"b\"}\n", "c", "{\"a\": \"b\", \"c\": \"z\"}\n"),
-        ("# c\n{\"a\": \"b\"}\n", "c", "# c\n{\"a\": \"b\", c: z}\n"),
-        ("---\n{\"a\": \"b\"}\n", "c", "---\n{\"a\": \"b\", c: z}\n"),
-        ("{\"a\": \"b\"}\n---\n1\n", "c", "{\"a\": \"b\", c: z}\n---\n1\n"),
+        ("# c\n{\"a\": \"b\"}\n", "c", "# c\n{\"a\": \"b\", c: \"z\"}\n"),
+        ("---\n{\"a\": \"b\"}\n", "c", "---\n{\"a\": \"b\", c: \"z\"}\n"),
+        ("{\"a\": \"b\"}\n---\n1\n", "c", "{\"a\": \"b\", c: \"z\"}\n---\n1\n"),
     ] {
         assert_eq!(set(text, path, "z", ReadAs::LikeBefore), expected, "{text:?}");
     }
@@ -1981,7 +1982,7 @@ fn comments_behind_an_anchor_stay() {
             "a: # why\n  # five\n  &x |\n  c\n",
         ),
         ("a: &x # why\n  b: 5\n", "6", "a: &x 6 # why\n"),
-        ("a: &x # why\n  b: 5 # five\n", "6", "a: # why\n  &x 6 # five\n"),
+        ("a: &x # why\n  b: 5 # five\n", "6", "a: &x 6 # why\n"),
         ("- &x # why\n  5\n- 1\n", "c: 6", "- &x # why\n  c: 6\n- 1\n"),
     ] {
         let path = if text.starts_with('-') { "[0]" } else { "a" };
@@ -2015,7 +2016,7 @@ fn a_new_comment_replaces_the_one_on_the_same_line() {
         ("5 # old\n", "", "6 # new", "6 # new\n"),
         // nothing to replace
         ("a: # todo\nb: 1\n", "a", "5 # c", "a: # todo\n  5 # c\nb: 1\n"),
-        ("a:\n  b: 1 # one\n", "a", "5 # c", "a: # one\n  5 # c\n"),
+        ("a:\n  b: 1 # one\n", "a", "5 # c", "a: 5 # c\n"),
         ("a: 1 # one\n", "a", "# two\n5 # c", "a: # one\n  # two\n  5 # c\n"),
     ] {
         assert_eq!(
@@ -2054,11 +2055,7 @@ fn comments_that_a_new_value_brings_again_stand_there_once() {
         ("a: [1,\n        2]\n", "[1,\n2]", "a: [1,\n        2]\n"),
         // these comments say something else or belong to b
         ("a: 1 # x\nb: 1\n", "- 1 # y", "a: # x\n  - 1 # y\nb: 1\n"),
-        (
-            "a:\n  - 1 # x\nb: 1\n",
-            "# u\n- 1 # y",
-            "a: # x\n  # u\n  - 1 # y\nb: 1\n",
-        ),
+        ("a:\n  - 1 # x\nb: 1\n", "# u\n- 1 # y", "a:\n  # u\n  - 1 # y\nb: 1\n"),
         ("a: 1\n# v\nb: 1\n", "1\n# v", "a: 1\n  # v\n# v\nb: 1\n"),
         ("a: # u\n  - 1\n", "# u\n- 1", "a: # u\n  # u\n  - 1\n"),
     ] {

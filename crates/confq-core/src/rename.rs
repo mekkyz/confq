@@ -124,8 +124,8 @@ pub(crate) fn rename(places: &Places, keys: Vec<Key>, name: &str) -> InDocument<
     // the same nodes as before, because only keys have other characters
     let after = read_again(&text, tree.syntax);
     refuse_equal_keys(tree, &after, &keys, name)?;
-    let maps: Vec<NodeId> = keys.iter().map(|key| key.map).collect();
-    let mut notes = notes_at_aliases(places, &maps, None, "gets the new key too");
+    let maps: Vec<_> = keys.iter().map(|key| (key.map, None)).collect();
+    let mut notes = notes_at_aliases(places, &maps, "gets the new key too");
     notes.extend(merge_notes((tree, &after), &keys, name));
     notes.extend(note_elsewhere((tree, &after), &keys));
     let change = |key: Key| Change {

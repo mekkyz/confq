@@ -3,6 +3,7 @@
 mod hidden;
 mod kept_aliases;
 mod new_entry;
+mod new_item;
 mod new_value;
 mod same_comments;
 mod same_form;
@@ -14,16 +15,18 @@ pub(crate) mod unsaid;
 mod words;
 
 pub(crate) use new_entry::{
-    NewEntry, comma_after, common_break, entry_text, flow_pieces, has_blank_lines, insert, json_text,
-    pieces_in_brackets,
+    NewEntry, comma_after, common_break, entry_edits, entry_text, expect_entries, has_blank_lines, in_form_of_file,
+    insert, json_text, pieces_in_brackets, trees_of,
 };
+pub(crate) use new_item::{above_comments_in_brackets, expect_items, insert_before, item_edits, place_before};
 pub use new_value::is_text_with_lines;
-pub(crate) use new_value::{adapted_breaks, as_json, check_value, in_file_form, other_number_note};
+pub(crate) use new_value::{adapted_breaks, as_json, check_value, in_file_form, is_text, other_number_note};
 pub use slot::Slot;
 pub(crate) use slot::{Written, names_in};
 pub(crate) use together::{Moves, TruePath};
 
 use crate::anchors::Unreadable;
+use crate::assign::{self, Beside, GivenAs, NewText, assign, text_of};
 use crate::change::{Action, Change, Changed, Edit};
 use crate::delete;
 use crate::edit_text;
@@ -65,6 +68,18 @@ pub enum ReadAs {
     Text,
     /// As YAML, such as `8080`, `"8080"` or `[a, b]`.
     Yaml,
+    /// As data in JSON or YAML. Only the values count, and the form comes from the file: where it has `1.10`, a new `1.1` changes
+    /// nothing, and a new text gets the quotes of its neighbours. The order of the keys in a map does not matter.
+    Data,
+    /// The same, and the keys of a map get the order of the new data. Each one takes its lines and its comments along.
+    OrderedData,
+}
+
+impl ReadAs {
+    /// True if only the values count and not how they are written.
+    pub fn is_data(self) -> bool {
+        matches!(self, ReadAs::Data | ReadAs::OrderedData)
+    }
 }
 
 /// Options for [`Editor::set`].
@@ -149,7 +164,7 @@ impl<'t> Editor<'t> {
     }
 
     /// The tree of [`Editor::text`].
-    fn tree(&self) -> Cow<'_, Tree<'_>> {
+    pub(crate) fn tree(&self) -> Cow<'_, Tree<'_>> {
         read_if_new(&self.text, self.original)
     }
 
@@ -227,12 +242,20 @@ impl<'t> Editor<'t> {
         self.original.is_toml()
     }
 
+    pub(crate) fn is_hcl(&self) -> bool {
+        self.original.is_hcl()
+    }
+
+    pub(crate) fn original(&self) -> &'t Tree<'t> {
+        self.original
+    }
+
     pub(crate) fn settings(&self) -> Option<Settings> {
         self.original.settings()
     }
 
     /// For all changes that only know YAML and JSON.
-    pub(super) fn refuse_other_languages(&self) -> Result<()> {
+    pub(crate) fn refuse_other_languages(&self) -> Result<()> {
         let language = match (self.original.dialect(), self.settings()) {
             (Some(dialect), _) => dialect.name(),
             (None, Some(settings)) => settings.language(),
@@ -256,6 +279,19 @@ impl<'t> Editor<'t> {
         self.notes.extend(done.notes);
         self.sets = None;
         Ok(self)
+    }
+
+    /// Takes over a text that is already proven. The edits are in the order of the text.
+    pub(crate) fn take_over(&mut self, edits: &[Edit], mut done: Done) {
+        for note in &mut done.notes {
+            note.place = note.place.map(|place| self.moves.true_place(place));
+        }
+        self.moves.add(&self.text, edits);
+        self.text = done.text;
+        self.checked += done.checked;
+        self.changes.extend(done.changes);
+        self.notes.extend(done.notes);
+        self.sets = None;
     }
 
     pub(crate) fn quoted_keys(&self) -> QuotedKeys {
@@ -524,7 +560,12 @@ pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(St
             return done;
         }
     }
-    for (put, same) in [with_same(true), with_same(false)].into_iter().flatten() {
+    let last = comment_of_last_child(places, old);
+    for (mut put, mut same) in [with_same(true), with_same(false)].into_iter().flatten() {
+        if let Some(last) = last.filter(|last| put.end < last.end as usize) {
+            put.end = last.end as usize;
+            same.push(last);
+        }
         let rest = slice(
             places.text,
             line_end(places.text, places.end_without_break(old)),
@@ -538,9 +579,92 @@ pub(crate) fn put_value(places: &Places, old: NodeId, value: &str) -> Result<(St
             return Ok((text, checked));
         }
     }
+    if let Some(last) = last {
+        let put = Put {
+            end: last.end as usize,
+            ..Put::new(places, old)
+        };
+        let done = first_proven(places, &expected(&[last]), |way| put_edits(&put, value, way));
+        if done.is_ok() {
+            return done;
+        }
+    }
     first_proven(places, &expected(&[]), |way| {
         put_edits(&Put::new(places, old), value, way)
     })
+}
+
+/// The comment beside the last entry of a block that is not on one line with its key or its dash. It is about this entry and not
+/// about the whole block.
+fn comment_of_last_child(places: &Places, old: NodeId) -> Option<Span> {
+    let last = places.last_leaf(old);
+    let end = places.end(old);
+    let mark = places.entry_of(old).and_then(|entry| entry.mark);
+    let start = mark.unwrap_or(places.start(old));
+    let has_lines = places.is_block_collection(old) && slice(places.text, start, end).trim_end().contains(['\n', '\r']);
+    if !has_lines || places.is_block_text(last) {
+        return None;
+    }
+    let beside = places.comments_between(end, line_end(places.text, end)).first()?;
+    Some(beside.span)
+}
+
+/// A new value in place of an old one, as it is written.
+pub(crate) struct Replacement {
+    pub(crate) old: NodeId,
+    pub(crate) value: String,
+    /// Keeps the lines of a text that only changes a little.
+    same_form: Option<Edit>,
+}
+
+impl Replacement {
+    pub(crate) fn new(places: &Places, old: NodeId, text: &NewText) -> Result<Replacement> {
+        let (value, same_form) = match text {
+            NewText::Text(text) => {
+                let given = text.as_str().into();
+                let (value, _) = new_value(places, Beside::of(places, old), &given, ReadAs::Text)?;
+                (value, in_same_form(places, old, text))
+            }
+            NewText::Written(text) => {
+                let tree = parse_value(text, places.tree.syntax);
+                let root = tree.first_root().ok_or_else(new_value::empty_value)?;
+                (new_value::with_old_style(places, old, &Places::new(&tree), root), None)
+            }
+        };
+        Ok(Replacement { old, value, same_form })
+    }
+
+    /// With this text, whatever the old value looks like.
+    pub(crate) fn as_written(old: NodeId, value: String) -> Replacement {
+        Replacement {
+            old,
+            value,
+            same_form: None,
+        }
+    }
+
+    /// The edits without a proof, and the comments that go with the old value.
+    pub(crate) fn edits(&self, places: &Places) -> Result<(Vec<Edit>, Vec<Span>)> {
+        if let Some(edit) = &self.same_form {
+            return Ok((vec![edit.clone()], Vec::new()));
+        }
+        let mut put = Put::new(places, self.old);
+        let inside = places.comments_between(places.start(self.old), places.end(self.old));
+        let header = places.header_comments(self.old).len();
+        let mut gone: Vec<Span> = inside.iter().skip(header).map(|comment| comment.span).collect();
+        if let Some(last) = comment_of_last_child(places, self.old) {
+            put.end = last.end as usize;
+            gone.push(last);
+        }
+        let edits = first_possible(|way| put_edits(&put, &self.value, way))?;
+        Ok((edits, gone))
+    }
+
+    pub(crate) fn prove(&self, places: &Places) -> Result<(String, Checked)> {
+        let with_same_form = self.same_form.clone();
+        let done = with_same_form.and_then(|edit| prove_change(places, self.old, &self.value, edit).ok());
+        done.map_or_else(|| put_value(places, self.old, &self.value), Ok)
+    }
 }
 
 fn prove_change(places: &Places, old: NodeId, value: &str, change: Edit) -> Result<(String, Checked)> {
@@ -616,7 +740,13 @@ fn add_in_gap(
             ..gap.problem
         });
     }
-    let (mut content, mut notes) = new_value(places, old, gap.collection, value, options.read_as)?;
+    let beside = Beside {
+        around: gap.collection,
+        old,
+        is_deeper: missing.len() > 1,
+        is_target: true,
+    };
+    let (mut content, mut notes) = new_value(places, beside, value, options.read_as)?;
     if missing.iter().any(|step| step.as_key() == Some("<<")) {
         notes.push(unsaid::quoted_merge_key(places, gap.collection));
     }
@@ -628,7 +758,11 @@ fn add_in_gap(
     };
     let key = step_key(step, gap.collection.map(|id| places.node(id).kind))?;
     let new_key = key.clone();
-    let entry = NewEntry { key, value: content };
+    let entry = NewEntry {
+        key,
+        value: content,
+        is_ready: missing.len() == 1,
+    };
     let written_value = entry.value.clone();
     let number = gap.collection.map_or(0, |id| places.tree.children(id).count());
     let (text, checked) = match gap.collection {
@@ -770,17 +904,33 @@ fn set_existing(
     let old = found.value;
     let is_text = is_given_as_text(places, old, value.text, read_as);
     let same_form = is_text.then(|| in_same_form(places, old, value.text)).flatten();
-    let (value, notes) = new_value(places, Some(old), places.tree.parent(old), value, read_as)?;
+    let (value, notes) = new_value(places, Beside::target(places, old), value, read_as)?;
     template::check_new_value(places, old, path, &value)?;
-    let (text, checked) = same_form
-        .and_then(|change| prove_change(places, old, &value, change).ok())
-        .map_or_else(|| put_value(places, old, &value), Ok)
-        .map_err(|problem| explain_anchor(places, old, problem).during(format!("{} cannot be set", path.name())))?;
     let place = places.tree.place_of(old);
-    let mut all_notes = alias_notes(places, old, None);
+    let is_open = |id: NodeId| places.node(id).kind == Kind::Alias && places.tree.anchors().target(id).is_none();
+    if !places.true_path.is_document() && places.node(old).is_collection() && places.tree.below(old).any(is_open) {
+        // the whole text knows what the alias brings, and this piece does not
+        return Err(no_way());
+    }
+    let differences = differences(places, old, &value, GivenAs::of(read_as));
+    let (text, checked, mut all_notes) = match differences.filter(|_| !is_text) {
+        Some(done) => (done.text, done.checked, done.notes),
+        None => {
+            let in_form = (!is_text).then(|| in_old_form(places, old, &value, GivenAs::of(read_as)));
+            let value = in_form.flatten().unwrap_or_else(|| value.clone());
+            let (text, checked) = same_form
+                .and_then(|change| prove_change(places, old, &value, change).ok())
+                .map_or_else(|| put_value(places, old, &value), Ok)
+                .map_err(|problem| {
+                    explain_anchor(places, old, problem).during(format!("{} cannot be set", path.name()))
+                })?;
+            (text, checked, alias_notes(places, old, None))
+        }
+    };
     all_notes.extend(notes.into_iter().map(|note| note.at(place)));
     all_notes.extend(unsaid::replaced_note(places, old, &value, read_as).map(|note| note.at(place)));
     all_notes.extend(delete::note_replaced(places, old, &text));
+    all_notes.extend(unsaid::lost_merge_note(places, old, &text));
     all_notes.extend(old_version_note(places, old, &value, &text).map(|note| note.at(place)));
     let changes = vec![Change {
         document,
@@ -793,6 +943,24 @@ fn set_existing(
         changes,
         notes: all_notes,
     })
+}
+
+/// Writes only what is different in a map or a list. `None` if all of it has to be replaced.
+pub(crate) fn differences(places: &Places, old: NodeId, value: &str, given: GivenAs) -> Option<assign::Assigned> {
+    let tree = parse_value(value, places.tree.syntax);
+    let is_right = tree.problems().is_empty() && tree.documents().len() == 1 && places.tree.problems().is_empty();
+    let root = tree.first_root().filter(|_| is_right)?;
+    assign(places, old, (&tree, root), given).ok()
+}
+
+/// A new map in place of a whole map, or a list in place of a list, has lines like the old one.
+fn in_old_form(places: &Places, old: NodeId, value: &str, given: GivenAs) -> Option<String> {
+    let tree = parse_value(value, places.tree.syntax);
+    let root = tree.first_root().filter(|_| tree.comments().next().is_none())?;
+    let is_alike = tree.node(root).is_collection() && tree.node(root).kind == places.node(old).kind;
+    let is_alike = is_alike && tree.node(root).first.is_some() && places.node(old).first.is_some();
+    let text = text_of(places, Beside::target(places, old), (&tree, root), given).filter(|_| is_alike)?;
+    Some(Replacement::new(places, old, &text).ok()?.value)
 }
 
 /// `uses: actions/checkout@1af3b93 # v6` gets a new value and still says v6.
@@ -822,7 +990,7 @@ fn keep_text(
     value: &Given,
     read_as: ReadAs,
 ) -> Result<Done> {
-    let (value, new_notes) = new_value(places, Some(old), places.tree.parent(old), value, read_as)?;
+    let (value, new_notes) = new_value(places, Beside::target(places, old), value, read_as)?;
     let (text, checked) = Expected::like(places).prove(places, &[])?;
     let place = places.tree.place_of(old);
     let mut notes = alias_notes(places, old, None);
@@ -873,20 +1041,20 @@ pub(crate) const FOLLOWS_ANCHOR: &str = "gets the new value too";
 /// A change inside an anchored value also affects its aliases, and the aliases of what they are in.
 /// `key` is the one that comes or goes if `changed` is a map.
 pub(crate) fn alias_notes(places: &Places, changed: NodeId, key: Option<&str>) -> Vec<Note> {
-    notes_at_aliases(places, &[changed], key, FOLLOWS_ANCHOR)
+    notes_at_aliases(places, &[(changed, key.map(str::to_string))], FOLLOWS_ANCHOR)
 }
 
-/// `what` says what the aliases get.
-pub(crate) fn notes_at_aliases(places: &Places, changed: &[NodeId], key: Option<&str>, what: &str) -> Vec<Note> {
+/// `what` says what the aliases get. Each changed map comes with the key that is new or gone in it, or `None` for all of it.
+pub(crate) fn notes_at_aliases(places: &Places, changed: &[(NodeId, Option<String>)], what: &str) -> Vec<Note> {
     let tree = places.tree;
     if tree.anchors().are_unused() {
         return Vec::new();
     }
     let mut affected = Affected::default();
-    for changed in changed {
-        affected.add(places, *changed, key.map(str::to_string));
+    for (changed, key) in changed {
+        affected.add(places, *changed, key.clone());
     }
-    let documents: HashSet<_> = changed.iter().map(|id| tree.node(*id).document).collect();
+    let documents: HashSet<_> = changed.iter().map(|(id, _)| tree.node(*id).document).collect();
     let roots = tree
         .roots()
         .filter(|root| documents.contains(&tree.node(*root).document));

@@ -1,5 +1,6 @@
 //! Finds out which marks, comments and lines belong to an entry.
 
+use crate::assign::{JsonForm, Looks, Neighbours};
 use crate::change::{Edit, apply};
 use crate::comment_words::is_sentence;
 use crate::editor::{Moves, TruePath};
@@ -7,6 +8,7 @@ use crate::lines::{blank_lines_between, count_breaks, is_first_on_line, line_end
 use crate::problem::Result;
 use crate::text::Span;
 use crate::tree::{Comment, Kind, Node, NodeId, Style, TokenKind, Tree};
+use crate::write::parse_value;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -46,6 +48,8 @@ pub(crate) struct Places<'text> {
     pub(crate) true_path: TruePath,
     /// Leads to the text before the call, if this one is newer.
     pub(crate) moves: Option<&'text Moves<'text>>,
+    /// What stands beside the place to change in the whole text, because a piece does not show all of it.
+    pub(crate) neighbours: Option<Rc<Neighbours>>,
     /// Many questions are about the same map.
     known: RefCell<Known>,
 }
@@ -55,6 +59,8 @@ struct Known {
     entries: HashMap<NodeId, Rc<[Entry]>>,
     indent_steps: HashMap<usize, usize>,
     is_like_json: Option<bool>,
+    json_forms: HashMap<usize, Rc<JsonForm>>,
+    looks: HashMap<NodeId, Rc<Looks>>,
     anchors: HashMap<usize, Rc<HashMap<String, Vec<NodeId>>>>,
     line_starts: Rc<[usize]>,
 }
@@ -68,6 +74,7 @@ impl<'text> Places<'text> {
             newline: tree.first_break(),
             true_path: TruePath::default(),
             moves: None,
+            neighbours: None,
             known: RefCell::default(),
         }
     }
@@ -538,6 +545,39 @@ impl<'text> Places<'text> {
     /// For a piece in brackets, which can look like JSON when the whole text does not.
     pub(crate) fn keep_is_like_json(&self, answer: bool) {
         self.known.borrow_mut().is_like_json = Some(answer);
+    }
+
+    pub(crate) fn looks(&self, around: NodeId) -> Rc<Looks> {
+        if let Some(looks) = self.known.borrow().looks.get(&around) {
+            return Rc::clone(looks);
+        }
+        let looks = Rc::new(Looks::of(self, around));
+        self.known.borrow_mut().looks.insert(around, Rc::clone(&looks));
+        looks
+    }
+
+    /// For several changes at once: the next one sees what the ones before it write.
+    pub(crate) fn follow(&self, around: NodeId, old: Option<NodeId>, new: Option<(usize, &str)>) {
+        let mut looks = self.looks(around);
+        self.known.borrow_mut().looks.remove(&around);
+        let tree = new.map(|(index, text)| (index, parse_value(text, self.tree.syntax)));
+        let new = tree.as_ref().map(|(index, tree)| (*index, Places::new(tree)));
+        Rc::make_mut(&mut looks).follow(self, old, new.as_ref().map(|(index, new)| (*index, new)));
+        self.known.borrow_mut().looks.insert(around, looks);
+    }
+
+    pub(crate) fn json_form(&self, document: usize) -> Rc<JsonForm> {
+        if let Some(form) = self.known.borrow().json_forms.get(&document) {
+            return Rc::clone(form);
+        }
+        let form = Rc::new(JsonForm::of(self, document));
+        self.keep_json_form(document, &form);
+        form
+    }
+
+    /// For a piece of a document, as for the indentation.
+    pub(crate) fn keep_json_form(&self, document: usize, form: &Rc<JsonForm>) {
+        self.known.borrow_mut().json_forms.insert(document, Rc::clone(form));
     }
 
     fn find_indent_step(&self, document: usize) -> usize {

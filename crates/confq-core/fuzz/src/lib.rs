@@ -39,6 +39,11 @@ mod tests {
     }
 
     #[test]
+    fn new_data_changes_only_what_is_different() {
+        held::assigned::everyday_files(JUDGES, 3000);
+    }
+
+    #[test]
     fn a_changed_word_changes_only_its_line() {
         held::random_inputs(3000, |input| held::long_texts::long_texts(JUDGES, input));
     }

@@ -248,7 +248,7 @@ impl Tree<'_> {
         }
         let new = new_text(self, item, value, read_as).filter(|new| !is_about(new, wanted))?;
         let meant = whole_requirement(&old, &new).map(|whole| match read_as {
-            ReadAs::Yaml => written(&whole, NORMAL, first_break(self.text())),
+            ReadAs::Yaml | ReadAs::Data | ReadAs::OrderedData => written(&whole, NORMAL, first_break(self.text())),
             _ => whole,
         });
         Some(LostPackage {

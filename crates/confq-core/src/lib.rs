@@ -20,6 +20,7 @@
 
 mod address;
 mod anchors;
+mod assign;
 mod change;
 mod combine;
 mod comment_words;

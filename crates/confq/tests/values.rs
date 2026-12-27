@@ -1322,7 +1322,7 @@ fn a_new_comment_is_a_change_too() {
         (
             "a:\n  b: 1 # old\n",
             vec!["a.yml:1", "{b: 1} # new"],
-            "a: # old\n  {b: 1} # new\n",
+            "a: {b: 1} # new\n",
             "changed a.yml",
         ),
         (

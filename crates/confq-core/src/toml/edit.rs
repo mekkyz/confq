@@ -726,7 +726,7 @@ fn new_expression(tree: &Tree, path: &Path, old: Option<&str>, value: &str, read
         ReadAs::Text => true,
         ReadAs::LikeBefore if is_text => in_quotes(dialect, value, first_break(tree.text())).is_none(),
         ReadAs::LikeBefore => !hcl::is_expression_at(dialect, path, value),
-        ReadAs::Yaml => false,
+        ReadAs::Yaml | ReadAs::Data | ReadAs::OrderedData => false,
     };
     let mut quoted = 0;
     let text = if as_text {
@@ -882,7 +882,9 @@ pub(super) fn new_value(tree: &Tree, path: &Path, old: Option<NodeId>, value: &s
             Ok(read().ok().filter(|value| value.is_collection).unwrap_or_else(text))
         }
         ReadAs::LikeBefore if quotes.is_some() => Ok(in_brackets_typed(value, newline).unwrap_or_else(text)),
-        ReadAs::Yaml => read().map_err(|problem: Problem| problem.during("the new value")),
+        ReadAs::Yaml | ReadAs::Data | ReadAs::OrderedData => {
+            read().map_err(|problem: Problem| problem.during("the new value"))
+        }
         ReadAs::LikeBefore => match read() {
             Ok(new) => Ok(new),
             // a broken list is no text

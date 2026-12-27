@@ -1,11 +1,13 @@
 //! Puts a new entry in front of another one, and not at the end of its map or its list.
 
-use super::{Done, Editor, InDocument, SetOptions, has_blank_lines, json_text, read_again};
+use super::{
+    Done, Editor, InDocument, SetOptions, above_comments_in_brackets, has_blank_lines, json_text, place_before,
+    read_again,
+};
 use crate::change::{Action, Change, Edit};
 use crate::entries::{Entry, Places};
 use crate::expected::{Checked, Expected, Item};
 use crate::lines::{is_first_on_line, is_line_start, line_start_of_text, next_line, skip_blanks, slice, spaces};
-use crate::patch::{above_comments_in_brackets, place_before};
 use crate::path::{Path, Position, Step};
 use crate::problem::{Problem, Result};
 use crate::put::{edit, no_way};

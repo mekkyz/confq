@@ -13,6 +13,7 @@
     reason = "a broken promise has to stop the test"
 )]
 
+pub mod assigned;
 pub mod changes;
 pub mod circle;
 pub mod data;

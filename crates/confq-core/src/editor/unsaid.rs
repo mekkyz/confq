@@ -1,6 +1,6 @@
 //! Notes about what a new value does besides what was asked for.
 
-use super::{Moves, ReadAs};
+use super::{Moves, ReadAs, read_again};
 use crate::change::{Action, Change};
 use crate::entries::Places;
 use crate::find::plural;
@@ -28,6 +28,24 @@ pub(super) fn replaced_note(places: &Places, old: NodeId, value: &str, read_as: 
         _ => format!("a list with {}", plural(count, "item")),
     };
     Some(Note::new(format!("this was {what}, all of it is replaced")))
+}
+
+/// Without `<<`, a change of the other map does not reach this one any more.
+pub(crate) fn lost_merge_note(places: &Places, old: NodeId, text: &str) -> Option<Note> {
+    let tree = places.tree;
+    let count = |tree: &Tree| {
+        let maps = tree.roots().flat_map(|root| tree.below(root));
+        maps.flat_map(|map| tree.entries(map))
+            .filter(|(key, _)| tree.is_merge_key(*key))
+            .count()
+    };
+    let inside = tree.below(old).flat_map(|map| tree.entries(map));
+    let (first, _) = inside.into_iter().find(|(key, _)| tree.is_merge_key(*key))?;
+    if count(tree) <= count(&read_again(text, tree.syntax)) {
+        return None;
+    }
+    let message = "the merge key << goes with the old value, so the new one has only the keys that are written in it";
+    Some(Note::new(message).at(tree.place_of(first)))
 }
 
 /// Whoever adds `<<` most likely wants a merge key, and a new key with this name gets quotes.

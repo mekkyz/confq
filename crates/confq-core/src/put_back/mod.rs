@@ -430,7 +430,7 @@ impl<'w> Work<'w> {
                 normal_part(&places, &file.text, false, false)?
             };
             let (origin, key) = entry_for(self.plan, &self.given, name, file.is_text)?;
-            let entry = (index, NewEntry { key, value });
+            let entry = (index, NewEntry::new(key, value));
             match folders.iter_mut().find(|(other, _)| std::ptr::eq(*other, origin)) {
                 Some((_, entries)) => entries.push(entry),
                 None => folders.push((origin, vec![entry])),
@@ -502,10 +502,7 @@ impl<'w> Work<'w> {
             let step = key
                 .clone()
                 .map_or(Step::Index(tree.children(found.value).count()), Step::Key);
-            let entry = NewEntry {
-                key,
-                value: value.clone(),
-            };
+            let entry = NewEntry::new(key, value.clone());
             let (text, checked) = insert(&places, found.value, &[entry], true)?;
             (origin.document, origin.path.join(step), text, checked)
         };

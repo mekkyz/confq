@@ -530,8 +530,17 @@ pub(crate) fn is_json_number(text: &str) -> bool {
         && exponent.is_none_or(|text| digits(text.strip_prefix(['-', '+']).unwrap_or(text)))
 }
 
+/// Which form the words of a new value get.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Words {
+    /// Quotes only where a text needs them.
+    Chosen,
+    /// As somebody typed them, also with quotes that are not needed.
+    AsTyped,
+}
+
 /// Writes a value with one line per entry. `None` if it is nested so deeply that indentation would explode.
-pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
+pub(crate) fn in_lines(tree: &Tree, id: NodeId, words: Words) -> Option<String> {
     let mut written = String::new();
     // each open collection with the number of its children
     let mut open: Vec<(Kind, usize)> = Vec::new();
@@ -543,6 +552,9 @@ pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
             continue;
         };
         let node = tree.node(id);
+        if words == Words::AsTyped && node.anchor.is_some() {
+            return None;
+        }
         let depth = open.len().saturating_sub(1);
         let mut is_value = false;
         if let Some((kind, count)) = open.last_mut() {
@@ -556,7 +568,7 @@ pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
                 written.push_str("- ");
                 is_on_dash_line = true;
             } else if starts_entry {
-                written.push_str(&key_in_lines(tree, id)?);
+                written.push_str(&key_in_lines(tree, id, words)?);
                 written.push(':');
                 continue;
             } else {
@@ -578,12 +590,13 @@ pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
         }
         written.push_str(if is_value { " " } else { "" });
         is_on_dash_line = false;
-        if let Some(tag) = written_tag(tree, id).filter(|_| node.is_collection()) {
+        if let Some(tag) = written_tag(tree, id).filter(|_| node.is_collection() || words == Words::AsTyped) {
             written.push_str(&format!("{tag} "));
         }
         match node.kind {
             Kind::Map => written.push_str("{}"),
             Kind::List => written.push_str("[]"),
+            _ if words == Words::AsTyped => written.push_str(typed_word(tree, id)?),
             Kind::Alias => return None,
             Kind::Scalar if tree.is_tagged(id, "str") => {
                 written.push_str(&quoted_if_needed(&tree.value(id), Spot::Value));
@@ -598,7 +611,24 @@ pub(crate) fn in_lines(tree: &Tree, id: NodeId) -> Option<String> {
     Some(written)
 }
 
-fn key_in_lines(tree: &Tree, id: NodeId) -> Option<String> {
+/// Without the tag. `None` for a text over several lines.
+fn typed_word<'t>(tree: &Tree<'t>, id: NodeId) -> Option<&'t str> {
+    let node = tree.node(id);
+    let raw = tree.raw(node.span);
+    (!raw.contains(['\n', '\r'])).then_some(if raw.is_empty() && node.tag.is_none() {
+        "null"
+    } else {
+        raw
+    })
+}
+
+fn key_in_lines(tree: &Tree, id: NodeId, words: Words) -> Option<String> {
+    if words == Words::AsTyped && tree.node(id).tag.is_none() && !tree.node(id).is_collection() {
+        let word = typed_word(tree, id)?;
+        // such as an alias, whose name would take in the colon
+        let is_open = tree.node(id).kind == Kind::Alias;
+        return (word.len() <= LONGEST_KEY && !is_open).then(|| word.to_string());
+    }
     if tree.node(id).kind != Kind::Scalar || tree.node(id).tag.is_some() {
         return None;
     }
@@ -761,6 +791,7 @@ mod tests {
 
     #[test]
     fn values_are_written_in_lines() {
+        let in_lines = |tree: &Tree, id: NodeId| in_lines(tree, id, Words::Chosen);
         let found = written(
             r#"{"a": {"b": [1, "no", {"c": null, "d": []}, [2, {"e": "f: g"}]], "h": {}}, "x": "z"}"#,
             in_lines,
@@ -772,6 +803,13 @@ mod tests {
         let deep = format!("{}1{}", "{a: ".repeat(20_000), "}".repeat(20_000));
         assert_eq!(written(&deep, in_lines), "", "braces are shorter here");
         assert_eq!(written(&deep, |tree, id| in_braces(tree, id, Braces::Yaml)), deep);
+        let as_typed = |tree: &Tree, id: NodeId| super::in_lines(tree, id, Words::AsTyped);
+        let typed = "{a: no, 'b': \"x\", c: [*y, !t z, 1.10], ? [1] : 2}";
+        assert_eq!(written(typed, as_typed), "", "a list as a key stays in brackets");
+        let typed = typed.replace(", ? [1] : 2", ", d: , e: {}");
+        let expected = "a: no\n'b': \"x\"\nc:\n  - *y\n  - !t z\n  - 1.10\nd: null\ne: {}\n";
+        assert_eq!(written(&typed, as_typed), expected);
+        assert_eq!(written("{a: &x 1}", as_typed), "");
     }
 
     #[test]

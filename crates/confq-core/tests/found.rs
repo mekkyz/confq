@@ -55,6 +55,12 @@ fn a_change_of_an_everyday_file_changes_nothing_else() {
 }
 
 #[test]
+fn new_data_changes_only_what_is_different() {
+    let (tried, done) = held::assigned::everyday_files(JUDGES, 6000);
+    assert!(tried > 3000 && done * 10 > tried * 9, "{done} of {tried} changed");
+}
+
+#[test]
 fn a_changed_word_changes_only_its_line() {
     held::random_inputs(3000, |input| held::long_texts::long_texts(JUDGES, input));
 }

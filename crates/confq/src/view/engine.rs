@@ -541,10 +541,10 @@ mod tests {
             (1, 1, ["  b: \"3.10\" # c".to_string()].as_slice())
         );
         assert_eq!(draft.new_lines[0].get(draft.start..draft.end), Some("\"3.10\""));
-        let draft = draft_of("a:\n  - x: 1\nb: 2\n", "a[+]", "y");
+        let draft = draft_of("a:\n  - x: 1\nb: 2\n", "a[+]", "z");
         assert_eq!(
             (draft.first, draft.old_lines, draft.new_lines.as_slice()),
-            (2, 0, ["  - y".to_string()].as_slice())
+            (2, 0, ["  - z".to_string()].as_slice())
         );
         let draft = draft_of("a:\n    - 1\n  # c\nb: 2\n", "a[+]", "y");
         assert_eq!(
@@ -559,10 +559,11 @@ mod tests {
             ("text", "no", "a text in quotes", false),
             ("number", "8", "a number", false),
             ("number", "true", "true or false", false),
+            ("number", "no", "a text in quotes", false),
             (
                 "number",
-                "no",
-                "Programs with YAML 1.1 read no as false, others read it as text.",
+                "010",
+                "Programs with YAML 1.1 read 010 as 8, others read it as 10.",
                 true,
             ),
             ("number", "~", "empty", false),

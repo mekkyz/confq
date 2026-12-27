@@ -2,6 +2,7 @@
 
 use super::new_value::empty_value;
 use super::{Done, Editor, ReadAs, SetOptions, SetStep, read_again, set};
+use crate::assign::{Beside, JsonForm, Neighbours};
 use crate::change::{Action, Edit, apply};
 use crate::delete;
 use crate::entries::{Entry, Places};
@@ -20,6 +21,7 @@ use crate::tree::{Kind, NodeId, Tree, Visit};
 use crate::write::is_json;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// A problem comes with the number of its document.
@@ -74,13 +76,25 @@ struct Target {
     true_path: TruePath,
     /// `None` if the whole text shows it.
     form: Option<Form>,
+    /// The entries beside it before the first change. `None` if nobody has looked, or if this is the only target.
+    neighbours: Option<Rc<Neighbours>>,
+}
+
+impl Target {
+    fn look_beside(&mut self, places: &Places) {
+        if self.neighbours.is_none() && self.form.is_some() {
+            let neighbours = Neighbours::of_target(places, self.document, &self.path);
+            self.neighbours = Some(Rc::new(neighbours));
+        }
+    }
 }
 
 /// What the whole text shows before the first change. A piece can be too short for it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Form {
     indent_step: usize,
     is_json: bool,
+    json: Rc<JsonForm>,
     newline: &'static str,
 }
 
@@ -161,6 +175,18 @@ impl Editor<'_> {
                 let value = step.values.get(number).or(step.values.first());
                 toml::set_typed_in_hcl(dialect, text, path, value.ok_or_else(empty_value)?, step.options)
             });
+        }
+        if let Some(settings) = self.settings().filter(|_| step.options.read_as.is_data()) {
+            let before = self.clone();
+            for (number, place) in step.places.iter().enumerate() {
+                let value = step.values.get(number).or(step.values.first()).ok_or_else(empty_value);
+                let done = value.and_then(|value| self.assign_settings(settings, place, value));
+                if let Err(problem) = done {
+                    *self = before;
+                    return Err((place.0, problem));
+                }
+            }
+            return Ok(self);
         }
         if let Some(settings) = self.settings() {
             return self.step_in_lines(&step.places, |text, number, path| {
@@ -325,11 +351,13 @@ impl Editor<'_> {
             form: text.as_ref().map(|text| Form {
                 indent_step: text.indent_step(*document),
                 is_json: is_json(text),
+                json: text.json_form(*document),
                 newline: ["\r\n", "\r"]
                     .into_iter()
                     .find(|newline| *newline == text.newline)
                     .unwrap_or("\n"),
             }),
+            neighbours: None,
         };
         let depths = tree.as_deref().map(order).unwrap_or_default();
         let mut groups: BTreeMap<Reverse<usize>, Vec<Target>> = BTreeMap::new();
@@ -347,6 +375,11 @@ impl Editor<'_> {
                         break;
                     };
                     open = rest;
+                }
+                {
+                    let tree = self.tree();
+                    let places = Places::new(&tree);
+                    open.iter_mut().for_each(|target| target.look_beside(&places));
                 }
                 for target in &open {
                     let done = self.one(target, change);
@@ -382,11 +415,13 @@ impl Editor<'_> {
         let tree = self.tree();
         let mut places = Places::new(&tree).with_moves(&self.moves);
         places.true_path = target.true_path.clone();
-        if let Some(form) = target.form {
+        if let Some(form) = &target.form {
             places.keep_indent_step(target.document, form.indent_step);
             places.keep_is_like_json(form.is_json);
+            places.keep_json_form(target.document, &form.json);
             places.newline = form.newline;
         }
+        places.neighbours.clone_from(&target.neighbours);
         let done = change(&places, target);
         let mut done = done.map_err(|problem| self.moves.true_problem(problem))?;
         self.write(&mut done);
@@ -422,6 +457,7 @@ impl Editor<'_> {
         let Some(Plan { pieces, mut rest }) = Plan::of(&places, open) else {
             return Ok(None);
         };
+        rest.iter_mut().for_each(|(target, _)| target.look_beside(&places));
         let mut finished: Vec<(&Piece, Finished)> = Vec::new();
         let (mut end, mut failed) = (0, 0);
         for piece in &pieces {
@@ -573,7 +609,7 @@ impl<'o> Moves<'o> {
     }
 
     /// The edits of `text` are sorted.
-    fn add(&mut self, text: &str, edits: &[Edit]) {
+    pub(super) fn add(&mut self, text: &str, edits: &[Edit]) {
         let (mut old, mut new) = (0, 0);
         let changed = edits.iter().flat_map(|edit| word_by_word(text, edit));
         let spans = changed.map(|(span, length)| {
@@ -785,12 +821,16 @@ impl Piece {
             } else {
                 Step::Index(1)
             };
+            // the piece does not show all entries beside its own one
+            let is_whole = target.path.steps().len() == depth && target.neighbours.is_none();
+            let beside = is_whole.then(|| Rc::new(Neighbours::new(places, Beside::of(places, entry.value))));
             let sub = Target {
                 number: target.number,
                 document: 0,
                 path: [step].into_iter().chain(rest.iter().cloned()).collect(),
                 true_path: target.true_path.behind(&start),
-                form: target.form,
+                form: target.form.clone(),
+                neighbours: target.neighbours.clone().or(beside),
             };
             Some((target.clone(), sub))
         };
@@ -856,7 +896,10 @@ impl Piece {
         let mut editor = Editor::of(&tree);
         let in_text = |at: usize| at.saturating_sub(self.before.len()) + self.span.start as usize;
         let mut remarks = Remarks::new();
-        for (target, sub) in &self.targets {
+        let mut targets = self.targets.clone();
+        let whole = Places::new(&tree);
+        targets.iter_mut().for_each(|(_, sub)| sub.look_beside(&whole));
+        for (target, sub) in &targets {
             let done = editor.one(sub, change);
             let mut done = done.map_err(|_| target.clone())?;
             for change in &mut done.changes {

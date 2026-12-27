@@ -141,6 +141,8 @@ fn fair_for(judges: &[Judge], text: &str, value: &str, read_as: ReadAs) -> Vec<(
 /// The ways in which the new value may be read.
 struct Wanted {
     all: Vec<String>,
+    /// A tag such as `!Sub` stays inside of a map or a list too.
+    keeps_tags: bool,
 }
 
 fn text_data(text: &str) -> String {
@@ -200,7 +202,10 @@ fn wanted(text: &str, old: Option<&Value>, value: &str, read_as: ReadAs, judge: 
     };
     let as_text = text_data(value);
     if read_as == ReadAs::Text {
-        return Some(Wanted { all: vec![as_text] });
+        return Some(Wanted {
+            all: vec![as_text],
+            keeps_tags: false,
+        });
     }
     if (judge.has_other_rules)(value) {
         return None;
@@ -234,7 +239,8 @@ fn wanted(text: &str, old: Option<&Value>, value: &str, read_as: ReadAs, judge: 
         let read = read.iter().flatten().map(with_quotes);
         all.extend(read.map(|value| value.data()));
     }
-    Some(Wanted { all })
+    let keeps_tags = read_as == ReadAs::LikeBefore && !value.contains('!');
+    Some(Wanted { all, keeps_tags })
 }
 
 /// confq writes `{{ x }}` in quotes, also in a larger value, but not if there is another one inside of it.
@@ -272,12 +278,28 @@ fn can_read(judge: Judge, value: &str, read_as: ReadAs) -> bool {
 impl Wanted {
     fn check(&self, found: &Value, what: &str) {
         let data = found.data();
-        let is_wanted = |wanted: &String| *wanted == data || Some(wanted.as_str()) == text_behind_tag(&data).as_deref();
+        let without_tags = self.keeps_tags.then(|| without_tags(found).data());
+        let is_wanted = |wanted: &String| {
+            *wanted == data
+                || Some(wanted.as_str()) == text_behind_tag(&data).as_deref()
+                || Some(wanted) == without_tags.as_ref()
+        };
         assert!(
             self.all.iter().any(is_wanted),
             "{data} is not one of {:?}, {what}",
             self.all
         );
+    }
+}
+
+/// A text with a tag is a text like any other here.
+fn without_tags(value: &Value) -> Value {
+    let is_tagged = value.kind == Kind::Scalar && value.tag.is_some();
+    Value {
+        style: if is_tagged { Style::Double } else { value.style },
+        tag: value.tag.clone().filter(|_| !is_tagged),
+        below: value.below.iter().map(without_tags).collect(),
+        ..value.clone()
     }
 }
 
@@ -434,9 +456,18 @@ fn check_value(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value
     let outside: Vec<String> = tree
         .comments()
         .filter(|comment| !span.contains(comment.span) && !can_be_replaced(comment.span))
+        .filter(|comment| !is_about_an_entry(tree, target.node, comment.span))
         .map(|comment| tree.raw(comment.span).trim_end().to_string())
         .collect();
     none_is_lost(&outside, &found, &describe(0, text, target, value, after));
+}
+
+/// The comments above the first entry of a block and behind the last one go with these entries.
+fn is_about_an_entry(tree: &Tree, id: NodeId, comment: Span) -> bool {
+    let node = tree.node(id);
+    let is_block = node.style == Style::Block && node.is_collection();
+    let is_above = comment.start >= end_before(tree, id) as u32 && comment.end <= node.outer_start;
+    is_block && (is_above || comment_behind(tree, node.outer()).is_some_and(|(behind, _)| behind == comment))
 }
 
 /// The comment on the last line of a value.
@@ -523,20 +554,32 @@ fn add_entry(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: 
         end_before(tree, target.node)
     };
     let (before, _) = lines_around(text, start, start);
-    let behind = match start_behind(tree, target.node) {
-        Some(next) => {
-            let line = text[..next].rfind(['\n', '\r']).map_or(0, |at| at + 1);
-            let is_first = text[line..next].trim_matches([' ', '\t', '-', '?', ':']).is_empty();
-            if is_first && line >= node.span.end as usize {
-                &text[line..]
-            } else {
-                lines_around(text, next, next).1
-            }
-        }
-        None => "",
-    };
+    let behind = from_next_leaf(tree, target.node);
     let around = Around { before, behind };
     around.check(&after, &format!("{path} is new in {text:?}, {after:?}"));
+}
+
+/// The lines from the first leaf after a node on.
+fn from_next_leaf<'t>(tree: &Tree<'t>, node: NodeId) -> &'t str {
+    let text = tree.text();
+    let Some(next) = start_behind(tree, node) else {
+        return "";
+    };
+    let line = text[..next].rfind(['\n', '\r']).map_or(0, |at| at + 1);
+    let is_first = text[line..next].trim_matches([' ', '\t', '-', '?', ':']).is_empty();
+    if is_first && line >= tree.node(node).span.end as usize {
+        &text[line..]
+    } else {
+        lines_around(text, next, next).1
+    }
+}
+
+/// New entries at the end of a map or a list can go below its last comment.
+pub fn lines_around_stay(tree: &Tree, node: NodeId, after: &str, what: &str) {
+    let start = end_before(tree, node);
+    let (before, _) = lines_around(tree.text(), start, start);
+    let behind = from_next_leaf(tree, node);
+    Around { before, behind }.check(after, what);
 }
 
 fn edit_part(judges: &[Judge], text: &str, tree: &Tree, target: &Target, value: &str) {

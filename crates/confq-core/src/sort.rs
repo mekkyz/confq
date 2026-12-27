@@ -3,13 +3,15 @@
 use crate::change::{Action, Change, Edit};
 use crate::editor::{Done, Editor, InDocument, notes_at_aliases, read_again};
 use crate::entries::{Places, is_gap};
-use crate::expected::Expected;
+use crate::expected::{Checked, Expected};
 use crate::layout::{Fixed, Layout, Why, check_order, shown_comment, without_last_break};
 use crate::lines::slice;
 use crate::parser::template::find_actions;
 use crate::path::Path;
 use crate::problem::{Note, Problem, Result};
+use crate::put::no_way;
 use crate::reader::{Meaning, read};
+use crate::suggest::path_of;
 use crate::template;
 use crate::text::{Place, Span, excerpt, listed};
 use crate::toml;
@@ -154,6 +156,29 @@ fn sort(places: &Places, targets: &[&(usize, Path)], options: &SortOptions) -> I
             notes,
         });
     }
+    let (text, checked) = proven(places, &mut all)?;
+    for sorted in &all {
+        notes.extend(sorted.notes(places));
+    }
+    let lists = all.iter().map(|sorted| sorted.owner);
+    let lists = lists.filter(|owner| places.node(*owner).kind == Kind::List);
+    let lists: Vec<_> = lists.map(|owner| (owner, None)).collect();
+    notes.extend(notes_at_aliases(places, &lists, "gets the new order too"));
+    let change = |sorted: Sorted| Change {
+        document: sorted.document,
+        path: sorted.path,
+        action: Action::Sort,
+    };
+    Ok(Done {
+        text,
+        checked,
+        changes: all.into_iter().map(change).collect(),
+        notes,
+    })
+}
+
+/// Finds the place of the blank lines at which every comment stays at its entry.
+fn proven(places: &Places, all: &mut [Sorted]) -> InDocument<(String, Checked)> {
     let edits = loop {
         let edits = |sorted: &Sorted| sorted.edits(places).map_err(|problem| (sorted.document, problem));
         let edits: Vec<Edit> = all.iter().map(edits).collect::<InDocument<Vec<_>>>()?.concat();
@@ -161,7 +186,7 @@ fn sort(places: &Places, targets: &[&(usize, Path)], options: &SortOptions) -> I
         let after = read_again(&text, places.tree.syntax);
         let after = Places::new(&after);
         let mut is_right = true;
-        for sorted in &mut all {
+        for sorted in &mut *all {
             let Err(problem) = check_order(places, &after, sorted.owner, &sorted.order) else {
                 continue;
             };
@@ -176,28 +201,37 @@ fn sort(places: &Places, targets: &[&(usize, Path)], options: &SortOptions) -> I
         }
     };
     let mut expected = Expected::like(places);
-    for sorted in &all {
+    for sorted in &*all {
         expected.reorder(sorted.owner, sorted.order.clone());
     }
     let first = all.first().map_or(0, |sorted| sorted.document);
-    let (text, checked) = expected.prove(places, &edits).map_err(|problem| (first, problem))?;
-    for sorted in &all {
-        notes.extend(sorted.notes(places));
-    }
-    let lists = all.iter().map(|sorted| sorted.owner);
-    let lists: Vec<NodeId> = lists.filter(|owner| places.node(*owner).kind == Kind::List).collect();
-    notes.extend(notes_at_aliases(places, &lists, None, "gets the new order too"));
-    let change = |sorted: Sorted| Change {
-        document: sorted.document,
-        path: sorted.path,
-        action: Action::Sort,
+    expected.prove(places, &edits).map_err(|problem| (first, problem))
+}
+
+/// Puts the items of a list into another order. Each one takes its lines and its comments along.
+pub(crate) fn in_order(places: &Places, list: NodeId, order: &[usize]) -> Result<(String, Checked)> {
+    let path = path_of(places.tree, list);
+    let layout = Layout::of(places, list)?;
+    let leaves_group = |group: &Range<usize>| {
+        let old = order.get(group.clone()).unwrap_or_default();
+        old.iter().any(|index| !group.contains(index))
     };
-    Ok(Done {
-        text,
-        checked,
-        changes: all.into_iter().map(change).collect(),
-        notes,
-    })
+    if is_merged(places, list) || layout.groups.iter().any(leaves_group) {
+        return Err(no_way());
+    }
+    check_actions(places, &layout)?;
+    check_blocks(places, &layout, order, &path)?;
+    let sorted = Sorted {
+        owner: list,
+        document: places.node(list).document as usize,
+        path,
+        ranks: Vec::new(),
+        layout,
+        order: order.to_vec(),
+        kept: Vec::new(),
+        blanks: Blanks::Stay,
+    };
+    proven(places, &mut [sorted]).map_err(|(_, problem)| problem)
 }
 
 impl Sorted {

@@ -36,7 +36,7 @@ pub(super) fn for_changes(
                 let kind = match read_as {
                     ReadAs::LikeBefore => "",
                     ReadAs::Text => " --text",
-                    ReadAs::Yaml => " --yaml",
+                    ReadAs::Yaml | ReadAs::Data | ReadAs::OrderedData => " --yaml",
                 };
                 has_dash |= value.starts_with('-');
                 let argument = format!(" {path} {}", shell_word(value));

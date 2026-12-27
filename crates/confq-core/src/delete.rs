@@ -92,7 +92,7 @@ fn note_about_twin(places: &Places, value: NodeId) -> Option<Note> {
     Some(Note::new(message).at(place))
 }
 
-fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
+pub(crate) fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
     let document = places.tree.node(value).document as usize;
     let Some(entry) = places.entry_of(value) else {
         return Err(Problem::new("wrong-path", "this is not in a map or a list", ""));
@@ -119,12 +119,7 @@ fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
         path: path.clone(),
         action: Action::Delete,
     }];
-    let key = entry.key.map(|key| places.tree.value(key));
-    let mut notes = alias_notes(places, entry.owner, key.as_deref());
-    if top > 0 || end_of_top_comment(places, &entry).is_some() {
-        notes.push(note_top());
-    }
-    notes.extend(note_below(places, &entry, path));
+    let mut notes = notes_on_deletion(places, &entry, path, top > 0);
     let name = places.true_path.of(path);
     let message = format!("the comment below {name} {TAKEN_IN}");
     notes.extend(note_about(places, taken_in.iter(), &message));
@@ -134,6 +129,16 @@ fn delete_value(places: &Places, value: NodeId, path: &Path) -> Result<Done> {
         changes,
         notes,
     })
+}
+
+fn notes_on_deletion(places: &Places, entry: &Entry, path: &Path, keeps_top: bool) -> Vec<Note> {
+    let key = entry.key.map(|key| places.tree.value(key));
+    let mut notes = alias_notes(places, entry.owner, key.as_deref());
+    if keeps_top || end_of_top_comment(places, entry).is_some() {
+        notes.push(note_top());
+    }
+    notes.extend(note_below(places, entry, path));
+    notes
 }
 
 /// The end of a note, see [`crate::Editor::has_lost_comment`].
@@ -271,7 +276,23 @@ fn was_in(name: &str) -> String {
 
 /// The comments in an old value that are not in the new text any more.
 pub(crate) fn note_replaced(places: &Places, old: NodeId, text: &str) -> Option<Note> {
-    let inside = places.comments_between(places.start(old), places.end(old));
+    let end = places.end(old);
+    // the comment beside the last entry of a block is about this entry
+    let end = if places.is_block_collection(old) {
+        line_end(places.text, end)
+    } else {
+        end
+    };
+    // the comments above the first entry are about this one
+    let above = places
+        .entry_of(old)
+        .filter(|entry| entry.value == old)
+        .and_then(|entry| entry.mark);
+    let document = places.node(old).document as usize;
+    let above = above.unwrap_or_else(|| places.region(document).span.start as usize);
+    let is_block = places.is_block_collection(old);
+    let start = if is_block { above } else { places.start(old) };
+    let inside = places.comments_between(start.min(places.start(old)), end);
     if inside.is_empty() {
         return None;
     }
@@ -316,49 +337,84 @@ enum EmptyLines {
 /// Takes out an entry with these comments.
 pub(crate) fn remove(places: &Places, entry: &Entry, comments: &[Comment]) -> Result<(String, Checked)> {
     check_anchors(places, entry)?;
-    let entries = places.entries(entry.owner);
     let mut expected = Expected::like(places);
-    expected.delete(entry.key, entry.value);
-    expected.drop_comments(places, comments.iter().map(|comment| comment.span));
-    if places.is_flow(entry.owner)
-        && let Some(previous) = entry.index.checked_sub(1).and_then(|index| entries.get(index))
-        && let Some(comma) = comma_after(
-            places,
-            places.end(previous.value).max(previous.mark.unwrap_or(0)),
-            entry.start,
-        )
-    {
-        expected.areas.push(Span::new(comma, comma + 1));
-    }
-    let end = places.end(entry.value).max(entry.mark.unwrap_or(0));
-    if places.is_flow(entry.owner)
-        && let Some(comma) = comma_after(places, end, places.end(entry.owner))
-    {
-        expected.areas.push(Span::new(comma, comma + 1));
-    }
+    expect_removal(&mut expected, places, entry, comments);
     let mut first_problem = None;
-    for way in [EmptyLines::OneGapStays, EmptyLines::AllStay, EmptyLines::AllGo] {
-        let removal = Removal {
-            places,
-            entries: &entries,
-            entry,
-            comments,
-        };
-        let edits = if places.is_flow(entry.owner) {
-            removal.in_brackets()
-        } else if entries.len() == 1 {
-            removal.only_one()
-        } else {
-            let mut edits = removal.beside();
-            edits.push(removal.lines(way));
-            edits
-        };
+    for edits in removals(places, entry, comments) {
         match expected.prove(places, &edits) {
             Ok(proven) => return Ok(proven),
             Err(problem) => first_problem = first_problem.or(Some(problem)),
         }
     }
     Err(first_problem.unwrap_or_else(no_way))
+}
+
+fn expect_removal<'t>(expected: &mut Expected<'t>, places: &Places<'t>, entry: &Entry, comments: &[Comment]) {
+    expected.delete(entry.key, entry.value);
+    expected.drop_comments(places, comments.iter().map(|comment| comment.span));
+    if !places.is_flow(entry.owner) {
+        return;
+    }
+    let previous = entry.index.checked_sub(1);
+    let previous = previous.and_then(|index| places.entries(entry.owner).get(index).copied());
+    let end = |entry: &Entry| places.end(entry.value).max(entry.mark.unwrap_or(0));
+    let before = previous.and_then(|previous| comma_after(places, end(&previous), entry.start));
+    let after = comma_after(places, end(entry), places.end(entry.owner));
+    let commas = before.into_iter().chain(after);
+    expected.areas.extend(commas.map(|comma| Span::new(comma, comma + 1)));
+}
+
+/// The ways to take out an entry, the best one first.
+fn removals(places: &Places, entry: &Entry, comments: &[Comment]) -> Vec<Vec<Edit>> {
+    let entries = places.entries(entry.owner);
+    let removal = Removal {
+        places,
+        entries: &entries,
+        entry,
+        comments,
+    };
+    if places.is_flow(entry.owner) {
+        return vec![removal.in_brackets()];
+    }
+    if entries.len() == 1 {
+        return vec![removal.only_one()];
+    }
+    let ways = [EmptyLines::OneGapStays, EmptyLines::AllStay, EmptyLines::AllGo];
+    ways.map(|way| [removal.beside(), vec![removal.lines(way)]].concat())
+        .to_vec()
+}
+
+/// One of many entries that go at once, with its comments. The proof comes later.
+pub(crate) struct Going<'p> {
+    pub(crate) entry: Entry,
+    keeps_top: bool,
+    comments: &'p [Comment],
+    pub(crate) edits: Vec<Edit>,
+}
+
+impl<'p> Going<'p> {
+    /// `None` for the root.
+    pub(crate) fn new(places: &'p Places, value: NodeId) -> Option<Going<'p>> {
+        let entry = places.entry_of(value)?;
+        let own = comments_of(places, &places.entries(entry.owner), entry.index, false);
+        let top = comments_at_top_of_json(places, &entry, own);
+        let comments = own.get(top..).unwrap_or_default();
+        let edits = removals(places, &entry, comments).into_iter().next()?;
+        Some(Going {
+            entry,
+            keeps_top: top > 0,
+            comments,
+            edits,
+        })
+    }
+
+    pub(crate) fn notes(&self, places: &Places, path: &Path) -> Vec<Note> {
+        notes_on_deletion(places, &self.entry, path, self.keeps_top)
+    }
+
+    pub(crate) fn expect<'t>(&self, expected: &mut Expected<'t>, places: &Places<'t>) {
+        expect_removal(expected, places, &self.entry, self.comments);
+    }
 }
 
 /// The ways to take out an entry with these comments, the best one first. The lines around it stay.

@@ -1,7 +1,8 @@
 //! Adds entries to maps and lists.
 
-use super::new_value::{as_json, empty_value, in_file_form, with_old_style};
-use super::{first_proven, put_edits, put_value, step_key, with_last_break};
+use super::new_value::{as_json, empty_value, in_file_form, new_value, with_old_style};
+use super::{ReadAs, first_proven, put_edits, put_value, step_key, with_last_break};
+use crate::assign::{Beside, GivenAs, NewText, text_of};
 use crate::change::Edit;
 use crate::entries::{Entry, Places, is_gap};
 use crate::expected::{Checked, Expected, Item};
@@ -25,14 +26,45 @@ use crate::write::{Braces, Spot, parse_value, quoted_if_needed, written_tag};
 pub(crate) struct NewEntry {
     pub(crate) key: Option<String>,
     pub(crate) value: String,
+    /// The value has the form of the file already, such as JSON over several lines.
+    pub(crate) is_ready: bool,
+}
+
+impl NewEntry {
+    pub(crate) fn new(key: Option<String>, value: String) -> NewEntry {
+        NewEntry {
+            key,
+            value,
+            is_ready: false,
+        }
+    }
+
+    /// Written like the entries that are there already.
+    pub(crate) fn beside(
+        places: &Places,
+        around: NodeId,
+        key: Option<String>,
+        new: (&Tree, NodeId),
+        given: GivenAs,
+    ) -> Result<NewEntry> {
+        let beside = Beside::new_in(around);
+        Ok(match text_of(places, beside, new, given).ok_or_else(no_way)? {
+            NewText::Text(text) => {
+                let (value, _) = new_value(places, beside, &text.as_str().into(), ReadAs::Text)?;
+                NewEntry::new(key, value)
+            }
+            NewText::Written(value) => NewEntry {
+                key,
+                value,
+                is_ready: true,
+            },
+        })
+    }
 }
 
 pub(super) fn wrapped(places: &Places, document: usize, step: &Step, value: &str) -> Result<String> {
     let key = step_key(step, None)?;
-    let entry = NewEntry {
-        key,
-        value: value.to_string(),
-    };
+    let entry = NewEntry::new(key, value.to_string());
     entries_text(places, document, &[entry])
 }
 
@@ -127,26 +159,15 @@ pub(crate) fn insert(
         let text = value_with_entries(places, collection, entries)?;
         return put_value(places, collection, &text);
     }
-    let entries: Vec<NewEntry> = entries
-        .iter()
-        .map(|entry| NewEntry {
-            key: entry.key.clone(),
-            value: json_text(places, &entry.value),
-        })
-        .collect();
+    let entries = in_form_of_file(places, entries);
     let entries = entries.as_slice();
-    let trees: Vec<_> = entries
-        .iter()
-        .map(|entry| parse_value(&entry.value, places.tree.syntax))
-        .collect();
+    let trees = trees_of(places, entries);
     let mut expected = Expected::like(places);
-    for (entry, tree) in entries.iter().zip(&trees) {
-        expected.add(collection, entry.key.as_deref().map(Item::Key));
-        expected.add(collection, [Item::whole(tree)]);
-        expected.comments.extend(tree.comment_texts());
-    }
-    let is_empty = places.node(collection).first.is_none();
-    let own_anchor = places.tree.anchor(collection).filter(|_| is_empty);
+    expect_entries(&mut expected, collection, entries, &trees);
+    let own_anchor = places
+        .tree
+        .anchor(collection)
+        .filter(|_| places.node(collection).first.is_none());
     for tree in &trees {
         let mut unknown = tree.anchors().unknown().iter();
         if let Some(alias) = unknown.find(|alias| Some(tree.alias(**alias)) == own_anchor) {
@@ -154,22 +175,63 @@ pub(crate) fn insert(
             tree.resolve(*alias).map_err(Problem::without_place)?;
         }
     }
+    first_proven(places, &expected, |way| {
+        entry_edits(places, collection, entries, way, is_apart)
+    })
+}
+
+/// The new entries as a JSON file has them, and otherwise as they are.
+pub(crate) fn in_form_of_file(places: &Places, entries: &[NewEntry]) -> Vec<NewEntry> {
+    let in_form = |entry: &NewEntry| NewEntry {
+        value: if entry.is_ready {
+            entry.value.clone()
+        } else {
+            json_text(places, &entry.value)
+        },
+        ..entry.clone()
+    };
+    entries.iter().map(in_form).collect()
+}
+
+pub(crate) fn trees_of<'v>(places: &Places, entries: &'v [NewEntry]) -> Vec<Tree<'v>> {
+    let read = |entry: &'v NewEntry| parse_value(&entry.value, places.tree.syntax);
+    entries.iter().map(read).collect()
+}
+
+/// The entries are the last ones of the collection then.
+pub(crate) fn expect_entries<'t>(
+    expected: &mut Expected<'t>,
+    collection: NodeId,
+    entries: &'t [NewEntry],
+    trees: &'t [Tree<'t>],
+) {
+    for (entry, tree) in entries.iter().zip(trees) {
+        expected.add(collection, entry.key.as_deref().map(Item::Key));
+        expected.add(collection, [Item::whole(tree)]);
+        expected.comments.extend(tree.comment_texts());
+    }
+}
+
+/// Writes entries behind the last one of a map or a list, without a proof.
+pub(crate) fn entry_edits(
+    places: &Places,
+    collection: NodeId,
+    entries: &[NewEntry],
+    way: Way,
+    is_apart: bool,
+) -> Result<Vec<Edit>> {
+    let is_empty = places.node(collection).first.is_none();
     let (start, end) = (places.start(collection), places.end(collection));
     if is_empty && places.comments_between(start, end).is_empty() {
         let text = value_with_entries(places, collection, entries)?;
-        return first_proven(places, &expected, |way| {
-            put_edits(&Put::new(places, collection), &text, way)
-        });
+        put_edits(&Put::new(places, collection), &text, way)
+    } else if is_empty {
+        between_brackets(places, collection, entries, way)
+    } else if places.is_flow(collection) {
+        in_brackets(places, collection, entries, way)
+    } else {
+        below(places, collection, entries, way, is_apart)
     }
-    first_proven(places, &expected, |way| {
-        if is_empty {
-            between_brackets(places, collection, entries, way)
-        } else if places.is_flow(collection) {
-            in_brackets(places, collection, entries, way)
-        } else {
-            below(places, collection, entries, way, is_apart)
-        }
-    })
 }
 
 /// The value as it is written in a JSON file, and otherwise as it is.
@@ -446,8 +508,12 @@ fn flow_text(places: &Places, (braces, margin): (Braces, &str), entry: &NewEntry
         (&entry.value, places.tree.syntax),
         way,
         true,
-        |value| match in_file_form(places, braces, value.places.tree) {
+        |value| match in_file_form(places, braces, value.places.tree).filter(|_| !entry.is_ready) {
             Some(written) => Ok(with_margin(&written, margin)),
+            // the lines of a JSON file get their margin later
+            None if entry.is_ready && braces != Braces::Yaml && !places.tree.is_json() => {
+                Ok(with_margin(&text_in_brackets(value)?, margin))
+            }
             None => text_in_brackets(value),
         },
     )?;

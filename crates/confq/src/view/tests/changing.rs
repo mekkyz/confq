@@ -65,7 +65,7 @@ fn entries_are_added_to_maps_and_lists() {
     player.press(": \"a b\"<enter>").has("services.web.tag is new");
     player.press("Gaimages: [1]<enter>").has("volumes.images is new");
     let changed = player.text();
-    assert!(changed.contains("      - \"9090:90\"\n      - 1:1\n"), "{changed}");
+    assert!(changed.contains("      - \"9090:90\"\n      - \"1:1\"\n"), "{changed}");
     assert!(
         changed.contains("    logging: *logging\n    tag: \"a b\"\n"),
         "{changed}"
@@ -567,7 +567,7 @@ fn a_pasted_text_is_never_read_as_keys() {
     assert!(player.text().contains("image: httpd:2 "), "{}", player.text());
     player.press("/web ports<enter>a");
     player.take(Event::Paste("7:7\n".into()));
-    player.has("+ 14 ┃       - 7:7").press("<enter><left>i<end>");
+    player.has("+ 14 ┃       - \"7:7\"").press("<enter><left>i<end>");
     player.take(Event::Paste("\n- \"1:1\"\r\n- \"2:2\"".into()));
     player.has("this fits").press("<ctrl-s>");
     assert!(
