@@ -3,7 +3,7 @@
 
 use crate::command_line::shell_word;
 use crate::input::{is_known_name, language_of};
-use crate::merging::is_written_again;
+use crate::merging::Written;
 use confq_core::compare::{Data, compare};
 use confq_core::lint::{Rule, lint_all};
 use confq_core::preview::{Preview, Side};
@@ -191,7 +191,10 @@ fn explain_as(name: &str, tree: &Tree, written: Option<usize>) -> Option<Broken>
         let command = command.map_or_else(String::new, |command| format!(", {command} writes it"));
         rows.push(text(format!("Another possible repair{what}{command}")));
     }
-    if first.code == "merge-conflict" && is_known_name(name) && !is_written_again(name) {
+    if first.code == "merge-conflict"
+        && is_known_name(name)
+        && Written::of(name).is_none_or(|written| !written.is_left())
+    {
         rows.push(Row::Tip(format!(
             "if you have repaired nothing in it yet, this takes both changes or names the open places: {PROGRAM} merge {}",
             shell_word(name)

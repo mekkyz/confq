@@ -7,8 +7,8 @@ use crate::failure::{Answer, Failure, Result};
 use crate::files::Options;
 use crate::input::{STANDARD_INPUT, check_input, explain, is_same_file, read, refuse_other_languages, shown_name};
 use crate::merging::{
-    Choices, Merged, Outcome, Reading, Report, Scope, Solved, UNKNOWN, Version, file_with_lines, install, is_installed,
-    merge_with_choices, show_changes, uninstall,
+    Choices, Merged, Outcome, Reading, Report, Scope, Solved, UNKNOWN, Version, Written, file_with_lines, install,
+    is_installed, merge_with_choices, show_changes, uninstall,
 };
 use crate::output::{plural, print_bytes, print_text, say, say_note, say_tip};
 use crate::writing::{STOPPING, listen, past, private_mode, write_named};
@@ -180,13 +180,14 @@ fn run(call: &Call) -> Result<Answer> {
     say(format!("{}: {}{others}{tip}", one_line(name), told(&merged.outcome)));
     let json = match reading_of(&names) {
         Reading::As(json) => json,
-        Reading::NotAtAll(_) => Json::Never,
+        Reading::NotAtAll(_) | Reading::Written(_) => Json::Never,
     };
     let listing = Listing::new(name, &versions, json, &solved);
     listing.say_notes();
     if let Some(tip) = choice_tip(call, &solved) {
         say_tip(tip);
     }
+    say_written(&names[1], &merged.outcome);
     let written = output.as_ref().filter(|_| !is_trial);
     if let Some(output) = written {
         write(
@@ -207,6 +208,21 @@ fn run(call: &Call) -> Result<Answer> {
     Ok(answer(merged))
 }
 
+/// A lock file that was merged can still need its program.
+pub(super) fn say_written(name: &str, outcome: &Outcome) {
+    let Some(written) = Written::of(name) else { return };
+    match outcome {
+        // the reason says it already
+        Outcome::OneSide(_) | Outcome::Binary => {}
+        Outcome::Conflict(_) | Outcome::Mistake(_) if written.is_left() => {}
+        Outcome::Conflict(_) | Outcome::Mistake(_) => say_tip(written.way_out()),
+        _ => say_tip(format!(
+            "{} writes this file, so check it with: {}",
+            written.program, written.command
+        )),
+    }
+}
+
 /// The first open place, with the flag for it.
 fn choice_tip(call: &Call, solved: &Solved) -> Option<String> {
     let (first, others) = solved.open.split_first().filter(|_| solved.rest.is_none())?;
@@ -224,7 +240,7 @@ fn choice_tip(call: &Call, solved: &Solved) -> Option<String> {
 /// The first name that says something, because the base can have any name.
 fn reading_of([base, ours, theirs]: &[String; 3]) -> Reading {
     let readings = [ours, theirs, base].map(|name| Reading::of(name));
-    let is_known = |reading: &&Reading| **reading != Reading::As(Json::IfClear);
+    let is_known = |reading: &&Reading| !matches!(reading, Reading::As(Json::IfClear));
     let known = readings.iter().find(is_known);
     known.copied().unwrap_or(Reading::As(Json::IfClear))
 }
@@ -390,6 +406,7 @@ fn run_for_git(call: &Call) -> Result<Answer> {
         }
         _ => {}
     }
+    say_written(name, &merged.outcome);
     Ok(answer(merged))
 }
 

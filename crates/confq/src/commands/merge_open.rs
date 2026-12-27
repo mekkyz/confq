@@ -1,6 +1,6 @@
 //! `confq merge FILE`: a file in the middle of a conflict. It names the places that need a side.
 
-use super::merge::{answer, told};
+use super::merge::{answer, say_written, told};
 use super::wants_json;
 use crate::command_line::{Call, shell_word};
 use crate::failure::{Answer, Failure, Result};
@@ -103,6 +103,7 @@ fn solve(
         one_line(file, usize::MAX),
         told_open(&solved, choices)
     ));
+    say_written(file, &solved.merged.outcome);
     if is_done && !is_trial {
         let before = output.is_none().then_some(now);
         let options = Options {

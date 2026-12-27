@@ -5,10 +5,12 @@ mod git;
 mod old_git;
 mod setup;
 mod unmerged;
+mod written;
 
 pub(crate) use choices::{Choices, Solved, merge_with_choices, shown_place};
 pub(crate) use setup::{Report, Scope, file_with_lines, install, is_installed, uninstall};
 pub(crate) use unmerged::{State, state_of, unmerged_files, unmerged_versions};
+pub(crate) use written::Written;
 
 use crate::editor::PrivateFile;
 use crate::input::language_of;
@@ -68,25 +70,20 @@ impl Outcome {
 }
 
 /// How the content of a file is read.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy)]
 pub(crate) enum Reading {
     As(Json),
     /// The lines of git are enough, for this reason.
     NotAtAll(&'static str),
-}
-
-/// True for the files in which npm and NuGet write down what they have installed.
-pub(crate) fn is_written_again(name: &str) -> bool {
-    const WRITTEN: [&str; 3] = ["package-lock.json", "npm-shrinkwrap.json", "packages.lock.json"];
-    WRITTEN.contains(&name.rsplit(['/', '\\']).next().unwrap_or(name))
+    /// A program writes the file again.
+    Written(&'static Written),
 }
 
 impl Reading {
     pub(crate) fn of(name: &str) -> Reading {
-        if is_written_again(name) {
-            Reading::NotAtAll(WRITTEN)
-        } else {
-            Reading::As(language_of(name).json())
+        match Written::of(name).filter(|written| written.is_left()) {
+            Some(written) => Reading::Written(written),
+            None => Reading::As(language_of(name).json()),
         }
     }
 }
@@ -127,11 +124,16 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>, readi
     };
     let json = match reading {
         Reading::As(json) => json,
-        Reading::NotAtAll(reason) => {
+        Reading::NotAtAll(_) | Reading::Written(_) => {
+            let reason = match reading {
+                Reading::Written(written) => written.way_out(),
+                Reading::NotAtAll(reason) => reason.into(),
+                Reading::As(_) => String::new(),
+            };
             let outcome = if joined.has_conflict {
-                Outcome::Conflict(reason.into())
+                Outcome::Conflict(reason)
             } else {
-                unchecked(Outcome::Unchecked, reason.into())
+                unchecked(Outcome::Unchecked, reason)
             };
             return Ok(Merged {
                 content: joined.content,
@@ -167,7 +169,6 @@ pub(crate) fn merge_versions(versions: &[Version; 3], size: Option<usize>, readi
 }
 
 const NOT_UTF8: &str = "it is not UTF-8 text";
-const WRITTEN: &str = "a program writes this file, so let it do that again";
 pub(crate) const UNKNOWN: &str = "merge only knows YAML and JSON so far";
 
 fn read_texts(contents: [&Vec<u8>; 4]) -> Result<[&str; 4]> {
