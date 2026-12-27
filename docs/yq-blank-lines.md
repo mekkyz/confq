@@ -2,8 +2,19 @@
 
 yq keeps comments but removes most blank lines, because it writes the whole file again. There are four ways around that.
 
-This is about [yq by Mike Farah](https://github.com/mikefarah/yq), tried with version 4.55.1. [The wish to keep blank
-lines](https://github.com/mikefarah/yq/issues/515) is open since 2020, so look there if a newer version can do it.
+This is about [yq by Mike Farah](https://github.com/mikefarah/yq), tried with version 4.55.1. These issues of yq are about it, and three of
+them were still open in December 2026, so look there if a newer version can do it:
+
+| Issue | What it is about | Since |
+|---|---|---|
+| [515](https://github.com/mikefarah/yq/issues/515) | blank lines are gone after a change | August 2020, open |
+| [465](https://github.com/mikefarah/yq/issues/465) | keep the formatting with `-i`: blank lines, and the spaces before a comment | June 2020, open |
+| [462](https://github.com/mikefarah/yq/issues/462) | keep the indentation of lists | June 2020, open |
+| [904](https://github.com/mikefarah/yq/issues/904) | `-i` changes spaces and line breaks in other places | July 2021, closed as a known issue |
+| [1248](https://github.com/mikefarah/yq/issues/1248) | blank lines are gone, and comments are further to the right | June 2022, closed as a known issue |
+
+The author of yq explains in them that this comes from the library that reads the YAML. The first way below and the last one keep all of this,
+because they do not write the other lines again. The two between them have limits, which stand there.
 
 <!-- file: compose.yml -->
 ```yaml
