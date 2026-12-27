@@ -76,7 +76,7 @@ note: overlays/prod/kustomization.yaml: images[2].newTag is a new key
 changed overlays/prod/kustomization.yaml (3 lines added, 10 stay exactly as they are)
 $ confq set overlays/dev/kustomization.yaml images '[{name: ghcr.io/shop/web, newTag: "1.11"}]'
 note: overlays/dev/kustomization.yaml: images is a new key
-changed overlays/dev/kustomization.yaml (1 line added, 2 stay exactly as they are)
+changed overlays/dev/kustomization.yaml (3 lines added, 2 stay exactly as they are)
 ```
 
 The new item is the last one of the list. The last line does the same for a file without `images:`.

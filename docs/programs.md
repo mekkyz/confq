@@ -491,5 +491,5 @@ $ confq get compose.yml /services/web
 image: nginx:1.29
 ```
 
-Its paths work in all other commands too. If a `test` fails, nothing is written and the exit code is 1. A patch with 1000 operations can
-[take 10 to 20 seconds](how-it-works.md#limits).
+Its paths work in all other commands too. If a `test` fails, nothing is written and the exit code is 1. A patch with 1000 operations
+takes about a second, and [some operations take longer](how-it-works.md#limits).

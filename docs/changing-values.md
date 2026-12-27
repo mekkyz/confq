@@ -80,6 +80,9 @@ A value such as `{{ name }}` for Ansible gets quotes too, because [many programs
 A note says so, and `--yaml` leaves them out. A value for Helm, such as `{{ .Values.image }}`, and any value in a file
 that has one get quotes only in place of a text.
 
+A new text such as `no` or `22:22`, which some programs read as true, false or a number, gets quotes as well, unless a word of the same
+kind has none in its place or beside it. A note says so, and `--yaml` leaves the quotes out.
+
 If the old value is something else, or the key is new, the new value is read as YAML. A version would lose its zero there, and a note says
 so. `--text` keeps it a text:
 
@@ -125,12 +128,61 @@ note: compose.yml: line 4: # the slim one works now is read as a comment, use --
 dry run, nothing was written (1 line changed, 9 stay exactly as they are)
 ```
 
-The new comment takes the place of the old one on that line. For a list or a map, this is the comment on its last line. If
-a list or a map over several lines becomes one in brackets, the old comment stays too. Without `--yaml`,
-the `#` becomes a part of the text, and a note says so.
+The new comment takes the place of the old one on that line. A comment beside the last entry of a map or a list over several lines is
+about this entry, so it goes with it. Without `--yaml`, the `#` becomes a part of the text, and a note says so.
 
 If you give no new comment, the old one stays, and then it can be wrong. For a GitHub action such as `uses: actions/checkout@3d3c42e # v7`,
 give both at once: `'actions/checkout@9f69817 # v8' --yaml`. If you forget it, a note reminds you of a comment that is only a version.
+
+## Replace a whole map or a whole list
+
+If you give a map or a list new contents, only what is different changes. Here one port is new and one variable is gone:
+
+<!-- file: shop.yml -->
+```yaml
+web:
+  # built each night
+  image: shop/web:1.4   # not 1.5
+  ports:
+    - "8080:80" # the page
+  environment:
+    VERSION: 1.10
+    # only for tests
+    DEBUG: true
+```
+
+```console
+$ confq set shop.yml web '{image: "shop/web:1.4", ports: ["8080:80", 22:22], environment: {VERSION: 1.10}}'
+note: shop.yml: line 8: this comment goes with the old value: # only for tests
+changed shop.yml (1 line added, 2 removed, 7 stay exactly as they are)
+$ cat shop.yml
+web:
+  # built each night
+  image: shop/web:1.4   # not 1.5
+  ports:
+    - "8080:80" # the page
+    - "22:22"
+  environment:
+    VERSION: 1.10
+```
+
+- What stays keeps every character: its comments, its quotes, the number `1.10`, anchors and empty lines. The order of the keys does not
+  matter.
+- An item of a list is found again if it is the same, then by its `name`, `id` or `key`, or by another key that is different in each item,
+  and then by its place. If the items have another order, each one takes its comments along.
+- What goes takes its own comments along, and a note names them.
+- What is new gets the lines, the brackets and the quotes of the entries beside it. With `--yaml`, a new word stays as you typed it.
+- If a map takes keys from another one with `<<`, a key with another value is added to the map itself. If one of these keys has to go,
+  the map gets all of its keys without `<<`, and a note says so.
+- Contents with comments of their own replace the old ones as they are, unless the comments are the same.
+- To write the same data in another form, such as a list in brackets, use [`confq edit`](commands/confq-edit.md).
+
+The new contents can also come from another program. With `--yaml`, `--stdin` reads them as YAML or JSON:
+
+<!-- not run: needs jq -->
+```sh
+confq get shop.yml web.environment --format json | jq .value | confq set other.yml web.environment --stdin --yaml
+```
 
 ## A text over several lines
 

@@ -16,6 +16,20 @@
 //! assert_eq!(editor.finish()?.text, "name: demo\nweb: # the page\n  port:   8080\n");
 //! # Ok::<(), confq_core::Problem>(())
 //! ```
+//!
+//! If a program has data and wants it in a file, [`Editor::assign`] writes only what is different, in YAML, JSON, TOML, HCL, `.env` and
+//! INI. What stays keeps its comments, its quotes and numbers such as `1.10`:
+//!
+//! ```
+//! use confq_core::{Editor, parse_named};
+//!
+//! let tree = parse_named("Cargo.toml", "[package]\nname = 'shop' # ours\nversion = \"1.0\"\n").valid()?;
+//! let mut editor = Editor::new(&tree)?;
+//! editor.assign(0, &"package".parse()?, r#"{"name": "shop", "version": "1.1", "edition": "2024"}"#)?;
+//! let expected = "[package]\nname = 'shop' # ours\nversion = \"1.1\"\nedition = \"2024\"\n";
+//! assert_eq!(editor.finish()?.text, expected);
+//! # Ok::<(), confq_core::Problem>(())
+//! ```
 #![forbid(unsafe_code)]
 
 mod address;

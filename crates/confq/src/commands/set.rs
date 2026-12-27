@@ -28,6 +28,7 @@ All changes are made or none. TOML and HCL work too. In .env and INI, all is tex
 A text stays a text and keeps its quotes: \"3.9\" becomes \"3.10\" and not the
 number 3.1. In place of anything else, and for a new key, VALUE is read as YAML:
 8080 is a number, '[a, b]' is a list. --text and --yaml choose for all values.
+With a whole new map or list, only what is different changes.
 
 If only the last key of PATH is missing, it is added at the end of its map. A
 new key that looks like a typo needs --create. [+] adds an item at the end of a

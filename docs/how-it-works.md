@@ -57,7 +57,9 @@ If a command changes many files, it changes all of them or none. If it is killed
 - `confq set` and `confq delete` with `[*]` change 2000 values of one file in less than a second. The same goes for JSON files. If the
   values are aliases, or have an anchor that an alias uses, confq checks each one on its own. Then 1000 of them can take a few seconds, and
   2000 of them ten seconds or more.
-- `confq patch` checks each operation on its own. With 1000 operations for a file of 100 KB, that took 10 to 20 seconds on a laptop.
+- `confq patch`, `confq set` with many pairs of a path and a value, and a whole new map or list also change 1000 places of a file of 1 MB in
+  about a second. A `test`, a `move` or a `copy`, a number in a list, or a step that needs the one before it is checked on its own. 1000 of
+  those take 10 to 20 seconds for a file of 100 KB.
 
 confq never connects to the internet and has no settings file. It makes no backup either, so git is your way back. To check it on your own
 file, look at `git diff` after a change, or [ask Docker Compose before and after](way-back.md#check-it-yourself).

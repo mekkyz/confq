@@ -92,7 +92,8 @@ pass show shop/db | confq set .env DB_PASSWORD --stdin
 
 - This works in every file that `set` knows, also in YAML, JSON and TOML, and there too no message and no `--dry-run` shows the old or the new
   value.
-- The value is always a text, exactly as it comes in. So `0123`, `"x"` and `a # b` stay what they are.
+- The value is a text, exactly as it comes in. So `0123`, `"x"` and `a # b` stay what they are. In YAML, JSON, TOML and Terraform, `--yaml`
+  reads [a map or a list](changing-values.md#replace-a-whole-map-or-a-whole-list) from it instead.
 - One line break at the end is not a part of it, because `echo` and most editors add one. All other line breaks and blanks stay. For a key
   file that needs its last line break, add an empty line: `(cat key.pem; echo) | confq set k8s/secret.yml 'stringData."tls.key"' --stdin`.
 - If nothing comes in, nothing is written, because then mostly the command in front of the pipe has failed.

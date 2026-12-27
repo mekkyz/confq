@@ -83,9 +83,9 @@ $ confq diff compose.yml script.yml
 + services.cache: map with 5 keys
 $ confq set compose.yml 'services.web.ports[+]' 8443:8443 services.cache "$(confq get script.yml services.cache)"
 note: compose.yml: services.cache is a new key
-changed compose.yml (2 lines added, 7 stay exactly as they are)
+changed compose.yml (7 lines added, 7 stay exactly as they are)
 $ confq delete compose.yml 'services.web.ports[0]' 'services.web.ports[1]'
-changed compose.yml (2 lines removed, 7 stay exactly as they are)
+changed compose.yml (2 lines removed, 12 stay exactly as they are)
 $ confq diff compose.yml script.yml
 no difference in meaning
 ```

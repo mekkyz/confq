@@ -9,7 +9,7 @@ confq set FILE:LINE VALUE [OPTIONS]
 
 All changes are made or none. TOML and HCL work too. In `.env` and INI, all is text.
 
-A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the number `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. `--text` and `--yaml` choose for all values.
+A text stays a text and keeps its quotes: `"3.9"` becomes `"3.10"` and not the number `3.1`. In place of anything else, and for a new key, `VALUE` is read as YAML: 8080 is a number, `[a, b]` is a list. `--text` and `--yaml` choose for all values. With a whole new map or list, only what is different changes.
 
 If only the last key of `PATH` is missing, it is added at the end of its map. A new key that looks like a typo needs `--create`. `[+]` adds an item at the end of a list, `[-1]` is the last one, `[name=web]` the item with this name, which `--create` adds, and `[*]` every entry of all documents. `--first`, `--before` and `--after` are for something new, and `--if-missing` adds an item only if no equal one is there.
 
@@ -47,7 +47,7 @@ $ confq set compose.yml 'services.web.ports[+]' 8443:443 --if-missing --dry-run
    web:
      image: nginx:1.29   # the page
 -    ports: ["80:80"]
-+    ports: ["80:80", 8443:443]
++    ports: ["80:80", "8443:443"]
      environment: {DEBUG: no}
    db:
      image: postgres:18
@@ -184,7 +184,7 @@ A new tag for images, `VALUE` is such as `shop/*:2.1`.
 
 ### `--stdin`
 
-Take the `VALUE` from standard input, as a text.
+Take `VALUE` from standard input, as a text or `--yaml`.
 
 ### `--create`
 

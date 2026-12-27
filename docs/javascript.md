@@ -134,8 +134,9 @@ environment:
   PORT: "5432"
 ```
 
-With `set`, a list or an object replaces everything that was at the path. A comment inside can go with the old entries, and then
-`doc.notes` says so. To change only some keys of a map, use `assign`, which works like `Object.assign`:
+With `set`, a list or an object becomes all that is at the path, and only what is different changes. So you can get an object, change it and
+set it again: what is the same keeps its comments, its quotes and a number such as `1.10`. An entry that is not in the new one goes with its
+comments, and then `doc.notes` says so. To change only some keys of a map, use `assign`, which works like `Object.assign`:
 
 ```js
 const env = doc.get("services.db.environment");
@@ -154,8 +155,8 @@ TZ: UTC
 What is the same stays as it is written, with its comments, and new keys go to the end. A key that is not in the object stays too. If one
 of the values cannot be written, none is.
 
-A list or an object inside that is different, or has its keys in another order, is replaced as a whole: its comments go, `1.10` becomes
-`1.1`, and a date becomes a text. To keep them, name the inner map in the path, as above.
+The same goes for a list or an object inside. An item of a list is found again if it is the same, then by its `name`, `id` or `key`, and
+then by its place. If the keys of an object have another order, the ones in the file get it too, each one with its comments.
 
 A tag of your own programs, such as `!ENV` in `password: !ENV PASSWORD`, stays in front of the new value, and a note says so. With
 `{ parse: true }` in `set`, the new value comes without it.
@@ -344,8 +345,7 @@ strict = true
 ```
 
 TOML has no null, so `null` is an error there. A date is a string here too, and `{ parse: true }` reads a string as TOML. If you give a list
-or an object, only what is different changes here, also for a whole table such as `[project]`. The rest keeps its lines and comments, and a
-date stays a date.
+or an object, only what is different changes here too, also for a whole table such as `[project]`, and a date stays a date.
 [The page about TOML](toml.md) has more.
 
 ## Good to know

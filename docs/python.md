@@ -139,8 +139,9 @@ environment:
   PORT: "5432"
 ```
 
-With `set`, a list or a dict replaces everything that was at the path. A comment inside can go with the old entries, and then
-`doc.notes` says so. To change only some keys of a map, use `update`, which works as in a dict:
+With `set`, a list or a dict becomes all that is at the path, and only what is different changes. So you can get a dict, change it and set it
+again: what is the same keeps its comments, its quotes and a number such as `1.10`. An entry that is not in the new one goes with its
+comments, and then `doc.notes` says so. To change only some keys of a map, use `update`, which works as in a dict:
 
 ```python
 env = doc.get("services.db.environment")
@@ -159,8 +160,8 @@ TZ: UTC
 What is the same stays as it is written, with its comments, and new keys go to the end. A key that is not in the dict stays too. If one of
 the values cannot be written, none is.
 
-A list or a dict inside that is different, or has its keys in another order, is replaced as a whole: its comments go, `1.10` becomes `1.1`,
-and a date becomes a text. To keep them, name the inner map in the path, as above.
+The same goes for a list or a dict inside. An item of a list is found again if it is the same, then by its `name`, `id` or `key`, and then by
+its place. If the keys of a dict have another order, the ones in the file get it too, each one with its comments.
 
 A tag of your own programs, such as `!ENV` in `password: !ENV PASSWORD`, stays in front of the new value, and a note says so. With
 `parse=True` in `set`, the new value comes without it.
@@ -340,8 +341,7 @@ strict = true
 ```
 
 TOML has no null, so `None` is an error there. A date is a `str` here too, and `parse=True` reads a `str` as TOML. If you give a list or a
-dict, only what is different changes here, also for a whole table such as `[project]`. The rest keeps its lines and comments, and a date
-stays a date.
+dict, only what is different changes here too, also for a whole table such as `[project]`, and a date stays a date.
 [The page about TOML](toml.md) has more.
 
 ## Good to know

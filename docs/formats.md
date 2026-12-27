@@ -29,7 +29,8 @@ A command that cannot work in a file says so and changes nothing. The exit code 
 - In a `.env` file, a line can use the ones above it, as in `URL=http://$HOST`. So `sort` stops.
 - In [`.env`](env.md) and INI files, every value is a text. So a map stays a text or stops, `set` has no `--yaml` and no `--tag` there, and
   an [expression](expressions.md) needs `tonumber` to calculate.
-- In TOML and Terraform, what stays the same in a map [keeps its lines and comments](toml.md#give-a-table-new-contents).
+- With a whole new map or list, only what is different changes, in [YAML and JSON](changing-values.md#replace-a-whole-map-or-a-whole-list)
+  as in [TOML](toml.md#give-a-table-new-contents) and Terraform.
 - A folder as `FILE` means its YAML files. The others are found with a pattern in quotes, such as `'**/*.toml'`. Only `validate` also takes
   the `Cargo.toml` and `pyproject.toml` of a folder.
 
