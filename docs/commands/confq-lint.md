@@ -20,7 +20,7 @@ A comment allows a value that is right as it is:
 // confq: ignore duplicate-key     the same in a JSON file
 ```
 
-Templates (Helm, Jinja) only become YAML when they run, so not everything in them is checked. Notes name the first line that is probably a mistake, values such as no without quotes, and keys that appear twice. They do not change the exit code. What is wrong without the template too, such as a merge conflict, is a finding.
+Templates (Helm, Jinja) only become YAML when they run, so not everything in them is checked. Notes name the first line that is probably a mistake, values such as no without quotes, and keys that appear twice. They do not change the exit code.
 
 ## Examples
 
@@ -136,13 +136,13 @@ helm template . | confq lint -
 
 `--format <FORMAT>`
 
-How to show it: text, json, github, gitlab, sarif or junit.
+text, json, github, gitlab, sarif or junit.
 
 ### `--output`
 
 `--output <FILE>`
 
-Write what was found into this file, and not to standard output.
+Write the findings into this file.
 
 ### `--language`
 

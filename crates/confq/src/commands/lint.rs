@@ -53,8 +53,7 @@ A comment allows a value that is right as it is:
 
 Templates (Helm, Jinja) only become YAML when they run, so not everything in them
 is checked. Notes name the first line that is probably a mistake, values such as
-no without quotes, and keys that appear twice. They do not change the exit code.
-What is wrong without the template too, such as a merge conflict, is a finding.",
+no without quotes, and keys that appear twice. They do not change the exit code.",
     usage: "FILE... [OPTIONS]",
     examples: "
   confq lint compose.yml
@@ -65,7 +64,6 @@ What is wrong without the template too, such as a merge conflict, is a finding."
   confq lint --format github .   # notes at the lines of a pull request
   confq lint --format gitlab . > gl-code-quality-report.json
   confq lint --format sarif . > lint.sarif || true
-  confq lint --format junit --output report.xml .   # for Jenkins and others
   helm template . | confq lint -",
     define,
     run,

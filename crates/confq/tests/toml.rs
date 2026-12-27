@@ -817,6 +817,18 @@ fn a_new_text_in_quotes_is_the_text_in_them() {
     assert!(place.read("a.tf").contains("  a = \"\\\"y\\\"\"\n"));
 }
 
+#[test]
+fn a_version_in_quotes_for_many_packages_keeps_their_signs() {
+    let place = Workplace::new(&[("Cargo.toml", "[dependencies]\na = \"=1\"\nb = '~1.2'\nc = \"1\"\n")]);
+    place
+        .run(&["set", "Cargo.toml", "dependencies[*]", "\"2\""])
+        .says(0, &["2 versions keep the sign in front"]);
+    assert_eq!(
+        place.read("Cargo.toml"),
+        "[dependencies]\na = \"=2\"\nb = '~2'\nc = \"2\"\n"
+    );
+}
+
 /// 8000 tables took 5 seconds, and each more than the one before.
 #[test]
 fn many_tables_go_quickly() {

@@ -336,7 +336,9 @@ fn replaced_aliases(tree: &Tree, changes: &[Change]) -> Vec<Note> {
             return None;
         };
         let old = tree.find(change.document, &change.path).ok()?.value;
-        if tree.node(old).kind != Kind::Alias || new.starts_with('*') {
+        // without an anchor it can be a password that lacks its quotes
+        let is_alias = tree.anchors().target(old).is_some();
+        if !is_alias || new.starts_with('*') {
             return None;
         }
         let message = format!("the new value takes the place of the alias *{}", tree.alias(old));

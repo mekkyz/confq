@@ -4,14 +4,18 @@
 #[cfg(test)]
 mod workplace;
 
+#[cfg(test)]
 use std::path::Path;
+#[cfg(test)]
 use workplace::{Ran, Workplace};
 
+#[cfg(test)]
 fn action() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../action.yml")).unwrap()
 }
 
 /// Runs the step that checks the files as the runner of GitHub does.
+#[cfg(test)]
 fn check(place: &Workplace, inputs: &[(&str, &str)]) -> Ran {
     let script = place.run(&["get", "action.yml", "runs.steps[1].run"]).output;
     let program = Path::new(env!("CARGO_BIN_EXE_confq")).parent().unwrap();

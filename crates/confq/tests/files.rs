@@ -1430,6 +1430,9 @@ fn a_report_for_build_servers_goes_into_a_file() {
         .expect(1, "", &[]);
     assert!(place.read("v.json").contains("\"rule\": \"unknown-key\""));
 
+    let ran = place.run(&["validate", "--output", "json", "compose.yml"]);
+    let tip = "did you mean confq validate --format json compose.yml";
+    ran.expect(2, "", &["--output names a file, and json is a format", tip]);
     // a report never takes the place of a file to check
     place.write("b.json", "{\"a\": 1}\n");
     let before = place.all();

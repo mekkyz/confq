@@ -144,6 +144,12 @@ fn in_double_quotes(tree: &Tree, document: usize, typed: &str) -> Option<Address
 
 /// Quotes make a key of `1`, but a list has no keys, so `ports."1"` is its second item.
 fn say_number_in_quotes(typed: &str, path: &Path) {
+    let steps: Option<Path> = typed.parse().ok();
+    // the number can also be a key further up
+    let is_key = |digits: &str| {
+        let mut steps = steps.iter().flat_map(Path::steps).zip(path.steps());
+        steps.any(|(typed, found)| typed.as_key() == Some(digits) && found.as_key() == Some(digits))
+    };
     let is_item = |digits: &&str| {
         let number = digits
             .parse()
@@ -152,7 +158,7 @@ fn say_number_in_quotes(typed: &str, path: &Path) {
         let is_whole_key = typed
             .split('.')
             .any(|key| key.split('[').next() == Some(&format!("\"{digits}\"")));
-        is_whole_key && number.is_some_and(|number| path.steps().contains(&Step::Index(number)))
+        is_whole_key && !is_key(digits) && number.is_some_and(|number| path.steps().contains(&Step::Index(number)))
     };
     let mut quoted = typed.split('"').skip(1).step_by(2);
     if let Some(digits) = quoted.find(is_item) {

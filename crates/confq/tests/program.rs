@@ -521,6 +521,7 @@ fn the_action_and_the_hook_check_files_with_odd_names() {
                 ("FILES", files),
                 ("EXCLUDE", exclude),
                 ("IGNORE", ignore),
+                ("CHECK", "lint"),
                 ("PATH", &path),
             ])
             .current_dir(place.path(""))
@@ -1008,10 +1009,6 @@ fn the_flags_for_json_of_other_programs_lead_to_the_right_one() {
         (&["get", "a.yml", "a", "-o", "json"], "get a.yml a --format json"),
         (&["paths", "-ojson", "a.yml"], "paths --format json a.yml"),
         (&["lint", "a.yml", "-o=json"], "lint a.yml --format json"),
-        (
-            &["validate", "--output", "json", "a.yml"],
-            "validate --format json a.yml",
-        ),
         (&["log", "a.yml", "--output=json"], "log a.yml --format json"),
         (&["diff", "a.yml", "a.yml", "--json"], "diff a.yml a.yml --format json"),
         (

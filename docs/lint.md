@@ -169,7 +169,7 @@ operator: =
 
 ```console
 $ confq lint refused-value.yml
-refused-value.yml:1:8: There is no date 2026-02-30, so PyYAML stops here, and others read a text. Correct it, or write "2026-02-30" in quotes if it is a text. (refused-value)
+refused-value.yml:1:8: There is no date 2026-02-30, so PyYAML stops here. Correct it, or write "2026-02-30" in quotes if it is a text. (refused-value)
 refused-value.yml:2:11: PyYAML stops at = without quotes, others read it as text. Write "=" in quotes. (refused-value)
 2 findings in 1 file
 ```

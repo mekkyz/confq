@@ -23,19 +23,8 @@ pub(super) fn findings_arguments(command: Command) -> Command {
                 .value_hint(ValueHint::AnyPath)
                 .help("Files, folders or patterns, - is standard input"),
         )
-        .arg(option(
-            "format",
-            "FORMAT",
-            "How to show it: text, json, github, gitlab, sarif\nor junit",
-        ))
-        .arg(
-            option(
-                "output",
-                "FILE",
-                "Write what was found into this file, and not to\nstandard output",
-            )
-            .value_hint(ValueHint::FilePath),
-        )
+        .arg(option("format", "FORMAT", "text, json, github, gitlab, sarif or junit"))
+        .arg(option("output", "FILE", "Write the findings into this file").value_hint(ValueHint::FilePath))
         .arg(language())
         .arg(ignore())
         .arg(
@@ -71,6 +60,11 @@ pub(super) fn output(call: &Call, names: &[String]) -> Result<Option<String>> {
     let Some(output) = call.value("output").filter(|output| output != STANDARD_INPUT) else {
         return Ok(None);
     };
+    // for many programs, this flag names the format
+    if Format::ALL.iter().any(|format| format.name() == output) {
+        let failure = Failure::wrong_use(format!("--output names a file, and {output} is a format"));
+        return Err(failure.tip(call.did_you_mean_flag(("--output", &output), &["--format", &output])));
+    }
     if is_yaml_name(&output) || names.iter().any(|name| is_same_file(name, &output)) {
         let failure = Failure::wrong_use(format!("--output {output} would write the report over a file to check"));
         return Err(failure.tip("name a new file, such as --output report.xml"));

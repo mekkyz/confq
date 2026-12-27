@@ -199,10 +199,16 @@ fn a_key_in_single_quotes_gets_a_tip() {
 
 #[test]
 fn a_number_in_quotes_is_an_item_of_a_list_and_a_note_says_so() {
-    let place = Workplace::new(&[("a.yml", "l: [a, b]\nm: {\"1\": c}\n")]);
+    let place = Workplace::new(&[("a.yml", "l: [a, b]\nm: {\"1\": c}\nn: {\"1\": [d, e]}\n")]);
     let note = "note: \"1\" in the path is the item [1], because this is a list and has no keys\n";
     place.run(&["get", "a.yml", "l.\"1\""]).expect(0, "b\n", &[note]);
-    for (path, expected) in [("m.\"1\"", "c\n"), ("m.1", "c\n"), ("l.1", "b\n"), ("l[1]", "b\n")] {
+    for (path, expected) in [
+        ("m.\"1\"", "c\n"),
+        ("m.1", "c\n"),
+        ("n.\"1\"[1]", "e\n"),
+        ("l.1", "b\n"),
+        ("l[1]", "b\n"),
+    ] {
         let ran = place.run(&["get", "a.yml", path]);
         assert_eq!((ran.output.as_str(), ran.messages.as_str()), (expected, ""), "{path}");
     }

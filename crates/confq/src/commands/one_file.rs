@@ -861,9 +861,11 @@ impl Changing<'_> {
         options: SetOptions,
     ) -> Vec<((usize, Path), String)> {
         let is_for_many = now.is_toml() && work.has_star() && options.read_as == ReadAs::LikeBefore;
+        let inside = |quote| value.trim().strip_prefix(quote)?.strip_suffix(quote);
+        let version = ['"', '\''].into_iter().find_map(inside).unwrap_or(value);
         let with_sign = |(document, path): &(usize, Path)| {
             let old = now.find(*document, path).ok()?.value;
-            with_same_sign(path, &now.value(old), value)
+            with_same_sign(path, &now.value(old), version)
         };
         let mut signs = Vec::new();
         let values = places.iter().map(|place| {

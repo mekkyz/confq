@@ -54,7 +54,7 @@ pub(crate) fn check(word: &str, reading: &Reading, key: &str, is_key: bool) -> O
             ))
         }
         Form::Date if calendar(word) != Some(Calendar::Everywhere) => {
-            let message = format!("There is no date {shown}, so PyYAML stops here, and others read a text.");
+            let message = format!("There is no date {shown}, so PyYAML stops here.");
             Some((
                 Rule::RefusedValue,
                 message,

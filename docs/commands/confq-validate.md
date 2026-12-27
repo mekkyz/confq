@@ -181,13 +181,13 @@ A JSON Schema, or CustomResourceDefinitions.
 
 `--format <FORMAT>`
 
-How to show it: text, json, github, gitlab, sarif or junit.
+text, json, github, gitlab, sarif or junit.
 
 ### `--output`
 
 `--output <FILE>`
 
-Write what was found into this file, and not to standard output.
+Write the findings into this file.
 
 ### `--language`
 
