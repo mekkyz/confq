@@ -24,11 +24,70 @@ pub(super) enum Difference {
     Delete(NodeId),
 }
 
+impl Difference {
+    /// The value of the file whose text changes.
+    fn node(&self) -> NodeId {
+        match self {
+            Difference::Replace(node, _)
+            | Difference::Add(node, _)
+            | Difference::Insert(node, ..)
+            | Difference::Order(node, _)
+            | Difference::Delete(node) => *node,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Differences {
     pub(super) list: Vec<Difference>,
     /// Which new map or list belongs to an old one.
     pub(super) partners: HashMap<NodeId, NodeId>,
+}
+
+impl Differences {
+    /// Without the ones that an alias is in the way of, if its anchor changes too. The alias may have the right value afterwards.
+    /// `None` if there are no such ones, or nothing else.
+    pub(super) fn before_aliases(&self, tree: &Tree) -> Option<Differences> {
+        if tree.anchors().are_unused() {
+            return None;
+        }
+        let mut changing = HashSet::new();
+        for one in &self.list {
+            let node = one.node();
+            // nothing gets a new value from an anchor that goes
+            let first = match one {
+                Difference::Delete(_) => tree.parent(node),
+                _ => Some(node),
+            };
+            mark(tree, first, &mut changing);
+        }
+        let document = tree.node(self.list.first()?.node()).document as usize;
+        let mut waiting = HashSet::new();
+        for id in tree.below(tree.documents().get(document)?.root?) {
+            let target = tree.anchors().target(id);
+            // an anchor stands before its aliases, so another alias in it is known already
+            if target.is_some_and(|target| changing.contains(&target) || waiting.contains(&target)) {
+                mark(tree, Some(id), &mut waiting);
+            }
+        }
+        let waits = |one: &Difference| match one {
+            Difference::Delete(node) => tree.parent(*node).is_some_and(|around| waiting.contains(&around)),
+            _ => waiting.contains(&one.node()),
+        };
+        let list: Vec<Difference> = self.list.iter().filter(|one| !waits(one)).cloned().collect();
+        (!list.is_empty() && list.len() < self.list.len()).then(|| Differences {
+            list,
+            partners: self.partners.clone(),
+        })
+    }
+}
+
+/// A value and everything around it.
+fn mark(tree: &Tree, first: Option<NodeId>, marked: &mut HashSet<NodeId>) {
+    let mut next = first;
+    while let Some(id) = next.filter(|id| marked.insert(*id)) {
+        next = tree.parent(id);
+    }
 }
 
 pub(super) struct Comparison<'c> {
@@ -81,7 +140,9 @@ impl<'c> Comparison<'c> {
             let before = found.list.len();
             let inside = match kinds {
                 (Kind::Map, Kind::Map) if both_filled => self.entries(one, other, &mut found.list),
-                (Kind::List, Kind::List) if both_filled => Some(self.items(one, other, &mut found.list)),
+                (Kind::List, Kind::List) if both_filled && self.has_same_tag(one, other) => {
+                    Some(self.items(one, other, &mut found.list))
+                }
                 _ if self.is_same(one, other) => continue,
                 _ => None,
             };

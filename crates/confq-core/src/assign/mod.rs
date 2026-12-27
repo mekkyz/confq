@@ -22,8 +22,9 @@ use crate::entries::Places;
 use crate::expected::Checked;
 use crate::problem::{Note, Result};
 use crate::put::no_way;
-use crate::text::shown_name;
-use crate::tree::{Kind, NodeId, Tree};
+use crate::suggest::path_of;
+use crate::text::{Place, shown_name};
+use crate::tree::{Comment, Kind, NodeId, Tree};
 use crate::write::is_json;
 use difference::{Comparison, Difference, Differences};
 use meaning::{Meanings, Meant, Rules};
@@ -44,6 +45,10 @@ pub(crate) fn assign(places: &Places, old: NodeId, (new, root): (&Tree, NodeId),
     let is_filled = |tree: &Tree, id| tree.node(id).first.is_some() && !tree.node(id).has_action;
     let is_same_kind = places.node(old).kind == new.node(root).kind;
     if !is_same_kind || !is_filled(places.tree, old) || !is_filled(new, root) || !has_same_comments(places, old, new) {
+        return Err(no_way());
+    }
+    // what somebody types as YAML has no tag if it shows none
+    if given == GivenAs::Yaml && places.tree.explicit_tag(old) != new.explicit_tag(root) {
         return Err(no_way());
     }
     let actions = |tree: &Tree, id: NodeId| tree.below(id).any(|id| tree.node(id).has_action);
@@ -87,17 +92,23 @@ pub(crate) fn assign(places: &Places, old: NodeId, (new, root): (&Tree, NodeId),
         let Some((differences, is_same)) = assigning.compare(&now, here) else {
             return Err(no_way());
         };
-        if round == 0 {
-            notes = notes_about(places, &differences, new);
-        }
         if differences.list.is_empty() {
-            return if is_same && now.tree.problems().is_empty() {
+            let is_right = is_same && now.tree.problems().is_empty() && has_comments_at_same_places(&now, here, new);
+            return if is_right {
                 Ok(Assigned { text, checked, notes })
             } else {
                 Err(no_way())
             };
         }
-        let (after, more) = assigning.step(&now, here, &differences)?;
+        let first = differences.before_aliases(now.tree);
+        let done = first.and_then(|first| Some((make(&now, &first, new, given).ok()?, first)));
+        let (after, more) = if let Some((done, first)) = done {
+            add_notes(&mut notes, (places, &now), &first, new);
+            done
+        } else {
+            add_notes(&mut notes, (places, &now), &differences, new);
+            assigning.step(&now, here, &differences)?
+        };
         text = after;
         checked += more;
     }
@@ -177,6 +188,13 @@ fn way_to(tree: &Tree, id: NodeId) -> Vec<usize> {
     way
 }
 
+/// The comments in a value and on its last line.
+fn comments_of<'p>(places: &'p Places, id: NodeId) -> &'p [Comment] {
+    let end = places.end(id);
+    let end = crate::lines::line_end(places.text, end).max(end);
+    places.comments_between(places.start(id), end)
+}
+
 /// New data without comments keeps the ones of the file, and otherwise it has to bring all of them.
 fn has_same_comments(places: &Places, old: NodeId, new: &Tree) -> bool {
     if new.comments().next().is_none() {
@@ -187,15 +205,57 @@ fn has_same_comments(places: &Places, old: NodeId, new: &Tree) -> bool {
         texts.for_each(|text| *found.entry(text).or_default() += 1);
         found
     };
-    let end = places.end(old);
-    let end = crate::lines::line_end(places.text, end).max(end);
-    let inside = places.comments_between(places.start(old), end).iter();
-    let mut old = inside.map(|comment| places.comment_text(comment).to_string());
+    let mut old = comments_of(places, old)
+        .iter()
+        .map(|comment| places.comment_text(comment).to_string());
     count(&mut old) == count(&mut new.comment_texts().map(String::from))
 }
 
+/// Comments that come with the new data have to stand at the same entries.
+fn has_comments_at_same_places(places: &Places, id: NodeId, new: &Tree) -> bool {
+    if new.comments().next().is_none() {
+        return true;
+    }
+    let values = |tree: &Tree, top: NodeId| {
+        let single = tree.below(top).filter(|id| !tree.node(*id).is_collection());
+        let mut starts: Vec<u32> = single.map(|id| tree.node(id).span.start).collect();
+        starts.sort_unstable();
+        starts
+    };
+    let (starts, new_starts) = (values(places.tree, id), new.first_root().map(|root| values(new, root)));
+    let inside = comments_of(places, id).iter().map(|comment| {
+        let before = starts.partition_point(|start| *start < comment.span.start);
+        (before, places.comment_text(comment))
+    });
+    let wanted = new.comments().map(|comment| {
+        let before = |starts: &Vec<u32>| starts.partition_point(|start| *start < comment.span.start);
+        (new_starts.as_ref().map_or(0, before), new.raw(comment.span).trim_end())
+    });
+    inside.eq(wanted)
+}
+
+/// Adds what is new about this round. The lines are the ones of the first text.
+fn add_notes(notes: &mut Vec<Note>, (first, now): (&Places, &Places), differences: &Differences, new: &Tree) {
+    let more = notes_about((first, now), differences, new);
+    let is_known = |note: &Note| {
+        let is_same =
+            |other: &Note| other.message == note.message && (other.place == note.place || note.place.is_none());
+        notes.iter().any(is_same)
+    };
+    let more: Vec<Note> = more.into_iter().filter(|note| !is_known(note)).collect();
+    notes.extend(more);
+}
+
+/// The place of an alias in the first text. `None` if it is another one there.
+fn first_place(first: &Places, now: &Tree, alias: NodeId) -> Option<Place> {
+    let document = now.node(alias).document as usize;
+    let old = first.tree.find(document, &path_of(now, alias)).ok()?.value;
+    let is_same = first.tree.node(old).kind == Kind::Alias && first.tree.alias(old) == now.alias(alias);
+    is_same.then(|| first.tree.place_of(old))
+}
+
 /// What happens to aliases, and to values that get another meaning through one.
-fn notes_about(places: &Places, differences: &Differences, new: &Tree) -> Vec<Note> {
+fn notes_about((first, places): (&Places, &Places), differences: &Differences, new: &Tree) -> Vec<Note> {
     let tree = places.tree;
     let mut changed = Vec::new();
     let mut notes = Vec::new();
@@ -207,7 +267,9 @@ fn notes_about(places: &Places, differences: &Differences, new: &Tree) -> Vec<No
                 if is_alias {
                     let name = shown_name(tree.alias(*old));
                     let message = format!("the alias *{name} goes, because the new value here is another one");
-                    notes.push(Note::new(message).at(tree.place_of(*old)));
+                    let mut note = Note::new(message);
+                    note.place = first_place(first, tree, *old);
+                    notes.push(note);
                 }
             }
             Difference::Delete(old) => changed.push((*old, None)),
@@ -218,6 +280,10 @@ fn notes_about(places: &Places, differences: &Differences, new: &Tree) -> Vec<No
             Difference::Insert(list, ..) | Difference::Order(list, _) => changed.push((*list, None)),
         }
     }
-    notes.splice(0..0, notes_at_aliases(places, &changed, FOLLOWS_ANCHOR));
-    notes
+    let mut following = notes_at_aliases(places, &changed, FOLLOWS_ANCHOR);
+    if !std::ptr::eq(first.text, places.text) {
+        following.iter_mut().for_each(|note| note.place = None);
+    }
+    following.extend(notes);
+    following
 }

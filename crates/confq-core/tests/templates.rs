@@ -261,8 +261,8 @@ fn a_change_leaves_every_action_as_it_is() {
                 0,
                 "spec.strategy",
                 "{type: RollingUpdate}",
-                "\n    type: Recreate",
-                " {type: RollingUpdate}",
+                "type: Recreate",
+                "type: RollingUpdate",
             ),
             (
                 HELM,

@@ -190,6 +190,64 @@ fn new_entries_look_like_the_ones_beside_them() {
 }
 
 #[test]
+fn a_comment_that_somebody_typed_stands_where_it_was_typed() {
+    for (text, value) in [
+        ("- 1 # c\n- 2\n", "- 1\n- 2 # c\n"),
+        ("- 1\n- # c\n-\n", "- 1\n- 2 # c\n"),
+        ("a: 1 # c\nb: 2\n", "b: 2\na: 1 # c\n"),
+        ("a: 1 # c\nb: 2 # d\n", "a: 1 # c\n# d\nb: 3\n"),
+    ] {
+        let tree = crate::parse(text);
+        let mut editor = Editor::new(&tree).unwrap();
+        let options = SetOptions {
+            read_as: ReadAs::Yaml,
+            creates_path: false,
+        };
+        editor.set(0, &"".parse().unwrap(), value, options).unwrap();
+        assert_eq!(editor.finish().unwrap().text, value, "{text:?}");
+    }
+}
+
+#[test]
+fn an_alias_follows_its_anchor_and_goes_only_if_it_has_to() {
+    let note = |name: &str| format!("the alias *{name} gets the new value too");
+    let goes = "line 3, column 7: the alias *b goes, because the new value here is another one";
+    let base = "base: &b\n  r: 1 # c\ncopy: *b\n";
+    for (text, data, expected, notes) in [
+        (
+            base,
+            r#"{"base": {"r": 2}, "copy": {"r": 2}}"#,
+            base.replace('1', "2"),
+            vec![format!("line 3, column 7: {}", note("b"))],
+        ),
+        (
+            base,
+            r#"{"base": {"r": 2}, "copy": {"r": 1}}"#,
+            "base: &b\n  r: 2 # c\ncopy:\n  r: 1\n".into(),
+            vec![goes.into()],
+        ),
+        (
+            "base: &b\n  r: 1\nweb:\n  <<: *b\n  x: 1\n",
+            r#"{"base": {"r": 2, "s": 1}, "web": {"r": 2, "s": 1, "x": 3}}"#,
+            "base: &b\n  r: 2\n  s: 1\nweb:\n  <<: *b\n  x: 3\n".into(),
+            vec![format!("line 4, column 7: {}", note("b"))],
+        ),
+        (
+            "a: &b {x: 1, y: &z [1, 2]}\nc: *z\nd: [*b, 3]\n",
+            r#"{"a": {"x": 1, "y": [5, 2]}, "c": [5, 2], "d": [{"x": 1, "y": [5, 2]}, 4]}"#,
+            "a: &b {x: 1, y: &z [5, 2]}\nc: *z\nd: [*b, 4]\n".into(),
+            vec![
+                format!("line 2, column 4: {}", note("z")),
+                format!("line 3, column 5: {}", note("b")),
+            ],
+        ),
+    ] {
+        assert_eq!(yaml(text, "", data), expected, "{data}");
+        assert_eq!(self::notes(text, "", data), notes, "{data}");
+    }
+}
+
+#[test]
 fn quotes_that_somebody_typed_stay() {
     for (value, read_as, expected) in [
         ("'x'", ReadAs::Yaml, "- \"a\"\n- 'x'\n"),
