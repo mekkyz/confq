@@ -27,7 +27,7 @@ use confq_core::{
     is_package_in_toml, is_text_with_lines, json, parse, shown_action, still_named,
 };
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::str::FromStr;
 
 /// The tip for the one of several entries that cannot change. An example has to leave it out.
@@ -116,6 +116,14 @@ impl Work {
     /// The other ones never add a value.
     pub(super) fn is_set(&self) -> bool {
         matches!(self, Work::Set { .. })
+    }
+
+    /// The new value of `set`.
+    fn value(&self) -> Option<&str> {
+        match self {
+            Work::Set { value, .. } => Some(value),
+            _ => None,
+        }
     }
 
     pub(super) fn has_star(&self) -> bool {
@@ -212,6 +220,46 @@ impl Request {
 
     pub(super) fn has_tag(&self) -> bool {
         self.steps.iter().any(|work| matches!(work, Work::Tag { .. }))
+    }
+
+    /// True if a sentence repeats a word of a value from `--stdin`.
+    fn tells(&self, value: &str, sentence: &str) -> bool {
+        const SHORTEST: usize = 3;
+        let words = |text: &str| -> HashSet<String> {
+            let words = text.split(|letter: char| !letter.is_alphanumeric());
+            let long = words.filter(|word| word.chars().count() >= SHORTEST);
+            long.map(str::to_string).collect()
+        };
+        let is_open = !self.is_secret || self.options.read_as != ReadAs::Yaml;
+        !is_open && !words(value).is_disjoint(&words(sentence))
+    }
+
+    /// The names of keys, tags and aliases in the new value can be parts of a password too.
+    fn without_secret(&self, value: &str, problem: Problem) -> Problem {
+        if problem.is_missing() || matches!(problem.code, "missing-steps" | "through-alias") {
+            // about the file alone
+            return problem;
+        }
+        let hint = Some(problem.hint).filter(|hint| !self.tells(value, hint));
+        let message = if self.tells(value, &problem.message) {
+            "the new value does not fit, and the reason is not shown, because it has a part of the value in it".into()
+        } else {
+            problem.message
+        };
+        Problem {
+            message,
+            hint: hint.unwrap_or_default(),
+            ..problem
+        }
+    }
+
+    /// The same for notes.
+    pub(super) fn notes_without_secret(&self, notes: &mut Vec<Note>) {
+        let tells = |note: &Note| {
+            let mut values = self.steps.iter().filter_map(Work::value);
+            values.any(|value| self.tells(value, &note.message))
+        };
+        notes.retain(|note| !tells(note));
     }
 
     /// The same change at another path, and only where something is there.
@@ -793,7 +841,7 @@ impl Changing<'_> {
         if let Some(failure) = broken_value(call, source, request, value, &problem) {
             return failure;
         }
-        let mut problem = about_value(call, request, value, problem);
+        let mut problem = about_value(call, request, value, request.without_secret(value, problem));
         if problem.code == "missing-steps" {
             let is_star = matches!(wanted, Wanted::Path { address, .. } if misses_star(now, document, address));
             let reason = problem.message.split_once(". The rest");
@@ -1043,6 +1091,7 @@ pub(super) fn broken_value(
     if !problem.message.ends_with(first.message.as_str()) {
         return None;
     }
+    let first = request.without_secret(value, first.clone());
     let is_json = language_of(&source.name).json() == confq_core::Json::Expected;
     let reason = if is_json { "" } else { "this is not valid YAML: " };
     let message = format!("the new value: {reason}{first}");
@@ -1069,7 +1118,10 @@ fn as_text(call: &Call, request: &Request, value: &str) -> String {
     } else {
         "it as a text"
     };
-    if request.steps.len() == 1 && request.options.read_as == ReadAs::LikeBefore {
+    if request.is_secret {
+        let command = call.corrected_without("--yaml", "", "");
+        example(format!("{command} writes {what}"))
+    } else if request.steps.len() == 1 && request.options.read_as == ReadAs::LikeBefore {
         example(format!("{} writes {what}", call.with("--text")))
     } else {
         format!("{} writes {what}", shell_word(&json::string(value)))

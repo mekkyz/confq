@@ -182,3 +182,56 @@ fn neither_the_new_nor_the_old_value_is_shown() {
         }
     }
 }
+
+#[test]
+fn a_value_with_yaml_is_not_shown_either() {
+    let place = place();
+    let tip = "confq set a.yml db.password --stdin writes it as a text";
+    for (value, words) in [
+        ("a: hunter2: x", vec!["not valid YAML: line 1, column 11", tip]),
+        ("[hunter2", vec!["the [ is never closed", tip]),
+        ("@hunter2", vec!["a value cannot start with @", tip]),
+        ("*hunter2", vec![tip]),
+        ("# hunter2", vec!["is only a comment", tip]),
+    ] {
+        let set = ["set", "a.yml", "db.password", "--stdin", "--yaml"];
+        let run = place.run_with(value, &set);
+        run.says(2, &words);
+        assert!(!run.messages.contains("hunter"), "{value}: {}", run.messages);
+        assert_eq!(place.read("a.yml"), YAML, "{value}");
+    }
+    for value in [
+        "{hunter2: 1, hunter2: 2}",
+        "!hunter2 [",
+        "!hunter2 x",
+        "x # hunter2",
+        "&hunter2 x",
+        "<<: hunter2",
+        "!!int hunter2",
+        "\"\\hunter2\"",
+        "hunter2: [1\n",
+        "- hunter2\nhunter2:",
+        "0x_hunter2",
+        "{{ hunter2 }}",
+    ] {
+        for (name, path) in [
+            ("a.yml", "db.password"),
+            ("a.yml", "db.port"),
+            ("a.yml", "db.new"),
+            ("a.json", "password"),
+            ("a.toml", "db.password"),
+            ("a.toml", "db.new"),
+            ("k8s", "password"),
+        ] {
+            // each run is a new process
+            let all = [&[][..], &["--dry-run"], &["--format", "json"]];
+            let count = if name == "a.yml" { all.len() } else { 1 };
+            for more in all.into_iter().take(count) {
+                let place = self::place();
+                let run = place.run_with(value, &[&["set", name, path, "--stdin", "--yaml"], more].concat());
+                let shown = run.output + &run.messages;
+                assert!(!shown.contains("hunter"), "{value} {name} {path} {more:?}: {shown}");
+            }
+        }
+    }
+}
