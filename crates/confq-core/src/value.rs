@@ -1,10 +1,11 @@
 //! The value and the tag of a node, computed from its source.
 
+use crate::parser::json5;
 use crate::reader::{Reading, has_old_break, read};
 use crate::settings;
 use crate::text::break_length;
 use crate::toml;
-use crate::tree::{Kind, NodeId, Style, TagPrefix, Tree};
+use crate::tree::{Kind, NodeId, Style, Syntax, TagPrefix, Tree};
 use std::borrow::Cow;
 
 const BLANKS: [char; 2] = [' ', '\t'];
@@ -19,6 +20,11 @@ impl Tree<'_> {
         }
         if self.is_settings() {
             return settings::value(self.settings(), node.style, raw);
+        }
+        if self.syntax == Syntax::Json5
+            && let Some(value) = self.value_in_json5(id, raw)
+        {
+            return value;
         }
         match node.style {
             _ if node.kind == Kind::Alias => Cow::Borrowed(self.alias(id)),
@@ -52,6 +58,47 @@ impl Tree<'_> {
             }
             Style::Block | Style::Flow | Style::Empty => Cow::Borrowed(""),
         }
+    }
+
+    /// A text with what only JSON5 reads. Its numbers stay as they are written, see [`json5::number`].
+    fn value_in_json5<'text>(&'text self, id: NodeId, raw: &'text str) -> Option<Cow<'text, str>> {
+        match self.node(id).style {
+            Style::Single | Style::Double => json5::text(between_quotes(raw)).ok(),
+            Style::Plain if raw.contains('\\') => json5::text(raw).ok(),
+            _ => None,
+        }
+    }
+
+    /// A key such as `null` without quotes, or one without a blank behind its colon.
+    pub(crate) fn has_other_key(&self, id: NodeId) -> bool {
+        let is_key = self.is_key(id);
+        let value = self
+            .node(id)
+            .next
+            .filter(|_| is_key)
+            .map(|value| self.node(value).outer_start);
+        let between = value.and_then(|value| self.text().get(self.node(id).span.end as usize..value as usize));
+        let is_close = between.is_some_and(|between| between.ends_with(':'));
+        is_key && (is_close || crate::reader::read(self.raw(self.node(id).span)).needs_quotes())
+    }
+
+    /// `Infinity` as `.inf`, which every part of the library knows.
+    pub(crate) fn number_in_json5(&self, id: NodeId) -> Option<String> {
+        let node = self.node(id);
+        let is_number = self.syntax == Syntax::Json5 && node.style == Style::Plain && node.kind == Kind::Scalar;
+        json5::number(self.raw(node.span)).filter(|_| is_number)
+    }
+
+    fn is_key(&self, id: NodeId) -> bool {
+        let behind = self.text().get(self.node(id).span.end as usize..).unwrap_or_default();
+        // faster than a look at all entries
+        match behind.trim_start_matches([' ', '\t', '\n', '\r']).chars().next() {
+            Some(':') => return true,
+            Some(',' | '}' | ']') | None => return false,
+            _ => {}
+        }
+        let map = self.parent(id).filter(|map| self.node(*map).kind == Kind::Map);
+        map.is_some_and(|map| self.entries(map).any(|(key, _)| key == id))
     }
 
     /// The written tag with its `%TAG` prefix resolved.
@@ -113,7 +160,17 @@ impl Tree<'_> {
             // the words of YAML such as << and ~ mean nothing there
             Reading::TEXT
         } else if node.is_plain() {
-            read(&self.value(id))
+            let reading = match self.number_in_json5(id) {
+                Some(number) => read(&number),
+                None => read(&self.value(id)),
+            };
+            // the key null is a text there
+            let is_text = || self.syntax == Syntax::Json5 && self.is_key(id);
+            if reading.needs_quotes() && is_text() {
+                Reading::TEXT
+            } else {
+                reading
+            }
         } else if node.kind == Kind::Scalar && has_old_break(self.raw(node.span)) {
             Reading::OLD_BREAK
         } else {

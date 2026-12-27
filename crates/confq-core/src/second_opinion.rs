@@ -60,6 +60,7 @@ mod granit {
     use crate::problem::{Problem, Result};
     use crate::text::BYTE_ORDER_MARK;
     use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit, Walk};
+    use crate::write::double_quoted;
     use granit_parser::{Event, Parser, ScalarStyle};
     use std::borrow::Cow;
     use std::collections::HashMap;
@@ -101,6 +102,8 @@ mod granit {
     fn compare_with(tree: &Tree, is_like_libyaml: bool) -> Result<SecondOpinion> {
         let text = if tree.syntax == Syntax::JsonLines {
             as_documents(tree.text())
+        } else if tree.syntax == Syntax::Json5 {
+            as_yaml(tree).into()
         } else if tree.is_json() {
             without_comments(tree)
         } else {
@@ -170,6 +173,26 @@ mod granit {
         }
     }
 
+    /// JSON5 with its keys and texts in double quotes, because the second parser only knows YAML.
+    fn as_yaml(tree: &Tree) -> String {
+        let text = without_comments(tree);
+        let mut written = String::with_capacity(text.len());
+        let mut at = 0;
+        for id in tree.documents().iter().filter_map(|document| document.root) {
+            for id in tree.below(id).filter(|id| tree.node(*id).kind == Kind::Scalar) {
+                let step = step(tree, id);
+                let span = tree.node(id).span.range();
+                written.push_str(text.get(at..span.start).unwrap_or_default());
+                match step.style {
+                    Some(Style::Double) => written.push_str(&double_quoted(&step.value)),
+                    _ => written.push_str(&step.value),
+                }
+                at = span.end;
+            }
+        }
+        written + text.get(at..).unwrap_or_default()
+    }
+
     /// It does not know that a line can be a document.
     fn as_documents(text: &str) -> Cow<'_, str> {
         let lines = text.trim_start_matches(BYTE_ORDER_MARK).split(['\n', '\r']);
@@ -189,7 +212,11 @@ mod granit {
         Step {
             kind: Some(node.kind),
             value: tree.value(id),
-            style: Some(node.style),
+            style: Some(match node.style {
+                Style::Single if tree.syntax == Syntax::Json5 => Style::Double,
+                Style::Plain if tree.syntax == Syntax::Json5 && !tree.reading(id).needs_quotes() => Style::Double,
+                style => style,
+            }),
             tag: tree.explicit_tag(id),
             anchor: tree.anchor(id).map(Cow::Borrowed),
         }

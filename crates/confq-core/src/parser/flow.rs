@@ -95,7 +95,8 @@ impl Parser<'_> {
             Next::Comma => frame.item.is_some_and(|item| item.is_closed),
             _ => false,
         };
-        let is_colon = byte == Some(b':') && (is_space(after) || is_flow_mark(after) || may_follow_directly);
+        let is_colon =
+            byte == Some(b':') && (is_space(after) || is_flow_mark(after) || may_follow_directly || self.is_json5());
         let is_end = is_close || byte == Some(b',');
         match frame.next {
             Next::Comma => self.after_entry(at, is_close, is_colon),

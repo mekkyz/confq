@@ -6,6 +6,7 @@ mod characters;
 mod documents;
 mod flow;
 mod json;
+pub(crate) mod json5;
 mod mistakes;
 mod recover;
 mod scalar;

@@ -51,7 +51,7 @@ entries are on one line and have comments, `sort` stops, because it is not clear
 | File | How it is read |
 |---|---|
 | `.json`, `.jsonc`, `.code-workspace` | as JSON. Without comments, a text that is YAML but not JSON is read as YAML |
-| `.json5` | as JSON5, with the [limits below](#json5). A text that is YAML without brackets is read as YAML |
+| `.json5` | as [JSON5](#json5). A text that is YAML without brackets is read as YAML |
 | `.jsonl`, `.ndjson` | as [JSON Lines](#json-lines), with one value on each line |
 | `.yml`, `.yaml`, also `web.yml.j2` | always as YAML, where `//` is part of a text. If it is JSON with comments, a change that would damage them stops |
 | any other name, such as `.babelrc`, and `-` | as JSON with comments or as JSON Lines if it starts with `{` or `[` and makes no sense as YAML |
@@ -166,27 +166,34 @@ in [the guide for YAML](way-back.md).
 
 ## JSON5
 
-Single quotes, keys without quotes and numbers such as `0xFF` are read, and a new value gets double quotes. Some things that JSON5 allows
-cannot be read for certain. Then confq stops before it writes anything, and `lint` reports the file:
-
-- a text in single quotes with a backslash, an escape that JSON does not have, such as `\x41`, and a text over several lines
-- `Infinity`, `NaN`, and hexadecimal numbers such as `0XFF` or `-0xF`
-- a key without quotes that is `null`, `true` or `false`, or that has no space behind its colon
+All of JSON5 is read: single quotes, keys without quotes, a text that goes on in the next line behind a `\`, escapes such as `\'` and `\x41`,
+and numbers such as `Infinity`, `NaN`, `+1`, `.5` and `0xFF`. What you do not change stays as it is, and a new text gets double quotes:
 
 <!-- file: renovate.json5 -->
 ```json5
 {
   extends: ['config:recommended'], // the usual rules
   prTitle: 'it\'s an update',
+  prHourlyLimit: Infinity,
 }
 ```
 
 ```console
-$ confq set renovate.json5 prTitle update
-error: renovate.json5:3: this JSON5 cannot be read: a text in single quotes with a backslash cannot be read here
-
-  tip: write it in double quotes
+$ confq get renovate.json5 prTitle
+it's an update
+$ confq set renovate.json5 prHourlyLimit 5 prTitle "it's new"
+changed renovate.json5 (2 lines changed, 3 stay exactly as they are)
+$ tail -n 3 renovate.json5
+  prTitle: "it's new",
+  prHourlyLimit: 5,
+}
 ```
+
+- A new value is read as YAML, as in every file. So confq stops at a map or a list such as `{limit: NaN}`, which YAML reads in another way.
+  `confq edit` takes JSON5.
+- A comment with the invisible line break U+2028 or U+2029 in it is refused.
+- `split` stops if the parts would be YAML files that cannot hold what the JSON5 says. `--json` makes parts in JSON5.
+- `confq merge` solves no conflict in a file with something that only JSON5 knows, and leaves it to you.
 
 ## Find mistakes
 

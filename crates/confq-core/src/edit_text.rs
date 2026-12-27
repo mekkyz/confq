@@ -102,6 +102,10 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         edited
     };
     let is_json5 = places.tree.syntax == Syntax::Json5 && is_json5(&edited)?;
+    let read = |text| match is_json5 {
+        true => read_again(text, Syntax::Json5),
+        false => parse_value(text, places.tree.syntax),
+    };
     if places.tree.is_json() && read_again(&edited, places.tree.syntax).documents().is_empty() {
         let message = "there is no value in the text";
         return Err(Problem::new(
@@ -110,7 +114,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
             format!("write null, or delete the entry with {PROGRAM} delete"),
         ));
     }
-    let tree = parse_value(&edited, places.tree.syntax);
+    let tree = read(&edited);
     if places.tree.is_json() && (!tree.problems().is_empty() || has_commas_of_json(&tree)) {
         check_value(&read_again(&edited, places.tree.syntax), "")?;
     }
@@ -136,7 +140,7 @@ pub(crate) fn replace(places: &Places, document: usize, path: &Path, edited: &st
         .as_ref()
         .and_then(|_| other_number_note(places, &tree, tree.first_root()?));
     let edited = json.unwrap_or_else(|| edited.clone());
-    let tree = parse_value(&edited, places.tree.syntax);
+    let tree = read(&edited);
     let root = check_value(&tree, "")?;
     let documents = places.tree.documents();
     let needs_value = path.is_empty() && documents.len() > 1 && document == 0;

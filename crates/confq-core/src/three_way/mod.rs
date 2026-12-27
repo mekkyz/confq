@@ -275,6 +275,11 @@ fn block_of(text: &str, name: &str, json: Json) -> Result<Block> {
         let line = problem.place.map(|place| format!(" in line {}", place.line));
         refuse(format!("{name} has a mistake{}", line.unwrap_or_default()))
     })?;
+    if tree.has_only_json5() {
+        return Err(refuse(format!(
+            "{name} has a text, a key or a number that only JSON5 knows"
+        )));
+    }
     json::read(text).map_err(|line| {
         refuse(match tree.first_root() {
             Some(root) if tree.children(root).next().is_none() => format!("{name} has no entries"),

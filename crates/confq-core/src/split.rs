@@ -151,6 +151,11 @@ impl<'text> Tree<'text> {
             let message = "this is JSON with comments, and its parts would be YAML files that cannot hold them";
             return Err(Problem::new("json-comments", message, ""));
         }
+        if self.has_only_json5() {
+            let message =
+                "this JSON5 has a text or a number that YAML writes in another way, and its parts would be YAML files";
+            return Err(Problem::new("only-json5", message, ""));
+        }
         Ok(Some(parse(self.text())))
     }
 

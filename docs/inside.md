@@ -75,6 +75,8 @@ mistake in confq", the proof has stopped something. Nothing was written then, bu
 - `official_suite.rs`, `toml_suite.rs`, `schema_suite.rs` and `json_patch_suite.rs` in `confq-core/tests` run the tests that other people wrote
   for every program that reads YAML, TOML, JSON Schema and JSON Patch. On your computer, they only run if a variable names the folder with
   these tests, as in `TOML_TESTS=~/toml-test cargo test`. [test.yml](../.github/workflows/test.yml) brings all four.
+- `confq-core/tests/properties.rs` changes random `.properties` files and reads them with a second reader. With `JAVA=java cargo test`, Java
+  reads all of them too.
 - `confq/tests/documentation.rs` runs the commands of these pages and compares the output.
 - The fuzz tests in `confq-core/fuzz` and `confq/fuzz` make their own texts and also compare with libyaml. Each night,
   [random-tests.yml](../.github/workflows/random-tests.yml) runs all of them for about 20 minutes, and the random tests above with other

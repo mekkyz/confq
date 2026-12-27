@@ -101,15 +101,19 @@ fn standard_input_and_other_names_are_json_if_nothing_else_makes_sense() {
 }
 
 #[test]
-fn json5_stops_before_something_is_written() {
-    let text = "{name: 'it\\'s', a: 1}\n";
+fn json5_stays_as_it_is_around_a_change() {
+    let text = "{name: 'it\\'s', b: Infinity, a: 1}\n";
     let place = Workplace::new(&[("a.json5", text), ("b.json5", "{ // c\n  name: 'x', }\n")]);
-    place.run(&["set", "a.json5", "a", "2"]).expect(
-        2,
-        "",
-        &["a.json5:1: this JSON5 cannot be read: a text in single quotes with a backslash cannot be read here"],
-    );
+    place
+        .run(&["paths", "a.json5"])
+        .expect(0, "name\tit's\nb\tInfinity\na\t1\n", &[]);
+    place.run(&["get", "a.json5", "name"]).expect(0, "it's\n", &[]);
+    place
+        .run(&["set", "a.json5", "a", "{b: NaN}"])
+        .says(2, &["YAML and JSON5 read the new value in different ways"]);
     assert_eq!(place.read("a.json5"), text);
+    place.run(&["set", "a.json5", "a", "2"]).says(0, &[]);
+    assert_eq!(place.read("a.json5"), text.replace("a: 1", "a: 2"));
     place
         .run(&["set", "b.json5", "name", "y"])
         .says(0, &["changed b.json5"]);

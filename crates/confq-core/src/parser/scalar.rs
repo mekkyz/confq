@@ -143,10 +143,15 @@ impl Parser<'_> {
         }
     }
 
+    /// A key without quotes needs no blank behind its colon there.
+    pub(super) fn is_json5(&self) -> bool {
+        self.options.json == super::Json::Json5
+    }
+
     fn is_colon_after_plain(&self, at: usize, is_flow: bool) -> bool {
         let next = self.byte(at + 1);
         is_space(next)
-            || (is_flow && is_flow_mark(next))
+            || (is_flow && (is_flow_mark(next) || self.is_json5()))
             || (!is_flow && at > self.position && self.has(at + 1, b"{{-") && self.action_line_end(at + 1).is_some())
     }
 

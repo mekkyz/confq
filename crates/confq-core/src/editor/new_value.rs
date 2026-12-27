@@ -114,10 +114,12 @@ pub(super) fn new_value(
         }
     }
     if places.tree.syntax == Syntax::Json5
-        && let Some(problem) = read_again(&value, Syntax::Json5).problems().first()
-        && problem.code == UNCLEAR
+        && let typed = read_again(&value, Syntax::Json5)
+        && (typed.problems().first().is_some_and(|problem| problem.code == UNCLEAR) || typed.has_only_json5())
     {
-        return Err(problem.clone().without_place());
+        let message = "YAML and JSON5 read the new value in different ways";
+        let hint = format!("use --text if it is a text, or write it as JSON5 with {PROGRAM} edit");
+        return Err(Problem::new(UNCLEAR, message, hint));
     }
     let number = tree
         .first_root()

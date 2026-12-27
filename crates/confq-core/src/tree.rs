@@ -376,6 +376,22 @@ impl<'text> Tree<'text> {
         parse_part(text, syntax, self.json)
     }
 
+    /// True for JSON5 with a key, a text or a number that YAML reads in another way.
+    pub(crate) fn has_only_json5(&self) -> bool {
+        use crate::parser::json5::{is_hidden, number};
+        let mut nodes = self.roots().flat_map(|root| self.below(root));
+        self.syntax == Syntax::Json5
+            && nodes.any(|id| {
+                let node = self.node(id);
+                let raw = self.raw(node.span);
+                match node.style {
+                    Style::Single | Style::Double => is_hidden(raw),
+                    Style::Plain => raw.contains('\\') || number(raw).is_some() || self.has_other_key(id),
+                    _ => false,
+                }
+            })
+    }
+
     /// What the name of the file said about JSON in it.
     pub fn json(&self) -> Json {
         self.json

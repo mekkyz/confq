@@ -324,7 +324,8 @@ impl<'tree> Collector<'tree> {
         let tree = self.data.tree;
         let text = tree.value(id);
         // a key means the same with and without quotes in HCL
-        let is_plain = tree.node(id).is_plain() && !(is_key && tree.is_hcl());
+        let has_text_keys = tree.is_hcl() || tree.syntax == crate::tree::Syntax::Json5;
+        let is_plain = tree.node(id).is_plain() && !(is_key && has_text_keys);
         let tag = tree.explicit_tag(id).filter(|tag| tag != "!");
         let expression = if is_key {
             tree.meaning_of_key(id)
@@ -343,6 +344,7 @@ impl<'tree> Collector<'tree> {
             None if is_plain && tree.is_hcl() && text.contains(|letter: char| letter.is_ascii_digit()) => {
                 Shape::Decimal(decimal(&text, 0.0))
             }
+            None if is_plain && let Some(number) = tree.number_in_json5(id) => without_quotes(&number),
             None if is_plain => without_quotes(&text),
             None => Shape::Text(text.to_string()),
         };

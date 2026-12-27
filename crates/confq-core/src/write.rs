@@ -5,7 +5,9 @@ use crate::entries::Places;
 use crate::json;
 use crate::lines::{is_first_on_line, is_mark, lines, move_right, spaces, without_break};
 use crate::parser::template::has_marks;
-use crate::parser::{LONGEST_KEY, Options, Templates, parse, parse_json_value, parse_with, without_actions};
+use crate::parser::{
+    LONGEST_KEY, Options, Templates, parse, parse_json, parse_json_value, parse_with, without_actions,
+};
 use crate::reader::{Meaning, read};
 use crate::text::excerpt;
 use crate::tree::{Kind, NodeId, Style, Syntax, Tree, Visit};
@@ -37,6 +39,16 @@ pub(crate) fn parse_plain(text: &str) -> Tree<'_> {
 
 /// A value for a file, or one that was taken out of it. In a JSON file it can have comments with `//`.
 pub(crate) fn parse_value(text: &str, syntax: Syntax) -> Tree<'_> {
+    if syntax == Syntax::Json5 {
+        let options = Options {
+            templates: Templates::Never,
+            ..Options::default()
+        };
+        let tree = parse_json(text, syntax, options);
+        if tree.problems().is_empty() && tree.has_only_json5() {
+            return tree;
+        }
+    }
     if syntax.is_json()
         && let Some(tree) = parse_json_value(text)
     {

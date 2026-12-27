@@ -11,6 +11,8 @@ mod jsonc;
 mod random;
 
 use confq_core::lint::lint_as;
+use confq_core::reader::Meaning;
+use confq_core::second_opinion::{self, SecondOpinion};
 use confq_core::{Editor, Json, Path, ReadAs, Result, SetOptions, delete_order, parse_named};
 use jsonc::{Document, Value};
 use random::Numbers;
@@ -313,10 +315,7 @@ fn an_edited_value_is_read_as_the_file() {
         assert_eq!(edit(name, text, path, edited).unwrap().text, expected, "{edited}");
     }
     for (name, edited, message) in [
-        ("x.json5", "{b:2}", "a space is needed behind the colon"),
-        ("x.json5", "{b: NaN}", "this number cannot be read here"),
-        ("x.json5", "-0xF", "this number cannot be read here"),
-        ("x.json5", "0XFF", "this number cannot be read here"),
+        ("x.json5", "{b: 'x\\1'}", "JSON5 does not know this escape"),
         ("x.json", "// only this", "there is no value in the text"),
         ("x.json", "\"abc", "this quote is not closed on its line"),
         ("x.json", "{\n\"b\": 1,\n\"c\": x\n}", "a text needs double quotes"),
@@ -459,17 +458,22 @@ fn simple_json5_is_read_and_the_rest_stops() {
     assert_eq!(found, text.replace("'x'", "\"it's\""));
     let found = set("x.json5", text, &paths(&["c"]), "d", ReadAs::LikeBefore).unwrap();
     assert_eq!(found, text.replace(".,],", ".,], \"c\": \"d\","));
+    for edited in ["{b:2}", "{b: NaN, null: 'it\\'s'}", "-0xF", "0XFF"] {
+        let found = edit("x.json5", "{a: 1}", "a", edited).unwrap().text;
+        assert_eq!(found, format!("{{a: {edited}}}"));
+    }
     for text in [
-        "{a: 'it\\'s'}",
-        "{a: 'one\\\ntwo'}",
-        "{a: Infinity}",
-        "{a: -0xF}",
         "{a: 010}",
         "{a: hello}",
-        "{a: \"\\x41\"}",
+        "{a: 'x\\1'}",
+        "{a: 'one\ntwo'}",
+        "{a: 'x\\'}",
+        "{a: 'b''c'}",
+        "{a: \"\\ud83d\"}",
+        "{a: --1}",
+        "{a-b: 1}",
+        "{1a: 1}",
         "{a: &x 1}",
-        "{port: 8080/*c*/, host:'x'}",
-        "{null: 1}",
         "{a: 1, // c\u{2028} b: 2,\n z: 3}",
         "[a: 1]",
         "{a}",
@@ -479,6 +483,58 @@ fn simple_json5_is_read_and_the_rest_stops() {
         assert!(problem.place.is_some() && !problem.hint.is_empty(), "{text}: {problem}");
         assert!(!problem.message.contains("hello"), "{problem}");
     }
+}
+
+/// Everything that JSON5 allows and JSON does not. Real files were compared with the package `json5` for Node.
+#[test]
+fn all_of_json5_is_read_and_stays() {
+    let text = "{\n  a: 'it\\'s',\n  b: 'one \\\ntwo', \"c\": \"\\x41\\v\\0\\q\",\n  d: [Infinity, -Infinity, NaN, +1, 0XfF, -0x10],\n  \
+                null: 1, on:2, \\u0061b: 3, Infinity: 4,\n  z: 1,\n}\n";
+    let tree = parse_named("x.json5", text).valid().unwrap();
+    let get = |path: &str| {
+        let id = tree.find(0, &path.parse().unwrap()).unwrap().value;
+        (tree.value(id).into_owned(), tree.reading(id).yaml12)
+    };
+    for (path, expected) in [
+        ("a", "it's"),
+        ("b", "one two"),
+        ("c", "A\u{b}\0q"),
+        ("null", "1"),
+        ("on", "2"),
+        ("ab", "3"),
+        ("Infinity", "4"),
+    ] {
+        assert_eq!(get(path).0, expected, "{path}");
+    }
+    assert_eq!(get("d[0]"), ("Infinity".into(), Meaning::Float(f64::INFINITY)));
+    assert_eq!(get("d[4]"), ("0XfF".into(), Meaning::Integer(Some(255))));
+    assert_eq!(get("d[5]"), ("-0x10".into(), Meaning::Integer(Some(-16))));
+    // the feature can be off
+    assert!(!matches!(
+        second_opinion::ask(&tree).unwrap(),
+        SecondOpinion::Refused(_)
+    ));
+    let found = set("x.json5", text, &paths(&["z"]), "2", ReadAs::LikeBefore).unwrap();
+    assert_eq!(found, text.replace("z: 1", "z: 2"));
+    let found = set("x.json5", text, &paths(&["a"]), "it's \\ new", ReadAs::LikeBefore).unwrap();
+    assert_eq!(found, text.replace("'it\\'s'", "\"it's \\\\ new\""));
+    assert_eq!(
+        delete("x.json5", text, &paths(&["b"])).unwrap(),
+        text.replace("b: 'one \\\ntwo', ", "")
+    );
+    // a number is another value than a text with the same letters
+    let (one, two) = (parse_named("x.json5", "[NaN]"), parse_named("x.json5", "['NaN']"));
+    let data = |tree| confq_core::compare::Data::read(tree).unwrap();
+    assert!(
+        !confq_core::compare::compare(&data(&one), &data(&two))
+            .differences
+            .is_empty()
+    );
+    // parts in YAML would lose what a text means
+    let problem = parse_named("x.json5", "{a: {b: 'x\\ny'}}")
+        .for_yaml_parts()
+        .unwrap_err();
+    assert_eq!(problem.code, "only-json5");
 }
 
 /// A comma can stand below the comment of the next entry, or behind the bracket that follows.

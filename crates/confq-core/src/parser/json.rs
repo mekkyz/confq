@@ -1,5 +1,6 @@
 //! JSON with `//` and `/* */`. The comments become blanks, so the same parser reads the rest.
 
+use super::json5;
 use super::mistakes::first_conflict;
 use super::{Finding, Options, Parser, Reading, Templates, is_break, parse_with};
 use crate::reader::{Meaning, read as read_word};
@@ -77,6 +78,8 @@ struct Comments {
     has_value: bool,
     starts_with_bracket: bool,
     spans: Vec<Span>,
+    /// The texts in quotes.
+    quotes: Vec<Span>,
     /// The start of a `/*` without its `*/`.
     unclosed: Option<usize>,
     /// `{{` or `{%` outside of quotes and comments.
@@ -264,7 +267,10 @@ pub(crate) fn parse_json(text: &str, syntax: Syntax, options: Options) -> Tree<'
 
 fn read<'text>(text: &'text str, comments: &Comments, reading: Reading, options: Options) -> Tree<'text> {
     let has_lines = reading == Reading::Lines;
-    let masked = masked(text, &comments.spans);
+    let mut masked = masked(text, &comments.spans);
+    if options.json == Json::Json5 {
+        masked = json5::masked(masked, &comments.quotes);
+    }
     let tree = Parser::new(&masked, options, reading).parse();
     let mut tree = Tree {
         text,
@@ -350,7 +356,10 @@ fn read<'text>(text: &'text str, comments: &Comments, reading: Reading, options:
             let message = "this quote is not closed on its line";
             Err(Finding::new(at, "unclosed-quote", message, "add the missing quote"))
         }
-        _ if let Some(at) = comments.single_escape.filter(|at| is_before_first(*at)) => {
+        _ if let Some(at) = comments
+            .single_escape
+            .filter(|at| options.json != Json::Json5 && is_before_first(*at)) =>
+        {
             tree.problems.clear();
             Err(Finding::new(at, UNCLEAR, SINGLE_ESCAPE.0, SINGLE_ESCAPE.1))
         }
@@ -389,7 +398,10 @@ fn keep_first(problems: &mut Vec<crate::Problem>, has_lines: bool) {
 
 const WRONG_ESCAPE: (&str, &str) = ("JSON does not know this escape", "write \\\\ for a backslash");
 
-const ESCAPE_IN_JSON5: (&str, &str) = ("this escape cannot be read here", "write the character itself");
+const ESCAPE_IN_JSON5: (&str, &str) = (
+    "JSON5 does not know this escape, or a text goes on in the next line without a \\",
+    "write the character itself, and \\n for a line break",
+);
 
 /// The parser speaks of YAML and can show the text that it does not understand.
 fn in_words_of_json(code: &str, is_behind: bool, has_lines: bool) -> Option<(&'static str, &'static str)> {
@@ -501,7 +513,8 @@ fn find_comments(text: &str) -> Comments {
                 )
             }
             (b'"' | b'\'', _) if here == b'"' || matches!(before, None | Some(b'{' | b'[' | b',' | b':')) => {
-                let end = end_of_quotes(bytes, at);
+                let end = json5::end_of_quotes(bytes, at);
+                comments.quotes.extend(end.map(|end| Span::new(at, end)));
                 if end.is_none() {
                     comments.open_quote.get_or_insert(at);
                 }
@@ -532,22 +545,6 @@ fn find_comments(text: &str) -> Comments {
     }
     comments.has_value = before.is_some();
     comments
-}
-
-/// Behind the closing quote. `None` if there is none on this line.
-fn end_of_quotes(bytes: &[u8], start: usize) -> Option<usize> {
-    let quote = bytes.get(start);
-    let mut at = start + 1;
-    while let Some(byte) = bytes.get(at) {
-        match byte {
-            b'\n' | b'\r' => return None,
-            b'\\' if !is_break(bytes.get(at + 1).copied()) => at += 1,
-            _ if Some(byte) == quote => return Some(at + 1),
-            _ => {}
-        }
-        at += 1;
-    }
-    None
 }
 
 /// The end of the last word before this place, comments and blanks not counted.
@@ -775,17 +772,27 @@ fn check_node(tree: &Tree, node: &Node, is_key: bool) -> Result<Syntax, Finding>
         (Kind::List, _) => wrong("a list needs brackets in JSON", "write it as [1, 2]"),
         (_, Style::Empty) if is_key => wrong("a key is missing before the colon", "write it in double quotes"),
         (_, Style::Empty) => wrong("a value is missing here", "write null if it is empty"),
+        (_, style @ (Style::Double | Style::Single)) if is_json5 => {
+            if json5::end_of_quotes(raw.as_bytes(), 0) != Some(raw.len()) {
+                return wrong("a comma is missing between two texts", "add it");
+            }
+            let inside = raw.get(1..raw.len() - 1).unwrap_or_default();
+            match json5::text(inside) {
+                Ok(_) if style == Style::Double && wrong_escape(raw).is_none() => Ok(Syntax::Json),
+                Ok(_) => Ok(Syntax::Json5),
+                Err(place) => Err(Finding::new(
+                    start + 1 + place,
+                    "wrong-escape",
+                    ESCAPE_IN_JSON5.0,
+                    ESCAPE_IN_JSON5.1,
+                )),
+            }
+        }
         (_, Style::Double | Style::Single) if raw.contains(['\n', '\r']) => wrong(
             "a text in quotes has to end on its line in JSON",
             "add the missing quote, or write \\n for a line break",
         ),
         (_, Style::Double) => match wrong_escape(raw) {
-            Some(place) if is_json5 => Err(Finding::new(
-                start + place,
-                "wrong-escape",
-                ESCAPE_IN_JSON5.0,
-                ESCAPE_IN_JSON5.1,
-            )),
             Some(place) => Err(Finding::new(
                 start + place,
                 "wrong-escape",
@@ -800,6 +807,7 @@ fn check_node(tree: &Tree, node: &Node, is_key: bool) -> Result<Syntax, Finding>
         ),
         (_, Style::Single) => Ok(Syntax::Json5),
         (_, Style::Plain) if is_key && is_name(raw) => Ok(Syntax::Json5),
+        (_, Style::Plain) if is_key && is_json5 && is_name_in_json5(raw) => Ok(Syntax::Json5),
         (_, Style::Plain) if is_key && raw.contains(':') => unclear(
             "after a key without quotes, a space is needed behind the colon here",
             "add the space, or write the key in double quotes",
@@ -815,10 +823,7 @@ fn check_node(tree: &Tree, node: &Node, is_key: bool) -> Result<Syntax, Finding>
                 "a comma is missing before this",
                 "add it",
             )),
-            _ if is_json5 && is_other_number(raw) => unclear(
-                "this number cannot be read here",
-                "write it in the usual way, such as 255 or 0xff",
-            ),
+            _ if is_json5 && json5::number(raw).is_some() => Ok(Syntax::Json5),
             Meaning::Integer(_) | Meaning::Float(_) if let Some(hint) = hint_for_number(raw) => {
                 wrong(OTHER_NUMBER, hint)
             }
@@ -870,7 +875,7 @@ fn hint_for_number(raw: &str) -> Option<&'static str> {
 }
 
 /// The place of the first escape that only YAML knows.
-fn wrong_escape(raw: &str) -> Option<usize> {
+pub(super) fn wrong_escape(raw: &str) -> Option<usize> {
     let bytes = raw.as_bytes();
     let mut at = 0;
     while let Some(byte) = bytes.get(at) {
@@ -886,6 +891,19 @@ fn wrong_escape(raw: &str) -> Option<usize> {
         at += 1;
     }
     None
+}
+
+/// Also `null`, `on` and a name with `\u0041` in it.
+fn is_name_in_json5(raw: &str) -> bool {
+    let is_letter = |letter: char| letter.is_alphabetic() || matches!(letter, '_' | '$');
+    let is_right = |name: &str| {
+        name.starts_with(is_letter)
+            && name
+                .chars()
+                .all(|letter| is_letter(letter) || letter.is_numeric() || matches!(letter, '\u{200C}' | '\u{200D}'))
+    };
+    let has_only_codes = raw.split('\\').skip(1).all(|part| part.starts_with('u'));
+    has_only_codes && json5::text(raw).is_ok_and(|name| is_right(&name))
 }
 
 fn is_name(raw: &str) -> bool {
